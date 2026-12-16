@@ -111,7 +111,7 @@ function getModuleName() {
 
     return currentPath
         .slice(markerIndex + extensionPathMarker.length)
-        .replace(/\/(?:dist\/)?index\.js$/i, '');
+        .replace(/\/(?:(?:dist|bundle)\/)?index\.js$/i, '');
 }
 
 function getExtensionId() {

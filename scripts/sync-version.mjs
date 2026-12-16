@@ -15,7 +15,7 @@ if (!version) {
   throw new Error('package.json version is required');
 }
 
-const expectedJs = `dist/index.js?ver=${encodeURIComponent(version)}`;
+const expectedJs = `bundle/index.js?ver=${encodeURIComponent(version)}`;
 manifest.version = version;
 manifest.js = expectedJs;
 

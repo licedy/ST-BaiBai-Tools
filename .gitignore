@@ -8,5 +8,6 @@ node_modules/
 .aionrs/
 Trace-*.json
 dist/*.map
+bundle/*.map
 .preview/
 docs/

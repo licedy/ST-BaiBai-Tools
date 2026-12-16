@@ -4,7 +4,7 @@
 
 柏宝箱是一个 SillyTavern 第三方扩展，主要用来缓解移动端、长聊天、海量角色/正则/预设场景下的卡顿。它会在不改变 SillyTavern 原有使用方式的前提下，接管部分高开销的列表渲染、接口请求、编辑器和滚动行为。
 
-当前版本：`1.2.1`
+当前版本：`1.2.2`
 
 ## 功能总览
 
@@ -258,11 +258,11 @@ public/scripts/extensions/third-party/SillyTavern-Mobile-Resize-Guard
 
 ## 开发与构建
 
-源码位于 `src/`，运行时加载的是 Vite 构建产物 `dist/index.js`（`manifest.json` 的 `js` 字段指向 `dist/index.js?ver=版本号`，版本号由 `scripts/sync-version.mjs` 从 `package.json` 同步）。修改 `src/` 后需要重新构建才会生效：
+源码位于 `src/`，运行时加载的是 Vite 构建产物 `bundle/index.js`（`manifest.json` 的 `js` 字段指向 `bundle/index.js?ver=版本号`，版本号由 `scripts/sync-version.mjs` 从 `package.json` 同步）。修改 `src/` 后需要重新构建才会生效：
 
 ```bash
 npm install
-npm run build        # 生产构建（含 sourcemap 与压缩）
+npm run build        # 生产构建（压缩输出至 bundle/）
 npm run watch        # 开发监听构建
 npx eslint src       # 静态检查(no-undef 等;只覆盖 JS)
 npm run test:pen     # 内置柏宝砚的 Vitest 测试
@@ -285,11 +285,11 @@ src/
   settings.html           设置面板模板(构建时经 ?raw 内联)
 ```
 
-宿主 SillyTavern 模块通过 `@sillytavern/*` 别名引用（如 `@sillytavern/script`、`@sillytavern/scripts/utils`），构建时解析为相对路径并保持 external，不会被打进产物。Vue、vue-draggable-next 与 CodeMirror 由 npm 依赖打包，全部内联进单个 `dist/index.js`（云端/高延迟环境下单个大文件比多个懒加载 chunk 加载更快）。唯一例外是 `dist/index.css`：内置柏宝砚的样式，第一次打开新版楼层管理器时由 Shadow Root 里的 `<link>` 加载，不进酒馆全局样式。
+宿主 SillyTavern 模块通过 `@sillytavern/*` 别名引用（如 `@sillytavern/script`、`@sillytavern/scripts/utils`），构建时解析为相对路径并保持 external，不会被打进产物。Vue、vue-draggable-next 与 CodeMirror 由 npm 依赖打包，全部内联进单个 `bundle/index.js`（云端/高延迟环境下单个大文件比多个懒加载 chunk 加载更快）。唯一例外是 `bundle/index.css`：内置柏宝砚的样式，第一次打开新版楼层管理器时由 Shadow Root 里的 `<link>` 加载，不进酒馆全局样式。
 
 柏宝砚已并入本仓库，以后只在 `src/pen/` 开发，独立仓库 ST-BaiBai-Pen 不再加功能。同时装了独立版（目录名 `ST-BaiBai-Pen` 或 `ST-BaiBai-Inkwell`，且已启用）时内置砚不启动，魔法棒「楼层管理器」打开旧版；两边共用 `extensionSettings.baibai_pen` 与共享渠道，卸载独立版刷新后直接接管。
 
-发版流程：改 `package.json` 的 `version` → `npm run build`（prebuild 自动同步 `manifest.json` 并刷新 `?ver=` 缓存参数）→ 提交 `src/`、`dist/` 与 `manifest.json`。
+发版流程：改 `package.json` 的 `version` → `npm run build`（prebuild 自动同步 `manifest.json` 并刷新 `?ver=` 缓存参数）→ 提交 `src/`、`bundle/` 与 `manifest.json`。
 
 ## 兼容与回退
 

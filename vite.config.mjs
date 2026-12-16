@@ -48,8 +48,8 @@ function createReleasePreviewPlugin() {
     transformIndexHtml(html) {
       const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
       const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifest.json'), 'utf8'));
-      const distJsPath = path.join(__dirname, 'dist/index.js');
-      const distCssPath = path.join(__dirname, 'dist/index.css');
+      const distJsPath = path.join(__dirname, 'bundle/index.js');
+      const distCssPath = path.join(__dirname, 'bundle/index.css');
       const distReady = fs.existsSync(distJsPath);
 
       let changelogText = '暂无更新日志';
@@ -63,7 +63,7 @@ function createReleasePreviewPlugin() {
       return html
         .replaceAll('__PREVIEW_DISPLAY_NAME__', escapeHtml(manifest.display_name || '柏宝箱'))
         .replaceAll('__PREVIEW_VERSION__', escapeHtml(pkg.version || manifest.version || 'dev'))
-        .replaceAll('__PREVIEW_MANIFEST_JS__', escapeHtml(manifest.js || 'dist/index.js'))
+        .replaceAll('__PREVIEW_MANIFEST_JS__', escapeHtml(manifest.js || 'bundle/index.js'))
         .replaceAll('__PREVIEW_DIST_STATUS__', distReady ? '产物已就绪' : '待构建')
         .replaceAll('__PREVIEW_DIST_JS_SIZE__', escapeHtml(formatFileSize(distJsPath)))
         .replaceAll('__PREVIEW_DIST_CSS_SIZE__', escapeHtml(formatFileSize(distCssPath)))
@@ -76,6 +76,7 @@ export default defineConfig(({ command, mode }) => {
   const isServe = command === 'serve';
 
   return {
+    publicDir: false,
     ...(isServe
       ? {
           root: path.resolve(__dirname, 'preview'),
@@ -146,9 +147,9 @@ export default defineConfig(({ command, mode }) => {
         },
         external: id => id in globals,
       },
-      outDir: 'dist',
+      outDir: 'bundle',
       emptyOutDir: true,
-      sourcemap: mode === 'production' ? true : 'inline',
+      sourcemap: mode === 'production' ? false : 'inline',
       minify: mode === 'production',
       target: 'esnext',
     },

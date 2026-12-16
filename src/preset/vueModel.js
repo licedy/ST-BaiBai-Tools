@@ -454,7 +454,7 @@ async function deletePresetVuePromptGroup(groupId) {
     const groupName = escapeHtml(String(group.name || t`未命名分组`));
     const customButtons = [
         {
-            text: t`仅删除分组（保留条目）`,
+            text: t`保留条目`,
             icon: 'fa-folder-minus',
             result: PRESET_GROUP_DELETE_CHOICE_KEEP_ITEMS,
         },
@@ -462,7 +462,7 @@ async function deletePresetVuePromptGroup(groupId) {
 
     if (deletablePromptIds.length > 0) {
         customButtons.push({
-            text: t`连同条目一起删除`,
+            text: t`删除分组`,
             icon: 'fa-trash',
             result: PRESET_GROUP_DELETE_CHOICE_WITH_ITEMS,
             classes: ['caution'],
@@ -471,14 +471,13 @@ async function deletePresetVuePromptGroup(groupId) {
 
     const detailLine = deletablePromptIds.length > 0
         ? protectedPromptIds.length > 0
-            ? t`该分组共 ${groupPromptIds.length} 条条目（其中 ${deletablePromptIds.length} 条可彻底删除，${protectedPromptIds.length} 条系统受保护条目将保留在原位置）。`
-            : t`该分组共 ${groupPromptIds.length} 条条目。仅删除分组会将条目留在原位置；连同条目一起删除会从当前预设彻底删除组内条目。`
-        : t`仅删除分组会将预设条目保留在原位置。`;
+            ? t`「保留条目」仅删除分组；「删除分组」将连同彻底删除 ${deletablePromptIds.length} 条条目（${protectedPromptIds.length} 条系统条目自动保留）。`
+            : t`「保留条目」仅删除分组，条目留在原位置；「删除分组」将连同彻底删除组内 ${deletablePromptIds.length} 条条目。`
+        : t`仅删除分组，组内系统条目将保留在原位置。`;
 
     const choice = await callGenericPopup(
         `<div class="bai-bai-preset-group-delete-choice">
-            <p>${t`要如何删除这个预设分组？`}</p>
-            <p><strong>${groupName}</strong></p>
+            <p>${t`删除预设分组`}「<strong>${groupName}</strong>」？</p>
             <p>${detailLine}</p>
         </div>`,
         POPUP_TYPE.TEXT,
