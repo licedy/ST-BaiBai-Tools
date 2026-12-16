@@ -5,7 +5,7 @@ import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
 import { schedulePresetPromptCodeMirrorEditorRefresh } from './codeMirror.js';
 import { PRESET_PROMPT_DELETE_CHOICE_DELETE, PRESET_PROMPT_DELETE_CHOICE_DETACH, PRESET_PROMPT_MANAGER_LIST_SELECTOR, refreshPromptManagerTokensDebounced } from './constants.js';
 import { preparePromptManagerCustomDragList } from './dragCustom.js';
-import { removeCurrentPresetPromptFavorite, toggleCurrentPresetPromptFavorite } from './favorites.js';
+import { getCurrentPresetPromptFavorites, removeCurrentPresetPromptFavorite, setCurrentPresetPromptFavorites, toggleCurrentPresetPromptFavorite } from './favorites.js';
 import { addPresetPromptToGlobalLibrary, createPresetGlobalLibraryGroup, deletePresetGlobalLibraryGroup, deletePresetGlobalPromptLibraryItem, deleteSelectedPresetGlobalLibraryItems, editPresetGlobalPromptLibraryItem, getPresetGlobalLibraryGroupIdFromAction, getPresetGlobalLibraryItemIdFromAction, getPresetPromptIdFromAction, insertPresetGlobalPromptLibraryItemToCurrentPreset, insertSelectedPresetGlobalLibraryItemsToCurrentPreset, isPresetPromptAssignedToExistingGroup, moveSelectedPresetGlobalLibraryItemsToGroup, renamePresetGlobalLibraryGroup, togglePresetGlobalLibrarySelectedItem, togglePresetGlobalLibrarySelecting } from './globalLibrary.js';
 import { getCurrentPresetPromptOrderIds, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending, removeUnusedPresetPromptGroups } from './pendingChanges.js';
@@ -325,6 +325,112 @@ async function deleteCurrentPresetPromptEntry(promptId) {
     return true;
 }
 
+async function deletePresetPromptEntriesBatch(promptIds, { skipGroupCleanup = false, silent = false } = {}) {
+    if (!promptManager || !Array.isArray(promptManager.serviceSettings?.prompts)) {
+        return { deletedIds: [], skippedIds: Array.isArray(promptIds) ? [...promptIds] : [] };
+    }
+
+    const uniqueIds = Array.from(new Set((Array.isArray(promptIds) ? promptIds : []).filter(Boolean)));
+    const deletableIds = [];
+    const skippedIds = [];
+
+    for (const promptId of uniqueIds) {
+        const prompt = promptManager.getPromptById?.(promptId);
+
+        if (!prompt || !isPresetPromptDeleteOrDetachAllowed(prompt)) {
+            skippedIds.push(promptId);
+            continue;
+        }
+
+        const promptIndex = promptManager.serviceSettings.prompts.findIndex(item => item?.identifier === promptId);
+
+        if (promptIndex < 0) {
+            skippedIds.push(promptId);
+            continue;
+        }
+
+        deletableIds.push(promptId);
+    }
+
+    if (deletableIds.length === 0) {
+        return { deletedIds: [], skippedIds };
+    }
+
+    const deletableIdSet = new Set(deletableIds);
+    const currentFavorites = getCurrentPresetPromptFavorites();
+    const nextFavorites = currentFavorites.filter(id => !deletableIdSet.has(id));
+
+    if (nextFavorites.length !== currentFavorites.length) {
+        setCurrentPresetPromptFavorites(nextFavorites);
+    }
+
+    const deletedIds = [];
+
+    for (const promptId of deletableIds) {
+        const promptIndex = promptManager.serviceSettings.prompts.findIndex(item => item?.identifier === promptId);
+
+        if (promptIndex < 0) {
+            skippedIds.push(promptId);
+            continue;
+        }
+
+        promptManager.serviceSettings.prompts.splice(promptIndex, 1);
+        removePresetPromptIdFromAllPromptOrders(promptId);
+        deletedIds.push(promptId);
+    }
+
+    if (deletedIds.length === 0) {
+        return { deletedIds, skippedIds };
+    }
+
+    const counts = promptManager.tokenHandler?.getCounts?.();
+
+    if (counts && typeof counts === 'object') {
+        for (const promptId of deletedIds) {
+            delete counts[promptId];
+        }
+    }
+
+    if (!skipGroupCleanup) {
+        const groupState = getPresetPromptGroupState();
+        let groupChanged = false;
+
+        for (const promptId of deletedIds) {
+            if (groupState?.prompts && Object.prototype.hasOwnProperty.call(groupState.prompts, promptId)) {
+                delete groupState.prompts[promptId];
+                groupChanged = true;
+            }
+        }
+
+        if (groupChanged) {
+            removeUnusedPresetPromptGroups(groupState);
+            normalizePresetPromptGroupState(groupState, new Set(getCurrentPresetPromptOrderIds()));
+            savePresetPromptGroupSettings();
+        }
+    }
+
+    promptManager.hidePopup?.();
+    promptManager.clearEditForm?.();
+    promptManager.clearInspectForm?.();
+    promptManager.log?.(`Deleted ${deletedIds.length} prompts in batch`);
+
+    markPresetPromptServiceSettingsSavePending();
+    markOpenAiPresetSavePending();
+    refreshPresetPromptListAfterMutation();
+    schedulePresetPromptCodeMirrorEditorRefresh(undefined, { forceFromSource: true });
+    refreshPromptManagerTokensDebounced();
+    void flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false }).catch(error => {
+        console.debug(`${LOG_PREFIX} Failed to save batch-deleted preset prompt changes`, error);
+        toastr.error(t`删除预设条目后保存失败。`);
+    });
+
+    if (!silent) {
+        toastr.success(t`已彻底删除 ${deletedIds.length} 条预设条目。`);
+    }
+
+    return { deletedIds, skippedIds };
+}
+
 function removePresetPromptIdFromAllPromptOrders(promptId) {
     let changed = false;
     const promptOrderLists = promptManager?.serviceSettings?.prompt_order;
@@ -562,6 +668,7 @@ export {
     createPresetPromptCopyName,
     createUniquePresetPromptIdentifier,
     deleteCurrentPresetPromptEntry,
+    deletePresetPromptEntriesBatch,
     handlePresetPromptActionButtonClick,
     promptPresetPromptDeleteChoice,
     refreshPresetPromptListAfterCopy,

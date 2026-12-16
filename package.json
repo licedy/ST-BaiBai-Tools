@@ -1,9 +1,10 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "vite --port 3000 --host 0.0.0.0",
     "test:preset-backup-retention": "node --experimental-vm-modules --test scripts/test-preset-backup-retention.mjs",
     "test:generate-retry": "node --experimental-vm-modules --test scripts/test-generate-blacklist-retry.mjs",
     "test:preset-search": "node --experimental-vm-modules --test scripts/test-preset-entry-search.mjs",

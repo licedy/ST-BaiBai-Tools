@@ -22,70 +22,135 @@ const globals = {
 const package_json = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
 const package_version = String(package_json.version ?? '');
 
-export default defineConfig(({ mode }) => ({
-  define: {
-    __BBT_VERSION__: JSON.stringify(package_version),
-    // 内置柏宝砚(src/pen)沿用的版本常量,随柏宝箱版本走
-    __BBY_VERSION__: JSON.stringify(package_version),
-    'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
-    __VUE_OPTIONS_API__: 'true',
-    __VUE_PROD_DEVTOOLS__: 'false',
-    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
-  },
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
 
-  plugins: [
-    vue(),
-    {
-      name: 'sillytavern-resolver',
-      enforce: 'pre',
-      resolveId(id) {
-        if (id.startsWith('@sillytavern/')) {
-          return {
-            id:
-              path
-                .join(relative_sillytavern_path, id.replace('@sillytavern/', ''))
-                .replaceAll('\\', '/') + '.js',
-            external: true,
-          };
+function formatFileSize(filePath) {
+  try {
+    const size = fs.statSync(filePath).size;
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+  } catch {
+    return '未构建';
+  }
+}
+
+function createReleasePreviewPlugin() {
+  return {
+    name: 'baibai-release-preview',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+      const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifest.json'), 'utf8'));
+      const distJsPath = path.join(__dirname, 'dist/index.js');
+      const distCssPath = path.join(__dirname, 'dist/index.css');
+      const distReady = fs.existsSync(distJsPath);
+
+      let changelogText = '暂无更新日志';
+      const changelogPath = path.join(__dirname, 'CHANGELOG.md');
+      if (fs.existsSync(changelogPath)) {
+        const lines = fs.readFileSync(changelogPath, 'utf8').trim().split(/\r?\n/);
+        const firstHeading = lines.findIndex(line => line.startsWith('## '));
+        changelogText = (firstHeading >= 0 ? lines.slice(firstHeading) : lines).slice(0, 40).join('\n').trim();
+      }
+
+      return html
+        .replaceAll('__PREVIEW_DISPLAY_NAME__', escapeHtml(manifest.display_name || '柏宝箱'))
+        .replaceAll('__PREVIEW_VERSION__', escapeHtml(pkg.version || manifest.version || 'dev'))
+        .replaceAll('__PREVIEW_MANIFEST_JS__', escapeHtml(manifest.js || 'dist/index.js'))
+        .replaceAll('__PREVIEW_DIST_STATUS__', distReady ? '产物已就绪' : '待构建')
+        .replaceAll('__PREVIEW_DIST_JS_SIZE__', escapeHtml(formatFileSize(distJsPath)))
+        .replaceAll('__PREVIEW_DIST_CSS_SIZE__', escapeHtml(formatFileSize(distCssPath)))
+        .replaceAll('__PREVIEW_CHANGELOG__', escapeHtml(changelogText));
+    },
+  };
+}
+
+export default defineConfig(({ command, mode }) => {
+  const isServe = command === 'serve';
+
+  return {
+    ...(isServe
+      ? {
+          root: path.resolve(__dirname, 'preview'),
+          server: {
+            port: 3000,
+            host: '0.0.0.0',
+          },
         }
-        if (id in globals) {
-          return { id, external: true };
-        }
+      : {}),
+
+    define: {
+      __BBT_VERSION__: JSON.stringify(package_version),
+      // 内置柏宝砚(src/pen)沿用的版本常量,随柏宝箱版本走
+      __BBY_VERSION__: JSON.stringify(package_version),
+      'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
+      __VUE_OPTIONS_API__: 'true',
+      __VUE_PROD_DEVTOOLS__: 'false',
+      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
+    },
+
+    plugins: [
+      ...(isServe ? [createReleasePreviewPlugin()] : []),
+      vue(),
+      {
+        name: 'sillytavern-resolver',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id.startsWith('@sillytavern/')) {
+            return {
+              id:
+                path
+                  .join(relative_sillytavern_path, id.replace('@sillytavern/', ''))
+                  .replaceAll('\\', '/') + '.js',
+              external: true,
+            };
+          }
+          if (id in globals) {
+            return { id, external: true };
+          }
+        },
+      },
+    ],
+
+    resolve: {
+      alias: {
+        // 内置柏宝砚的源码根;刻意不用宽泛的 `@`,免得和柏宝箱其他模块混淆
+        '@pen': path.resolve(__dirname, 'src/pen'),
       },
     },
-  ],
 
-  resolve: {
-    alias: {
-      // 内置柏宝砚的源码根;刻意不用宽泛的 `@`,免得和柏宝箱其他模块混淆
-      '@pen': path.resolve(__dirname, 'src/pen'),
+    test: {
+      include: ['src/pen/**/*.test.ts'],
     },
-  },
 
-  test: {
-    include: ['src/pen/**/*.test.ts'],
-  },
-
-  build: {
-    rollupOptions: {
-      input: 'src/index.js',
-      output: {
-        format: 'es',
-        entryFileNames: '[name].js',
-        chunkFileNames: '[name].[hash].chunk.js',
-        assetFileNames: '[name].[ext]',
-        globals,
-        // 全部打进单个 index.js:云端/高延迟环境下,一个大文件(gzip 后一次
-        // 请求)比十来个懒加载 chunk 的多次往返加载得更快;Vue/CodeMirror 等
-        // 动态 import 会被内联,import() 调用点原样保留、立即 resolve。
-        inlineDynamicImports: true,
+    build: {
+      rollupOptions: {
+        input: 'src/index.js',
+        output: {
+          format: 'es',
+          entryFileNames: '[name].js',
+          chunkFileNames: '[name].[hash].chunk.js',
+          assetFileNames: '[name].[ext]',
+          globals,
+          // 全部打进单个 index.js:云端/高延迟环境下,一个大文件(gzip 后一次
+          // 请求)比十来个懒加载 chunk 的多次往返加载得更快;Vue/CodeMirror 等
+          // 动态 import 会被内联,import() 调用点原样保留、立即 resolve。
+          inlineDynamicImports: true,
+        },
+        external: id => id in globals,
       },
-      external: id => id in globals,
+      outDir: 'dist',
+      emptyOutDir: true,
+      sourcemap: mode === 'production' ? true : 'inline',
+      minify: mode === 'production',
+      target: 'esnext',
     },
-    outDir: 'dist',
-    emptyOutDir: true,
-    sourcemap: mode === 'production' ? true : 'inline',
-    minify: mode === 'production',
-    target: 'esnext',
-  },
-}));
+  };
+});

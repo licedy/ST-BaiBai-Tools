@@ -1,12 +1,15 @@
 import { t } from '@sillytavern/scripts/i18n';
+import { promptManager } from '@sillytavern/scripts/openai';
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
-import { uuidv4 } from '@sillytavern/scripts/utils';
-import { refreshPromptManagerTokensDebounced } from './constants.js';
-import { getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
+import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
+import { PRESET_GROUP_DELETE_CHOICE_KEEP_ITEMS, PRESET_GROUP_DELETE_CHOICE_WITH_ITEMS, refreshPromptManagerTokensDebounced } from './constants.js';
+import { getCurrentPresetPromptOrderIds, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
+import { deletePresetPromptEntriesBatch } from './listActions.js';
 import { removeUnusedPresetPromptGroups } from './pendingChanges.js';
 import { closePresetVuePromptSearch, isPresetVuePromptSearchFiltering, isPresetVuePromptSearchOpen, togglePresetVuePromptSearchGroupCollapsed } from './search.js';
 import { updatePresetEffectiveTokenHeaderDisplay } from './switchFast.js';
 import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
+import { isPresetPromptDeleteOrDetachAllowed } from './vueRender.js';
 
 async function startPresetVuePromptGroupRangeSelection(model, { startId = null } = {}) {
     const promptIds = getPresetVuePromptFlatIds(model);
@@ -433,13 +436,68 @@ async function deletePresetVuePromptGroup(groupId) {
         return;
     }
 
-    const confirmed = await callGenericPopup(t`要删除这个预设分组吗？预设条目会保留在原位置。`, POPUP_TYPE.CONFIRM);
+    const currentOrderIds = getCurrentPresetPromptOrderIds();
+    const groupPromptIds = currentOrderIds.filter(promptId => groupState.prompts?.[promptId]?.groupId === groupId);
+    const deletablePromptIds = [];
+    const protectedPromptIds = [];
 
-    if (!confirmed) {
+    for (const promptId of groupPromptIds) {
+        const prompt = promptManager?.getPromptById?.(promptId);
+
+        if (isPresetPromptDeleteOrDetachAllowed(prompt)) {
+            deletablePromptIds.push(promptId);
+        } else {
+            protectedPromptIds.push(promptId);
+        }
+    }
+
+    const groupName = escapeHtml(String(group.name || t`未命名分组`));
+    const customButtons = [
+        {
+            text: t`仅删除分组（保留条目）`,
+            icon: 'fa-folder-minus',
+            result: PRESET_GROUP_DELETE_CHOICE_KEEP_ITEMS,
+        },
+    ];
+
+    if (deletablePromptIds.length > 0) {
+        customButtons.push({
+            text: t`连同条目一起删除`,
+            icon: 'fa-trash',
+            result: PRESET_GROUP_DELETE_CHOICE_WITH_ITEMS,
+            classes: ['caution'],
+        });
+    }
+
+    const detailLine = deletablePromptIds.length > 0
+        ? protectedPromptIds.length > 0
+            ? t`该分组共 ${groupPromptIds.length} 条条目（其中 ${deletablePromptIds.length} 条可彻底删除，${protectedPromptIds.length} 条系统受保护条目将保留在原位置）。`
+            : t`该分组共 ${groupPromptIds.length} 条条目。仅删除分组会将条目留在原位置；连同条目一起删除会从当前预设彻底删除组内条目。`
+        : t`仅删除分组会将预设条目保留在原位置。`;
+
+    const choice = await callGenericPopup(
+        `<div class="bai-bai-preset-group-delete-choice">
+            <p>${t`要如何删除这个预设分组？`}</p>
+            <p><strong>${groupName}</strong></p>
+            <p>${detailLine}</p>
+        </div>`,
+        POPUP_TYPE.TEXT,
+        '',
+        {
+            okButton: false,
+            cancelButton: t`取消`,
+            customButtons,
+        },
+    );
+
+    if (
+        choice !== PRESET_GROUP_DELETE_CHOICE_KEEP_ITEMS
+        && choice !== PRESET_GROUP_DELETE_CHOICE_WITH_ITEMS
+    ) {
         return;
     }
 
-    groupState.groups = groupState.groups.filter(group => group.id !== groupId);
+    groupState.groups = groupState.groups.filter(item => item.id !== groupId);
 
     for (const [promptId, meta] of Object.entries(groupState.prompts ?? {})) {
         if (meta?.groupId === groupId) {
@@ -447,7 +505,30 @@ async function deletePresetVuePromptGroup(groupId) {
         }
     }
 
-    normalizePresetPromptGroupState(groupState, new Set(getPresetVuePromptFlatIds()));
+    if (choice === PRESET_GROUP_DELETE_CHOICE_WITH_ITEMS) {
+        const { deletedIds } = await deletePresetPromptEntriesBatch(deletablePromptIds, {
+            skipGroupCleanup: true,
+            silent: true,
+        });
+
+        normalizePresetPromptGroupState(groupState, new Set(getCurrentPresetPromptOrderIds()));
+        savePresetPromptGroupSettings();
+        syncPresetVuePromptListManagerState();
+
+        if (deletedIds.length > 0) {
+            if (protectedPromptIds.length > 0) {
+                toastr.success(t`已删除预设分组及 ${deletedIds.length} 条预设条目，${protectedPromptIds.length} 条系统受保护条目已保留在原位置。`);
+            } else {
+                toastr.success(t`已删除预设分组及 ${deletedIds.length} 条预设条目。`);
+            }
+        } else {
+            toastr.success(t`已删除预设分组，条目已保留在原位置。`);
+        }
+
+        return;
+    }
+
+    normalizePresetPromptGroupState(groupState, new Set(getCurrentPresetPromptOrderIds()));
     savePresetPromptGroupSettings();
     syncPresetVuePromptListManagerState();
 }

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>柏宝箱 · TauriTavern 自用二改版</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #e5e7eb;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+      --ok: #059669;
+      --ok-soft: #ecfdf5;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --surface: #171a21;
+        --border: #262b36;
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --accent: #60a5fa;
+        --accent-soft: rgba(96, 165, 250, 0.14);
+        --warn-bg: rgba(245, 158, 11, 0.1);
+        --warn-border: rgba(245, 158, 11, 0.3);
+        --warn-text: #fcd34d;
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.14);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 32px 20px 48px;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 22px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .badge-ok {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .notice {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+      font-size: 0.9rem;
+    }
+
+    .notice strong {
+      font-weight: 700;
+    }
+
+    .notice a {
+      color: inherit;
+      text-underline-offset: 3px;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px 16px;
+      font-size: 0.88rem;
+    }
+
+    .meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .meta-label {
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.84em;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      word-break: break-all;
+    }
+
+    pre.changelog {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: inherit;
+      font-size: 0.88rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text);
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <div class="header">
+        <div>
+          <h1>__PREVIEW_DISPLAY_NAME__</h1>
+          <p class="subtitle">SillyTavern / TauriTavern 纯前端扩展插件 · 极简发布信息页</p>
+        </div>
+        <div class="badges">
+          <span class="badge">v__PREVIEW_VERSION__</span>
+          <span class="badge badge-ok">__PREVIEW_DIST_STATUS__</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card notice">
+      <strong>二改与仅自用声明：</strong>
+      本仓库基于开源插件 <strong>柏宝箱（<a href="https://github.com/baibai-git/ST-BaiBai-Tools" target="_blank" rel="noopener noreferrer">ST-BaiBai-Tools</a>）</strong>（原作者：柏柏）进行个人二次修改与 TauriTavern 适配。仅限个人学习与自用，不对外分发或商用，原版版权与致谢归属原作者。
+    </section>
+
+    <section class="card">
+      <h2>构建与入口信息</h2>
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">Manifest 入口</span>
+          <span><code>__PREVIEW_MANIFEST_JS__</code></span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">构建产物</span>
+          <span><code>dist/index.js</code>（__PREVIEW_DIST_JS_SIZE__） / <code>dist/index.css</code>（__PREVIEW_DIST_CSS_SIZE__）</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">运行环境</span>
+          <span>TauriTavern / SillyTavern 桌面端与移动端</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">页面用途</span>
+          <span>纯静态发布信息预览（不参与插件构建）</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>最近更新（CHANGELOG.md）</h2>
+      <pre class="changelog">__PREVIEW_CHANGELOG__</pre>
+    </section>
+
+    <p class="footer">在酒馆中请通过仓库根目录 manifest.json + dist/ 加载本扩展</p>
+  </main>
+</body>
+</html>
