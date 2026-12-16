@@ -1,9 +1,10 @@
 // 酒馆状态栏渲染自动补救与历史已隐藏楼层按需展示（纯前端实现，兼容 TauriTavern 2.5 与原版酒馆）:
 // 1. 未隐藏楼层冷启动/切对话/加载消息时，自动检测漏渲染的前端状态栏代码块；
-//    先唤醒酒馆助手原生渲染（不改正文、不触发保存），多次仍未接管时再用内置自适应 iframe 补救。
+//    先唤醒酒馆助手原生渲染（不改正文、不触发保存），仍未生成真实 iframe 时用内置自适应 iframe 补救。
 // 2. 已隐藏楼层绝不自动渲染、绝不摊开大段 HTML 代码：保留正文正常显示，只把未渲染的状态栏代码块折叠为
 //    「历史状态栏（已折叠）」+ [渲染] + [原文]：
-//    - [渲染]：破例原地渲染状态栏（无视酒馆助手渲染深度限制），最多同时保留 3 个已展开的历史渲染框；
+//    - [渲染]：直接 0 延迟破例原地渲染状态栏（无视酒馆助手渲染深度限制，不触发「显示前端代码块」），
+//      最多同时保留 3 个已展开的历史渲染框；
 //    - [原文]：直接提取美化正则替换前的原始纯文字（或自动去除 HTML/CSS/JS 标签后的干净文字），免点小铅笔。
 import * as scriptModule from '@sillytavern/script';
 import * as regexEngine from '@sillytavern/scripts/extensions/regex/engine';
@@ -11,8 +12,6 @@ import {
     STATUS_BAR_RENDER_GUARD_AUTO_RECOVER_DELAYS,
     STATUS_BAR_RENDER_GUARD_MAX_NATIVE_RETRIES,
     STATUS_BAR_RENDER_GUARD_MAX_OPEN_HIDDEN_IFRAMES,
-    STATUS_BAR_RENDER_GUARD_NATIVE_PROBE_MAX_DEPTH,
-    STATUS_BAR_RENDER_GUARD_NATIVE_PROBE_MS,
     STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS,
     STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS,
     STATUS_BAR_RENDER_GUARD_RESIZE_MSG_TYPE,
@@ -114,8 +113,8 @@ const THEME_CSS_VARS_TO_MIRROR = [
 
 const REGEX_MARK_START = '\uE001BBT_SBRG_START\uE002';
 const REGEX_MARK_END = '\uE003BBT_SBRG_END\uE004';
-const MIN_IFRAME_HEIGHT_PX = 48;
-const MAX_IFRAME_HEIGHT_PX = 3200;
+const MIN_IFRAME_HEIGHT_PX = 36;
+const MAX_IFRAME_HEIGHT_PX = 2400;
 
 function isAutoRecoverEnabled() {
     return settings.statusBarAutoRecoverEnabled !== false;
@@ -371,11 +370,6 @@ pre.${STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS} {
     color: var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor, inherit));
 }
 
-.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS} .bbt-sbrg-btn:disabled {
-    opacity: 0.55;
-    cursor: wait;
-}
-
 .${STATUS_BAR_RENDER_GUARD_SHELL_CLASS} .bbt-sbrg-body {
     display: none;
     width: 100%;
@@ -462,8 +456,12 @@ function ensureWindowMessageListener(state) {
             return;
         }
 
-        const clamped = Math.max(MIN_IFRAME_HEIGHT_PX, Math.min(MAX_IFRAME_HEIGHT_PX, Math.ceil(rawHeight) + 2));
-        iframe.style.height = `${clamped}px`;
+        // 不再额外 +2px，避免外框高度回流触发无限拉长
+        const clamped = Math.max(MIN_IFRAME_HEIGHT_PX, Math.min(MAX_IFRAME_HEIGHT_PX, Math.ceil(rawHeight)));
+        const nextHeight = `${clamped}px`;
+        if (iframe.style.height !== nextHeight) {
+            iframe.style.height = nextHeight;
+        }
     };
 
     window.addEventListener('message', state.messageHandler);
@@ -642,11 +640,10 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
 
         const hidden = isMessageHidden(mesEl, mesId);
 
-        // 先清理已被酒馆助手接管的旧兜底节点，避免出现双份状态栏
+        // 仅当酒馆助手真正生成了 iframe 时，清理旧兜底节点，避免出现双份状态栏
         reconcileHostRenderedBlocks(state, mesText);
 
         if (hidden) {
-            // 楼层从“未隐藏”变为“已隐藏”时，撤掉未隐藏兜底 iframe
             restoreUnhiddenFallbackFramesInScope(state, mesText);
 
             if (isHiddenFoldEnabled()) {
@@ -655,7 +652,6 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
                 restoreHiddenFloorShellsInScope(state, mesText);
             }
         } else {
-            // 楼层从“已隐藏”变为“未隐藏”时，恢复被折叠的代码块
             restoreHiddenFloorShellsInScope(state, mesText);
 
             if (isAutoRecoverEnabled()) {
@@ -697,6 +693,7 @@ function isMessageHidden(mesEl, mesId) {
     return Boolean(chatList[mesId]?.is_system === true);
 }
 
+// 严格只认真正的宿主渲染 iframe；酒馆助手的「显示前端代码块」按钮不算已渲染！
 function isHostRenderedElement(el) {
     if (!(el instanceof HTMLElement)) {
         return false;
@@ -710,18 +707,133 @@ function isHostRenderedElement(el) {
     }
 
     if (el.tagName === 'IFRAME') {
-        return true;
+        return !el.classList.contains('bbt-sbrg-iframe');
+    }
+
+    return Boolean(el.querySelector('iframe:not(.bbt-sbrg-iframe)'));
+}
+
+// 识别酒馆助手为超深楼层生成的「显示前端代码块」折叠按钮（未真正渲染状态栏）
+function isHostCollapseCodeButton(el) {
+    if (!(el instanceof HTMLElement)) {
+        return false;
     }
 
     if (
-        el.classList.contains('TH-render')
-        || el.classList.contains('TH-collapse-code-block')
-        || /^TH-message--/i.test(el.id || '')
+        el.classList.contains(STATUS_BAR_RENDER_GUARD_SHELL_CLASS)
+        || el.classList.contains(STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS)
+    ) {
+        return false;
+    }
+
+    if (
+        el.classList.contains('TH-collapse-code-block-button')
+        || (el.classList.contains('TH-collapse-code-block') && el.tagName === 'BUTTON')
     ) {
         return true;
     }
 
-    return Boolean(el.querySelector('iframe, .TH-render, [id^="TH-message--"]'));
+    if (el.tagName === 'BUTTON' || el.classList.contains('menu_button')) {
+        const text = String(el.textContent || '').trim();
+        if (text === '显示前端代码块' || text === '隐藏前端代码块') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function findHostCollapseButtonsNearPre(pre) {
+    if (!(pre instanceof HTMLElement) || !pre.isConnected) {
+        return [];
+    }
+
+    const found = [];
+    const seen = new Set();
+
+    const collectFromNode = (node) => {
+        if (!(node instanceof HTMLElement) || node.contains(pre) || seen.has(node)) {
+            return;
+        }
+        if (isHostCollapseCodeButton(node)) {
+            seen.add(node);
+            found.push(node);
+            return;
+        }
+        if (node.classList.contains('TH-collapse-code-block') && !node.querySelector('iframe:not(.bbt-sbrg-iframe)')) {
+            seen.add(node);
+            found.push(node);
+        }
+    };
+
+    const scanSide = (startNode, direction) => {
+        let node = startNode;
+        let steps = 0;
+        while (node && steps < 3) {
+            if (node instanceof HTMLElement) {
+                if (
+                    node.classList.contains(STATUS_BAR_RENDER_GUARD_SHELL_CLASS)
+                    || node.classList.contains(STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS)
+                ) {
+                    node = direction === 'next' ? node.nextElementSibling : node.previousElementSibling;
+                    continue;
+                }
+                if (node.tagName === 'PRE') {
+                    break;
+                }
+                collectFromNode(node);
+                steps += 1;
+            }
+            node = direction === 'next' ? node.nextElementSibling : node.previousElementSibling;
+        }
+    };
+
+    scanSide(pre.previousElementSibling, 'prev');
+    scanSide(pre.nextElementSibling, 'next');
+
+    // 如果 pre 被包在酒馆助手的折叠容器里，查找容器内独立按钮（绝不隐藏包含 pre 的父容器）
+    const parent = pre.parentElement;
+    if (parent instanceof HTMLElement && parent.classList.contains('TH-collapse-code-block')) {
+        for (const child of parent.children) {
+            if (child !== pre) {
+                collectFromNode(child);
+            }
+        }
+    }
+
+    return found;
+}
+
+function hideHostCollapseButtonsForPre(pre, targetHolder) {
+    const buttons = findHostCollapseButtonsNearPre(pre);
+    if (!buttons.length) {
+        return;
+    }
+
+    if (!Array.isArray(targetHolder._bbtHiddenHostCollapseBtns)) {
+        targetHolder._bbtHiddenHostCollapseBtns = [];
+    }
+
+    for (const btn of buttons) {
+        btn.classList.add('bbt-sbrg-host-hidden');
+        if (!targetHolder._bbtHiddenHostCollapseBtns.includes(btn)) {
+            targetHolder._bbtHiddenHostCollapseBtns.push(btn);
+        }
+    }
+}
+
+function restoreHiddenHostCollapseButtons(targetHolder) {
+    const buttons = targetHolder?._bbtHiddenHostCollapseBtns;
+    if (!Array.isArray(buttons)) {
+        return;
+    }
+
+    for (const btn of buttons) {
+        if (btn instanceof HTMLElement) {
+            btn.classList.remove('bbt-sbrg-host-hidden');
+        }
+    }
+    targetHolder._bbtHiddenHostCollapseBtns = [];
 }
 
 function hasHostRenderedSibling(pre) {
@@ -729,7 +841,8 @@ function hasHostRenderedSibling(pre) {
         return false;
     }
 
-    if (pre.closest('.TH-render, .TH-collapse-code-block, [id^="TH-message--"]')) {
+    const hostRenderAncestor = pre.closest('.TH-render, [id^="TH-message--"]');
+    if (hostRenderAncestor instanceof HTMLElement && hostRenderAncestor.querySelector('iframe:not(.bbt-sbrg-iframe)')) {
         return true;
     }
 
@@ -761,11 +874,16 @@ function hasHostRenderedSibling(pre) {
     return checkNeighbor(pre.nextElementSibling, 'next') || checkNeighbor(pre.previousElementSibling, 'prev');
 }
 
-function isPreHiddenByHost(pre) {
+function isPreHiddenByNonCollapseHost(pre) {
     if (
         pre.classList.contains(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS)
         || pre.classList.contains(STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS)
     ) {
+        return false;
+    }
+
+    // 若 pre 是被酒馆助手的「显示前端代码块」按钮收起的（且无真实 iframe），仍视为未渲染代码块，应由本模块接管
+    if (findHostCollapseButtonsNearPre(pre).length > 0) {
         return false;
     }
 
@@ -832,7 +950,6 @@ function isFrontendStatusBarPre(pre) {
         return true;
     }
 
-    // 显式标注 html/htm/markup，或者整段本身就是带样式/类名的 HTML 容器片段
     const isExplicitHtmlLang = lang === 'html' || lang === 'htm' || lang === 'xhtml' || lang === 'markup' || lang === 'svg';
     const looksWrappedInTags = raw.startsWith('<') && raw.endsWith('>');
     if (isExplicitHtmlLang || looksWrappedInTags) {
@@ -857,7 +974,7 @@ function findUnrenderedFrontendPres(mesText) {
         if (hasHostRenderedSibling(pre)) {
             continue;
         }
-        if (isPreHiddenByHost(pre)) {
+        if (isPreHiddenByNonCollapseHost(pre)) {
             continue;
         }
         if (!isFrontendStatusBarPre(pre)) {
@@ -880,13 +997,11 @@ function reconcileHostRenderedBlocks(state, mesText) {
             continue;
         }
 
-        const unhiddenFrame = state.unhiddenFrameByPre.get(pre);
-        if (unhiddenFrame) {
+        if (state.unhiddenFrameByPre.get(pre)) {
             removeUnhiddenFallbackFrame(state, pre);
         }
 
-        const shell = state.shellByPre.get(pre);
-        if (shell && shell.dataset.bbtSbrgHostAdopted !== 'true') {
+        if (state.shellByPre.get(pre)) {
             removeHiddenFloorShell(state, pre);
         }
     }
@@ -963,6 +1078,7 @@ function recoverUnhiddenFloorFrontendBlocks(state, mesEl, mesText, mesId, allowF
 function mountUnhiddenFallbackFrame(state, pre) {
     const existing = state.unhiddenFrameByPre.get(pre);
     if (existing instanceof HTMLElement && existing.isConnected) {
+        hideHostCollapseButtonsForPre(pre, existing);
         return;
     }
 
@@ -974,6 +1090,7 @@ function mountUnhiddenFallbackFrame(state, pre) {
     const iframe = createSandboxedStatusIframe(state, rawHtml);
     wrapper.append(iframe);
 
+    hideHostCollapseButtonsForPre(pre, wrapper);
     pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
     pre.insertAdjacentElement('afterend', wrapper);
     state.unhiddenFrameByPre.set(pre, wrapper);
@@ -982,6 +1099,7 @@ function mountUnhiddenFallbackFrame(state, pre) {
 function removeUnhiddenFallbackFrame(state, pre) {
     const wrapper = state.unhiddenFrameByPre.get(pre);
     if (wrapper instanceof HTMLElement) {
+        restoreHiddenHostCollapseButtons(wrapper);
         cleanupIframesInside(state, wrapper);
         wrapper.remove();
     }
@@ -997,6 +1115,7 @@ function restoreUnhiddenFallbackFramesInScope(state, root) {
         if (prev instanceof HTMLElement && prev.tagName === 'PRE') {
             removeUnhiddenFallbackFrame(state, prev);
         } else {
+            restoreHiddenHostCollapseButtons(wrapper);
             cleanupIframesInside(state, wrapper);
             wrapper.remove();
         }
@@ -1012,7 +1131,7 @@ function restoreAllUnhiddenFallbackFrames() {
 }
 
 /* ============================================================================
- * Part B: 历史已隐藏楼层 — 折叠为操作条 + 破例按需渲染 + 原文查看
+ * Part B: 历史已隐藏楼层 — 折叠为操作条 + 0 延迟破例按需渲染 + 原文查看
  * ========================================================================== */
 
 function foldHiddenFloorFrontendBlocks(state, mesEl, mesText, mesId) {
@@ -1028,6 +1147,7 @@ function foldHiddenFloorFrontendBlocks(state, mesEl, mesText, mesId) {
         if (existingShell instanceof HTMLElement && existingShell.isConnected) {
             existingShell.dataset.bbtSbrgBlockIndex = String(blockIndex);
             existingShell.dataset.bbtSbrgMesId = String(mesId);
+            hideHostCollapseButtonsForPre(pre, existingShell);
             continue;
         }
 
@@ -1065,9 +1185,8 @@ function createHiddenFloorShell(state, mesEl, pre, mesId, blockIndex) {
     shell._bbtLabel = label;
     shell._bbtActions = actions;
     shell._bbtBody = body;
-    shell._bbtProbeTimer = null;
-    shell._bbtAdoptedHostEls = [];
 
+    hideHostCollapseButtonsForPre(pre, shell);
     pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
     pre.insertAdjacentElement('afterend', shell);
     state.shellByPre.set(pre, shell);
@@ -1075,7 +1194,7 @@ function createHiddenFloorShell(state, mesEl, pre, mesId, blockIndex) {
     renderHiddenShellUI(state, shell, 'collapsed');
 }
 
-function renderHiddenShellUI(state, shell, mode, { loading = false } = {}) {
+function renderHiddenShellUI(state, shell, mode) {
     shell.dataset.bbtSbrgMode = mode;
 
     const label = shell._bbtLabel;
@@ -1102,12 +1221,11 @@ function renderHiddenShellUI(state, shell, mode, { loading = false } = {}) {
     }
     label.append(icon, titleSpan);
 
-    const makeBtn = (text, primary, handler, disabled = false) => {
+    const makeBtn = (text, primary, handler) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = primary ? 'bbt-sbrg-btn bbt-sbrg-btn-primary' : 'bbt-sbrg-btn';
         btn.textContent = text;
-        btn.disabled = disabled;
         btn.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -1118,8 +1236,8 @@ function renderHiddenShellUI(state, shell, mode, { loading = false } = {}) {
 
     if (mode === 'collapsed') {
         actions.append(
-            makeBtn(loading ? '渲染中…' : '渲染', true, () => expandHiddenShellRendered(state, shell), loading),
-            makeBtn('原文', false, () => expandHiddenShellRaw(state, shell), loading),
+            makeBtn('渲染', true, () => expandHiddenShellRendered(state, shell)),
+            makeBtn('原文', false, () => expandHiddenShellRaw(state, shell)),
         );
     } else if (mode === 'rendered') {
         actions.append(
@@ -1135,26 +1253,12 @@ function renderHiddenShellUI(state, shell, mode, { loading = false } = {}) {
 }
 
 function clearHiddenShellContent(state, shell) {
-    if (shell._bbtProbeTimer) {
-        clearTimeout(shell._bbtProbeTimer);
-        shell._bbtProbeTimer = null;
-    }
-
     const body = shell._bbtBody;
     if (body instanceof HTMLElement) {
         cleanupIframesInside(state, body);
         body.textContent = '';
     }
 
-    if (Array.isArray(shell._bbtAdoptedHostEls) && shell._bbtAdoptedHostEls.length > 0) {
-        for (const el of shell._bbtAdoptedHostEls) {
-            if (el instanceof HTMLElement) {
-                el.classList.add('bbt-sbrg-host-hidden');
-            }
-        }
-    }
-
-    delete shell.dataset.bbtSbrgHostAdopted;
     const pre = shell._bbtPre;
     if (pre instanceof HTMLElement) {
         pre.classList.remove(STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS);
@@ -1195,6 +1299,8 @@ function collapseHiddenShell(state, shell) {
     renderHiddenShellUI(state, shell, 'collapsed');
 }
 
+// 历史已隐藏楼层点击「渲染」时，直接 0 延迟使用内置渲染框破例渲染，
+// 不唤醒酒馆助手（彻底避免弹出「显示前端代码块」按钮）
 function expandHiddenShellRendered(state, shell) {
     const pre = shell._bbtPre;
     if (!(pre instanceof HTMLElement) || !pre.isConnected) {
@@ -1203,78 +1309,12 @@ function expandHiddenShellRendered(state, shell) {
 
     clearHiddenShellContent(state, shell);
     enforceMaxOpenHiddenRenderedShells(state, shell);
-
-    // 若之前已由酒馆助手接管并暂存过原生节点，直接恢复显示
-    const reusableHostEls = (shell._bbtAdoptedHostEls || []).filter(el => el instanceof HTMLElement && el.isConnected);
-    if (reusableHostEls.length > 0) {
-        for (const el of reusableHostEls) {
-            el.classList.remove('bbt-sbrg-host-hidden');
-        }
-        shell.dataset.bbtSbrgHostAdopted = 'true';
-        renderHiddenShellUI(state, shell, 'rendered');
-        return;
-    }
-
-    const mesId = Number(shell.dataset.bbtSbrgMesId);
-    const chatList = Array.isArray(scriptModule.chat) ? scriptModule.chat : [];
-    const depth = Number.isInteger(mesId) && chatList.length > 0
-        ? Math.max(0, chatList.length - 1 - mesId)
-        : Number.POSITIVE_INFINITY;
-
-    // 深层历史楼层（肯定超出酒馆助手深度）直接 0ms 破例使用内置渲染框，不等超时
-    if (depth > STATUS_BAR_RENDER_GUARD_NATIVE_PROBE_MAX_DEPTH) {
-        mountHiddenShellSandboxIframe(state, shell, pre);
-        return;
-    }
-
-    // 较近楼层：先无闪烁探针唤醒酒馆助手；若 280ms 内未接管，立即破例切换内置渲染框
-    const parent = pre.parentElement;
-    const beforeSiblings = parent ? new Set(parent.children) : new Set();
-
-    pre.classList.remove(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
-    pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS);
-    renderHiddenShellUI(state, shell, 'collapsed', { loading: true });
-
-    emitNativeRenderForMessage(state, mesId);
-
-    shell._bbtProbeTimer = setTimeout(() => {
-        shell._bbtProbeTimer = null;
-        if (!shell.isConnected || !pre.isConnected) {
-            return;
-        }
-
-        const newlyAddedHostEls = [];
-        if (parent) {
-            for (const child of parent.children) {
-                if (!beforeSiblings.has(child) && isHostRenderedElement(child)) {
-                    newlyAddedHostEls.push(child);
-                }
-            }
-        }
-
-        if (newlyAddedHostEls.length > 0 || hasHostRenderedSibling(pre)) {
-            pre.classList.remove(STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS);
-            shell._bbtAdoptedHostEls = newlyAddedHostEls;
-            shell.dataset.bbtSbrgHostAdopted = 'true';
-            renderHiddenShellUI(state, shell, 'rendered');
-            return;
-        }
-
-        mountHiddenShellSandboxIframe(state, shell, pre);
-    }, STATUS_BAR_RENDER_GUARD_NATIVE_PROBE_MS);
-}
-
-function mountHiddenShellSandboxIframe(state, shell, pre) {
-    pre.classList.remove(STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS);
-    pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
+    hideHostCollapseButtonsForPre(pre, shell);
 
     const body = shell._bbtBody;
     if (!(body instanceof HTMLElement)) {
         return;
     }
-
-    cleanupIframesInside(state, body);
-    body.textContent = '';
 
     const rawHtml = extractPreCodeText(pre);
     const iframe = createSandboxedStatusIframe(state, rawHtml);
@@ -1313,17 +1353,7 @@ function expandHiddenShellRaw(state, shell) {
 function removeHiddenFloorShell(state, pre) {
     const shell = state.shellByPre.get(pre);
     if (shell instanceof HTMLElement) {
-        if (shell._bbtProbeTimer) {
-            clearTimeout(shell._bbtProbeTimer);
-            shell._bbtProbeTimer = null;
-        }
-        if (Array.isArray(shell._bbtAdoptedHostEls)) {
-            for (const el of shell._bbtAdoptedHostEls) {
-                if (el instanceof HTMLElement) {
-                    el.classList.remove('bbt-sbrg-host-hidden');
-                }
-            }
-        }
+        restoreHiddenHostCollapseButtons(shell);
         cleanupIframesInside(state, shell);
         untrackOpenHiddenShell(state, shell);
         shell.remove();
@@ -1340,6 +1370,7 @@ function restoreHiddenFloorShellsInScope(state, root) {
         if (pre instanceof HTMLElement) {
             removeHiddenFloorShell(state, pre);
         } else {
+            restoreHiddenHostCollapseButtons(shell);
             cleanupIframesInside(state, shell);
             untrackOpenHiddenShell(state, shell);
             shell.remove();
@@ -1507,7 +1538,6 @@ function extractOriginalTextForPre(mesEl, pre, mesId, blockIndex) {
         }
     }
 
-    // 兜底：若原文中本身就是直接写的 HTML（未走美化正则），剔除样式与脚本，只保留干净文字
     const cleaned = extractReadableTextFromHtml(extractPreCodeText(pre));
     if (cleaned) {
         return cleaned;
@@ -1580,7 +1610,7 @@ function extractReadableTextFromHtml(htmlString) {
 }
 
 /* ============================================================================
- * 内置自适应沙箱 iframe（用于历史楼层破例渲染 & 未隐藏楼层兜底补救）
+ * 内置自适应沙箱 iframe（防高度回环增长，仅测真实内容高度）
  * ========================================================================== */
 
 function buildMirroredThemeCssVars() {
@@ -1618,64 +1648,166 @@ html, body {
 }
 </style>`;
 
+    // 放在卡片自定义样式之后，彻底阻止 html/body 的 height:100% 或 min-height:100vh 引发回环撑高
+    const heightFixStyle = `
+<style data-bbt-sbrg-height-fix>
+html, body {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow-x: hidden;
+}
+</style>`;
+
     const resizeScript = `
 <script data-bbt-sbrg-resize>
 (function () {
     var frameId = ${safeFrameId};
     var msgType = ${safeMsgType};
     var lastHeight = 0;
-    function measure() {
+    var lastWidth = window.innerWidth || 0;
+    var monotonicGrowCount = 0;
+    var userActivityUntil = Date.now() + 1500;
+    var rafPending = false;
+
+    function markUserActivity() {
+        userActivityUntil = Date.now() + 1500;
+        monotonicGrowCount = 0;
+    }
+
+    function measureContentHeight() {
         var body = document.body;
-        var docEl = document.documentElement;
-        var h = 0;
-        if (body) {
-            h = Math.max(h, body.scrollHeight || 0, body.offsetHeight || 0);
-            var rect = body.getBoundingClientRect ? body.getBoundingClientRect() : null;
-            if (rect && rect.height) {
-                h = Math.max(h, Math.ceil(rect.height));
+        if (!body) return 0;
+
+        var cs = window.getComputedStyle ? window.getComputedStyle(body) : null;
+        var padBottom = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
+        var bodyRect = body.getBoundingClientRect ? body.getBoundingClientRect() : null;
+        var bodyTop = bodyRect ? bodyRect.top : 0;
+        var maxBottom = 0;
+        var children = body.children;
+
+        for (var i = 0; i < children.length; i++) {
+            var el = children[i];
+            var tag = el.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'TITLE') {
+                continue;
+            }
+            var elStyle = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            if (elStyle && (elStyle.display === 'none' || elStyle.position === 'fixed')) {
+                continue;
+            }
+            var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            if (!rect || (rect.height <= 0 && rect.width <= 0)) {
+                continue;
+            }
+            var mb = elStyle ? (parseFloat(elStyle.marginBottom) || 0) : 0;
+            var bottom = (rect.bottom - bodyTop) + mb;
+            if (bottom > maxBottom) {
+                maxBottom = bottom;
             }
         }
-        if (docEl) {
-            h = Math.max(h, docEl.scrollHeight || 0);
+
+        if (maxBottom > 0) {
+            return Math.ceil(maxBottom + padBottom);
         }
-        if (h > 0 && Math.abs(h - lastHeight) >= 2) {
-            lastHeight = h;
-            try {
-                window.parent.postMessage({ type: msgType, frameId: frameId, height: h }, '*');
-            } catch (e) {}
-        }
+
+        var fallbackH = bodyRect ? bodyRect.height : (body.offsetHeight || 0);
+        return Math.ceil(fallbackH || 0);
     }
-    if (typeof ResizeObserver === 'function') {
+
+    function reportHeight() {
+        rafPending = false;
+        var h = measureContentHeight();
+        if (!h || h <= 0) return;
+        if (Math.abs(h - lastHeight) < 2) return;
+
+        // 防无限拉高熔断：无用户交互时连续向上撑高超过 4 次立即锁定
+        if (lastHeight > 0 && h > lastHeight) {
+            if (Date.now() > userActivityUntil) {
+                monotonicGrowCount += 1;
+                if (monotonicGrowCount > 4) {
+                    return;
+                }
+            }
+        } else if (h < lastHeight) {
+            monotonicGrowCount = 0;
+        }
+
+        lastHeight = h;
         try {
-            var ro = new ResizeObserver(function () { measure(); });
-            if (document.documentElement) ro.observe(document.documentElement);
-            if (document.body) ro.observe(document.body);
+            window.parent.postMessage({ type: msgType, frameId: frameId, height: h }, '*');
         } catch (e) {}
     }
+
+    function scheduleMeasure() {
+        if (rafPending) return;
+        rafPending = true;
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(reportHeight);
+        } else {
+            setTimeout(reportHeight, 16);
+        }
+    }
+
+    // 仅观察 body（绝不观察 documentElement），防止 iframe 外框改高造成循环触发
+    if (typeof ResizeObserver === 'function' && document.body) {
+        try {
+            var ro = new ResizeObserver(function () {
+                scheduleMeasure();
+            });
+            ro.observe(document.body);
+        } catch (e) {}
+    }
+
     if (typeof MutationObserver === 'function' && document.body) {
         try {
-            var mo = new MutationObserver(function () { measure(); });
-            mo.observe(document.body, { childList: true, subtree: true, attributes: true });
+            var mo = new MutationObserver(function () {
+                scheduleMeasure();
+            });
+            mo.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class', 'style', 'open', 'hidden'],
+            });
         } catch (e) {}
     }
-    window.addEventListener('load', measure);
-    window.addEventListener('resize', measure);
-    document.addEventListener('click', function () {
-        setTimeout(measure, 30);
-        setTimeout(measure, 220);
-    }, true);
-    measure();
-    setTimeout(measure, 60);
-    setTimeout(measure, 260);
-    setTimeout(measure, 800);
+
+    window.addEventListener('load', function () {
+        markUserActivity();
+        scheduleMeasure();
+    });
+
+    // 仅横向宽度变化时重测，忽略单纯由父级设置 iframe 高度引起的垂直 resize
+    window.addEventListener('resize', function () {
+        var nextWidth = window.innerWidth || 0;
+        if (Math.abs(nextWidth - lastWidth) >= 2) {
+            lastWidth = nextWidth;
+            markUserActivity();
+            scheduleMeasure();
+        }
+    });
+
+    ['click', 'pointerdown', 'change', 'input', 'toggle'].forEach(function (evtName) {
+        document.addEventListener(evtName, function () {
+            markUserActivity();
+            setTimeout(scheduleMeasure, 30);
+            setTimeout(scheduleMeasure, 240);
+        }, true);
+    });
+
+    scheduleMeasure();
+    setTimeout(scheduleMeasure, 80);
+    setTimeout(scheduleMeasure, 320);
 })();
 </script>`;
 
+    const tailInjection = `${heightFixStyle}${resizeScript}`;
     const trimmed = String(rawHtml || '').trim();
     const hasDocTag = /<!doctype\s+html\b|<html[\s>]/i.test(trimmed);
 
     if (!hasDocTag) {
-        return `<!DOCTYPE html><html><head><meta charset="utf-8">${baseHeadInjection}</head><body>${trimmed}${resizeScript}</body></html>`;
+        return `<!DOCTYPE html><html><head><meta charset="utf-8">${baseHeadInjection}</head><body>${trimmed}${tailInjection}</body></html>`;
     }
 
     let docHtml = trimmed;
@@ -1688,11 +1820,11 @@ html, body {
     }
 
     if (/<\/body>/i.test(docHtml)) {
-        docHtml = docHtml.replace(/<\/body>/i, `${resizeScript}</body>`);
+        docHtml = docHtml.replace(/<\/body>/i, `${tailInjection}</body>`);
     } else if (/<\/html>/i.test(docHtml)) {
-        docHtml = docHtml.replace(/<\/html>/i, `${resizeScript}</html>`);
+        docHtml = docHtml.replace(/<\/html>/i, `${tailInjection}</html>`);
     } else {
-        docHtml = `${docHtml}${resizeScript}`;
+        docHtml = `${docHtml}${tailInjection}`;
     }
 
     return docHtml;
@@ -1707,7 +1839,7 @@ function createSandboxedStatusIframe(state, rawHtml) {
     iframe.dataset.bbtSbrgFrameId = frameId;
     iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     iframe.setAttribute('loading', 'eager');
-    iframe.style.height = '120px';
+    iframe.style.height = '80px';
     iframe.srcdoc = buildIframeSrcdoc(rawHtml, frameId);
 
     state.iframesById.set(frameId, iframe);
