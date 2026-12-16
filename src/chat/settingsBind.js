@@ -10,6 +10,7 @@ import { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 import { applyLongChatDomRenderOptimization } from './longChatRender.js';
 import { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
 import { settings } from './state.js';
+import { applyStatusBarRenderGuard } from './statusBarRenderGuard.js';
 import { applyStreamingRegexDefer, isStreamingRegexDeferSupported } from './streamingRegexDefer.js';
 import { applyMessageTripleClickEdit } from './tripleClickEdit.js';
 import { applyWelcomeRecentChatDirectOpenOptimization } from './welcomeRecent.js';
@@ -51,6 +52,22 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
             settings.streamingRegexDeferEnabled = Boolean($(this).prop('checked'));
             persistSettings();
             applyStreamingRegexDefer();
+        });
+
+    $('#bai_bai_toolkit_status_bar_auto_recover_enabled')
+        .prop('checked', settings.statusBarAutoRecoverEnabled !== false)
+        .on('input', function () {
+            settings.statusBarAutoRecoverEnabled = Boolean($(this).prop('checked'));
+            persistSettings();
+            applyStatusBarRenderGuard();
+        });
+
+    $('#bai_bai_toolkit_hidden_floor_frontend_fold_enabled')
+        .prop('checked', settings.hiddenFloorFrontendFoldEnabled !== false)
+        .on('input', function () {
+            settings.hiddenFloorFrontendFoldEnabled = Boolean($(this).prop('checked'));
+            persistSettings();
+            applyStatusBarRenderGuard();
         });
 
     $('#bai_bai_toolkit_chat_keyboard_scan_reduction_enabled')

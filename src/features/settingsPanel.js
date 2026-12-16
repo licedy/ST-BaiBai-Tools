@@ -261,6 +261,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyReduceLoadedFloors();
     chatOptimizations.applyLongChatDomRenderOptimization();
     chatOptimizations.applyStreamingRegexDefer();
+    chatOptimizations.applyStatusBarRenderGuard();
     chatOptimizations.applyChatKeyboardScanReduction();
     chatOptimizations.applyMessageCompletionScrollToMiddle();
     chatOptimizations.applyMobileAutoKeyboardSuppression();

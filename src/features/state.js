@@ -20,6 +20,8 @@ const defaultSettings = {
     translateMessageUpdatedOptimizationEnabled: true,
     longChatDomRenderOptimizationEnabled: true,
     streamingRegexDeferEnabled: true,
+    statusBarAutoRecoverEnabled: true,
+    hiddenFloorFrontendFoldEnabled: true,
     reduceLoadedFloorsEnabled: true,
     messageCompletionScrollToMiddleEnabled: true,
     chatListScrollOptimizationEnabled: true,

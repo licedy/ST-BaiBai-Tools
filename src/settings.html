@@ -133,6 +133,20 @@
                                     class="checkbox">
                                 <span>流式生成时跳过美化正则</span>
                             </label>
+                            <label class="checkbox_label"
+                                for="bai_bai_toolkit_status_bar_auto_recover_enabled"
+                                title="冷启动酒馆、切换对话或加载消息时，自动检测未隐藏楼层中漏渲染的状态栏前端代码；优先唤醒酒馆助手原生渲染，仍未接管时自动用内置自适应渲染框补救，无需手动点编辑触发。">
+                                <input id="bai_bai_toolkit_status_bar_auto_recover_enabled" type="checkbox"
+                                    class="checkbox">
+                                <span>未隐藏楼层状态栏自动补救渲染</span>
+                            </label>
+                            <label class="checkbox_label"
+                                for="bai_bai_toolkit_hidden_floor_frontend_fold_enabled"
+                                title="翻看历史已隐藏楼层时，正文正常显示，只将未渲染的状态栏前端代码折叠为简洁操作条，支持按需破例「渲染」（无视酒馆助手渲染深度限制，最多同时展开 3 层）或免点编辑直接看「原文」。">
+                                <input id="bai_bai_toolkit_hidden_floor_frontend_fold_enabled" type="checkbox"
+                                    class="checkbox">
+                                <span>历史已隐藏楼层状态栏按需展示</span>
+                            </label>
                             <label class="checkbox_label" for="bai_bai_toolkit_chat_keyboard_scan_reduction_enabled"
                                 title="进入角色卡或流式输出时，聊天楼层的 DOM 变化会让酒馆反复重新扫描键盘可点元素，造成卡顿。开启后在纯前端短路聊天区内的重复扫描，明显加快进卡与生成速度。">
                                 <input id="bai_bai_toolkit_chat_keyboard_scan_reduction_enabled" type="checkbox"
