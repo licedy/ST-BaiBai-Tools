@@ -58,6 +58,9 @@ const defaultSettings = {
     generateRetryMaxRetries: 3,
     generateBlacklistRetryEnabled: false,
     generateBlacklistRetryText: '',
+    reasoningBindingEnabled: false,
+    reasoningBindingShowToast: true,
+    reasoningBindingRules: [],
 };
 const linkedPresetOptimizationSettingKeys = [
     'presetScrollOptimizationEnabled',
@@ -135,7 +138,11 @@ function initializeSettings() {
     }
 
     for (const [key, value] of Object.entries(defaultSettings)) {
-        if (typeof extension_settings[SETTINGS_KEY][key] !== typeof value) {
+        if (Array.isArray(value)) {
+            if (!Array.isArray(extension_settings[SETTINGS_KEY][key])) {
+                extension_settings[SETTINGS_KEY][key] = [];
+            }
+        } else if (typeof extension_settings[SETTINGS_KEY][key] !== typeof value) {
             extension_settings[SETTINGS_KEY][key] = value;
         }
     }

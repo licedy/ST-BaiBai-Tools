@@ -432,6 +432,88 @@
                                     placeholder="抱歉，我无法&#10;I cannot assist&#10;/timeout|504/i"></textarea>
                             </div>
                         </fieldset>
+                        <fieldset
+                            style="border: 1px solid var(--SmartThemeBorderColor); border-radius: 5px; padding: 8px; margin-bottom: 10px;">
+                            <legend style="font-size: 0.9em; font-weight: bold; opacity: 0.8;"><i
+                                    class="fa-solid fa-brain"></i> 推理格式化自动切换</legend>
+                            <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                <label class="checkbox_label" for="bai_bai_toolkit_reasoning_binding_enabled"
+                                    style="align-items: center;"
+                                    title="按当前模型关键词（优先）或对话预设，自动切换酒馆「高级格式化 → 推理内容格式化」方案，发消息前也会兜底校对一次；不改动「添加到提示词 / 自动解析」等勾选。">
+                                    <input id="bai_bai_toolkit_reasoning_binding_enabled" type="checkbox"
+                                        class="checkbox">
+                                    <span>启用自动切换</span>
+                                </label>
+                                <p class="bbt-rb-hint">
+                                    按当前<strong>模型关键词（优先）</strong>或<strong>对话预设</strong>，自动切换酒馆「高级格式化 → 推理内容格式化」方案（如
+                                    <code>4c → Think XML</code>、<code>4n → check_list</code>），发消息前也会兜底校对一次。不改动「添加到提示词 / 自动解析」等勾选，未命中规则时保持当前不变。
+                                </p>
+                                <label class="checkbox_label" for="bai_bai_toolkit_reasoning_binding_show_toast"
+                                    style="align-items: center;">
+                                    <input id="bai_bai_toolkit_reasoning_binding_show_toast" type="checkbox"
+                                        class="checkbox">
+                                    <span>自动切换时弹出轻提示</span>
+                                </label>
+
+                                <div class="bbt-rb-status-card">
+                                    <div class="bbt-rb-status-head">
+                                        <span>当前状态检测</span>
+                                        <button id="bai_bai_toolkit_reasoning_binding_refresh" type="button"
+                                            class="bbt-rb-icon-btn" title="刷新检测" aria-label="刷新检测">
+                                            <i class="fa-solid fa-rotate"></i>
+                                        </button>
+                                    </div>
+                                    <div class="bbt-rb-kv">
+                                        <span class="bbt-rb-k">当前模型</span>
+                                        <code id="bai_bai_toolkit_reasoning_binding_cur_model" class="bbt-rb-v">未检测到</code>
+                                    </div>
+                                    <div class="bbt-rb-kv">
+                                        <span class="bbt-rb-k">当前预设</span>
+                                        <code id="bai_bai_toolkit_reasoning_binding_cur_preset" class="bbt-rb-v">未检测到</code>
+                                    </div>
+                                    <div class="bbt-rb-kv">
+                                        <span class="bbt-rb-k">当前格式化</span>
+                                        <code id="bai_bai_toolkit_reasoning_binding_cur_reasoning" class="bbt-rb-v">未检测到</code>
+                                    </div>
+                                    <div class="bbt-rb-kv">
+                                        <span class="bbt-rb-k">命中预览</span>
+                                        <span id="bai_bai_toolkit_reasoning_binding_cur_match" class="bbt-rb-match">未命中规则（保持当前不变）</span>
+                                    </div>
+                                    <div class="bbt-rb-quick-row">
+                                        <div id="bai_bai_toolkit_reasoning_binding_quick_model"
+                                            class="menu_button menu_button_icon" title="将当前模型绑定到当前推理格式化方案">
+                                            <i class="fa-solid fa-plus"></i>
+                                            <span>绑定当前模型</span>
+                                        </div>
+                                        <div id="bai_bai_toolkit_reasoning_binding_quick_preset"
+                                            class="menu_button menu_button_icon" title="将当前对话预设绑定到当前推理格式化方案">
+                                            <i class="fa-solid fa-plus"></i>
+                                            <span>绑定当前预设</span>
+                                        </div>
+                                        <div id="bai_bai_toolkit_reasoning_binding_test"
+                                            class="menu_button menu_button_icon" title="立即按当前规则测试切换推理格式化方案">
+                                            <i class="fa-solid fa-bolt"></i>
+                                            <span>立即测试应用</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="bbt-rb-rules-head">
+                                    <span style="font-size: 0.9em; font-weight: bold; opacity: 0.88;">绑定规则（<span
+                                            id="bai_bai_toolkit_reasoning_binding_count">0</span>）</span>
+                                    <div id="bai_bai_toolkit_reasoning_binding_add" class="menu_button menu_button_icon"
+                                        style="padding: 3px 8px; font-size: 0.86em;" title="手动添加绑定规则">
+                                        <i class="fa-solid fa-plus"></i>
+                                        <span>手动添加</span>
+                                    </div>
+                                </div>
+                                <ul id="bai_bai_toolkit_reasoning_binding_list" class="bbt-rb-rule-list"
+                                    style="display: none;"></ul>
+                                <p id="bai_bai_toolkit_reasoning_binding_empty" class="bbt-rb-hint">
+                                    还没有绑定规则。先在酒馆切到目标模型和对应推理格式化方案，再点上方「绑定当前模型」即可快速录入（录入时可把完整模型名精简成 <code>4c</code>、<code>4n</code> 等关键词）。
+                                </p>
+                            </div>
+                        </fieldset>
                         <label class="checkbox_label" for="bai_bai_toolkit_message_double_click_edit_enabled"
                             title="双击消息气泡快速进入编辑模式；开启后会自动关闭三击编辑楼层。">
                             <input id="bai_bai_toolkit_message_double_click_edit_enabled" type="checkbox"

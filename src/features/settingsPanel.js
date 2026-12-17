@@ -12,6 +12,7 @@ import { bindGenerateBlacklistRetrySettings } from './generateBlacklistRetry.js'
 import { bindGenerateRetrySettings } from './generateRetry.js';
 import { applyTranslateMessageUpdatedOptimization, patchAutoCompletePositioning, patchPowerUserResizeHandler, restoreAutoCompletePositioning, restorePowerUserResizeHandler } from './miscPatches.js';
 import { startPerformanceTrace, stopPerformanceTraceAndExport, updatePerformanceTraceControls } from './perfTrace.js';
+import { applyReasoningBinding, bindReasoningBindingSettings } from './reasoningBinding.js';
 import { applyRegexQuickOperationOptimization } from './regexQuickOps.js';
 import { isChatLossMitigationSupported } from './reloadGuard.js';
 import { MODULE_NAME, saveExtensionSettings, settings } from './state.js';
@@ -186,6 +187,7 @@ async function renderSettingsPanel() {
     bindGenerateRetrySettings({ saveSettings: saveExtensionSettings });
     bindFloorManagerSettings();
     bindGenerateBlacklistRetrySettings({ saveSettings: saveExtensionSettings });
+    bindReasoningBindingSettings({ saveSettings: saveExtensionSettings });
 
     $('#bai_bai_toolkit_translate_message_updated_optimization_enabled')
         .prop('checked', settings.translateMessageUpdatedOptimizationEnabled)
@@ -269,6 +271,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyMessageEditBottomActions();
     chatOptimizations.applyMessageTripleClickEdit();
     chatOptimizations.applyMessageCompletionSound();
+    applyReasoningBinding();
     installThemeSwitchPointerdownPrewarm();
 }
 
