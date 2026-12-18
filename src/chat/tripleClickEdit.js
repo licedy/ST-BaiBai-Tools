@@ -1,16 +1,176 @@
 import * as scriptModule from '@sillytavern/script';
-import { MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR } from './constants.js';
+import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
+import { MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR, STATUS_BAR_RENDER_GUARD_SHELL_CLASS, STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS } from './constants.js';
 import { ensureMobileMessageEditCaretVisible } from './mobileKeyboard.js';
-import { settings } from './state.js';
+import {
+    applyEditedTextToMessageObject,
+    applyRawRangeReplacement,
+    findBestRawSegmentRange,
+    stripZeroWidth,
+} from './paragraphEditCore.js';
+import { extensionState, LOG_PREFIX, settings } from './state.js';
+
+const PARAGRAPH_EDIT_STYLE_ID = 'bai_bai_toolkit_paragraph_edit_style';
+const PARAGRAPH_EDIT_STATE_KEY = '__baiBaiToolkitParagraphEditState';
+const TRIPLE_TAP_DELAY_MS = 500;
+const MAX_TAP_DISTANCE_PX = 30;
+const MAX_MOVE_DISTANCE_PX = 15;
+const TOUCH_SYNTHETIC_CLICK_GUARD_MS = 700;
+
+function getParagraphEditState() {
+    return extensionState[PARAGRAPH_EDIT_STATE_KEY] ??= {
+        tapCount: 0,
+        tapTimer: null,
+        lastTapX: 0,
+        lastTapY: 0,
+        lastTouchTriggerAt: 0,
+        editingPopupOpen: false,
+        deferredSavePending: false,
+        deferredSaveHooked: false,
+    };
+}
+
+function ensureParagraphEditStyle(enabled) {
+    const existing = document.getElementById(PARAGRAPH_EDIT_STYLE_ID);
+    if (!enabled) {
+        existing?.remove();
+        return;
+    }
+    if (existing) {
+        return;
+    }
+
+    const style = document.createElement('style');
+    style.id = PARAGRAPH_EDIT_STYLE_ID;
+    style.textContent = `
+.popup--animation-fast > * > textarea,
+.popup > * > textarea {
+    min-height: 72px !important;
+    field-sizing: content !important;
+    resize: vertical !important;
+}
+#chat .mes_text hr {
+    cursor: pointer;
+    position: relative;
+}
+#chat .mes_text hr::after {
+    content: "";
+    position: absolute;
+    top: -15px;
+    bottom: -15px;
+    left: 0;
+    right: 0;
+}
+`;
+    document.head.append(style);
+}
 
 function applyMessageTripleClickEdit() {
     const chatElement = document.getElementById('chat');
     if (!chatElement) return;
 
     chatElement.removeEventListener('click', handleMessageTripleClickEdit);
+    chatElement.removeEventListener('touchstart', handleParagraphTouchStart);
+    chatElement.removeEventListener('touchmove', handleParagraphTouchMove);
 
-    if (settings.messageDoubleClickEditEnabled || settings.messageTripleClickEditEnabled) {
+    const doubleEnabled = Boolean(settings.messageDoubleClickEditEnabled);
+    const tripleEnabled = Boolean(settings.messageTripleClickEditEnabled);
+
+    ensureParagraphEditStyle(tripleEnabled);
+
+    if (doubleEnabled || tripleEnabled) {
         chatElement.addEventListener('click', handleMessageTripleClickEdit);
+    }
+    if (tripleEnabled) {
+        chatElement.addEventListener('touchstart', handleParagraphTouchStart, { passive: true });
+        chatElement.addEventListener('touchmove', handleParagraphTouchMove, { passive: true });
+    } else {
+        resetTouchTapState();
+    }
+}
+
+function resetTouchTapState() {
+    const state = getParagraphEditState();
+    state.tapCount = 0;
+    if (state.tapTimer) {
+        clearTimeout(state.tapTimer);
+        state.tapTimer = null;
+    }
+}
+
+function isIgnoredParagraphClickTarget(target) {
+    if (!(target instanceof Element)) {
+        return true;
+    }
+    if (target.closest(MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR)) {
+        return true;
+    }
+    if (target.closest(`.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}, .${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`)) {
+        return true;
+    }
+    if (target.closest('button, a, input, select, textarea, summary, .mes_button, .menu_button')) {
+        return true;
+    }
+    return false;
+}
+
+function handleParagraphTouchStart(event) {
+    if (!settings.messageTripleClickEditEnabled) {
+        return;
+    }
+    if (!(event.target instanceof Element) || !event.target.closest('.mes_text') || isIgnoredParagraphClickTarget(event.target)) {
+        resetTouchTapState();
+        return;
+    }
+    if (event.touches?.length !== 1) {
+        resetTouchTapState();
+        return;
+    }
+
+    const touch = event.touches[0];
+    const curX = touch.clientX;
+    const curY = touch.clientY;
+    const state = getParagraphEditState();
+
+    if (state.tapCount > 0) {
+        const dist = Math.hypot(curX - state.lastTapX, curY - state.lastTapY);
+        if (dist > MAX_TAP_DISTANCE_PX) {
+            state.tapCount = 0;
+        }
+    }
+
+    state.tapCount += 1;
+    state.lastTapX = curX;
+    state.lastTapY = curY;
+
+    if (state.tapCount >= 3) {
+        resetTouchTapState();
+        state.lastTouchTriggerAt = Date.now();
+        void openParagraphEditorForEvent(event, { clientX: curX, clientY: curY });
+    } else {
+        if (state.tapTimer) {
+            clearTimeout(state.tapTimer);
+        }
+        state.tapTimer = setTimeout(() => {
+            state.tapCount = 0;
+            state.tapTimer = null;
+        }, TRIPLE_TAP_DELAY_MS);
+    }
+}
+
+function handleParagraphTouchMove(event) {
+    const state = getParagraphEditState();
+    if (state.tapCount === 0) {
+        return;
+    }
+    const touch = event.touches?.[0];
+    if (!touch) {
+        return;
+    }
+
+    const moveDist = Math.hypot(touch.clientX - state.lastTapX, touch.clientY - state.lastTapY);
+    if (moveDist > MAX_MOVE_DISTANCE_PX) {
+        resetTouchTapState();
     }
 }
 
@@ -19,16 +179,31 @@ function handleMessageTripleClickEdit(e) {
         return;
     }
 
-    // Ignore clicks on edit controls (textarea, native/bottom confirm/cancel buttons).
-    // These can live inside `.mes_text`, so a fast click on them would otherwise be
-    // misread as another multi-click and re-trigger the native `.mes_edit` handler,
-    // which saves the message (stripping blank lines) and reopens the editor.
     if (e.target.closest(MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR)) {
         return;
     }
 
-    // Already editing: re-triggering the edit button would force a save + reopen.
     if (document.querySelector('#chat #curEditTextarea')) {
+        return;
+    }
+
+    // 三击编辑楼层：启用段落精准编辑（移动端由 touchstart 防滑屏触发，桌面端由 detail === 3 触发）
+    if (settings.messageTripleClickEditEnabled && e.detail === 3) {
+        const state = getParagraphEditState();
+        if (Date.now() - state.lastTouchTriggerAt < TOUCH_SYNTHETIC_CLICK_GUARD_MS) {
+            return;
+        }
+        if (isIgnoredParagraphClickTarget(e.target)) {
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        void openParagraphEditorForEvent(e);
+        return;
+    }
+
+    // 双击编辑楼层：保留原生整楼编辑 + 光标定位
+    if (!settings.messageDoubleClickEditEnabled || e.detail !== 2) {
         return;
     }
 
@@ -54,7 +229,6 @@ function handleMessageTripleClickEdit(e) {
         scheduleMessageTripleClickEditorCaret(mes, caretOffset);
     }
 
-    // Clear text selection created by repeated clicking.
     const selection = window.getSelection();
     if (selection) {
         selection.removeAllRanges();
@@ -66,6 +240,348 @@ function isMessageClickEditTrigger(event) {
         (settings.messageDoubleClickEditEnabled && event.detail === 2)
         || (settings.messageTripleClickEditEnabled && event.detail === 3),
     );
+}
+
+function isAnyGenerationActive() {
+    const processor = scriptModule.streamingProcessor;
+    if (processor && !processor.isFinished && !processor.isStopped) {
+        return true;
+    }
+    if (typeof scriptModule.isGenerating === 'function') {
+        try {
+            return Boolean(scriptModule.isGenerating());
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
+function isFloorActivelyStreaming(mesId) {
+    const processor = scriptModule.streamingProcessor;
+    if (!processor || processor.isFinished || processor.isStopped) {
+        return false;
+    }
+    return Number(processor.messageId) === mesId;
+}
+
+function ensureDeferredSaveHook() {
+    const state = getParagraphEditState();
+    if (state.deferredSaveHooked) {
+        return;
+    }
+    const eventSource = scriptModule.eventSource;
+    const eventTypes = scriptModule.event_types;
+    if (!eventSource || typeof eventSource.on !== 'function' || !eventTypes) {
+        return;
+    }
+
+    const flushSave = () => {
+        if (!state.deferredSavePending) {
+            return;
+        }
+        state.deferredSavePending = false;
+        setTimeout(() => {
+            if (typeof scriptModule.saveChatConditional === 'function') {
+                void scriptModule.saveChatConditional();
+            }
+        }, 120);
+    };
+
+    for (const ev of [eventTypes.GENERATION_ENDED, eventTypes.GENERATION_STOPPED]) {
+        if (ev) {
+            eventSource.on(ev, flushSave);
+        }
+    }
+    state.deferredSaveHooked = true;
+}
+
+function getCleanElementText(el) {
+    if (!(el instanceof Element)) {
+        return '';
+    }
+    const clone = el.cloneNode(true);
+    if (clone instanceof Element) {
+        for (const junk of clone.querySelectorAll('style, script, noscript, svg, button')) {
+            junk.remove();
+        }
+    }
+    return stripZeroWidth(clone.textContent || '');
+}
+
+function getClickedLineFromTextNode(textNode, offset) {
+    if (!textNode || textNode.nodeType !== Node.TEXT_NODE) {
+        return '';
+    }
+    const parentTag = textNode.parentElement?.tagName?.toLowerCase() || '';
+    if (parentTag === 'style' || parentTag === 'script') {
+        return '';
+    }
+    const textContent = textNode.textContent || '';
+    let lineStart = Math.min(offset, textContent.length);
+    while (lineStart > 0 && textContent[lineStart - 1] !== '\n') {
+        lineStart -= 1;
+    }
+    let lineEnd = Math.min(offset, textContent.length);
+    while (lineEnd < textContent.length && textContent[lineEnd] !== '\n') {
+        lineEnd += 1;
+    }
+    return stripZeroWidth(textContent.slice(lineStart, lineEnd));
+}
+
+function getClickedParagraphText(event, element, mesTextEl, pointerOverride = null) {
+    const pointer = pointerOverride || getMessageTripleClickPointer(event);
+
+    if (pointer && Number.isFinite(pointer.clientX) && Number.isFinite(pointer.clientY)) {
+        const range = getCaretRangeFromPoint(pointer.clientX, pointer.clientY);
+        if (range && range.startContainer?.nodeType === Node.TEXT_NODE && isRangeInsideElement(range, mesTextEl)) {
+            const clickedLine = getClickedLineFromTextNode(range.startContainer, range.startOffset);
+            if (clickedLine) {
+                return clickedLine;
+            }
+        }
+    }
+
+    const sel = window.getSelection?.();
+    if (sel && sel.anchorNode && mesTextEl.contains(sel.anchorNode) && sel.anchorNode.nodeType === Node.TEXT_NODE) {
+        const lineFromSel = getClickedLineFromTextNode(sel.anchorNode, sel.anchorOffset || 0);
+        if (lineFromSel) {
+            return lineFromSel;
+        }
+    }
+
+    const codeEl = element.closest('pre, code');
+    if (codeEl && mesTextEl.contains(codeEl)) {
+        const codeText = getCleanElementText(codeEl);
+        if (codeText) {
+            return codeText;
+        }
+    }
+
+    const tagName = element.tagName?.toLowerCase() || '';
+    const isWholeContainer = element === mesTextEl
+        || tagName === 'content'
+        || element.querySelectorAll('p').length > 2;
+
+    if (!isWholeContainer) {
+        const cleanElText = getCleanElementText(element);
+        if (cleanElText) {
+            return cleanElText;
+        }
+    }
+
+    return '';
+}
+
+function getClickedCardCleanText(targetEl, mesTextEl) {
+    if (!(targetEl instanceof Element) || !(mesTextEl instanceof Element)) {
+        return '';
+    }
+    let cardEl = targetEl;
+    while (cardEl && cardEl !== mesTextEl && cardEl.parentElement !== mesTextEl) {
+        if (cardEl.tagName?.toLowerCase() === 'content') {
+            break;
+        }
+        cardEl = cardEl.parentElement;
+    }
+    if (cardEl && cardEl !== mesTextEl && cardEl.tagName?.toLowerCase() !== 'content') {
+        const text = getCleanElementText(cardEl);
+        if (text && text.length < 600) {
+            return text;
+        }
+    }
+    return '';
+}
+
+async function openParagraphEditorForEvent(event, pointerOverride = null) {
+    const state = getParagraphEditState();
+    if (state.editingPopupOpen) {
+        return;
+    }
+
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (!targetEl) {
+        return;
+    }
+
+    const mesTextEl = targetEl.closest('.mes_text');
+    const mesEl = mesTextEl?.closest('.mes[mesid]');
+    if (!(mesTextEl instanceof HTMLElement) || !(mesEl instanceof HTMLElement)) {
+        return;
+    }
+
+    if (document.querySelector('#chat #curEditTextarea')) {
+        return;
+    }
+
+    const mesId = Number(mesEl.getAttribute('mesid'));
+    const chatList = Array.isArray(scriptModule.chat) ? scriptModule.chat : (globalThis.SillyTavern?.getContext?.()?.chat || []);
+    const message = Number.isInteger(mesId) && mesId >= 0 ? chatList[mesId] : null;
+    if (!message) {
+        return;
+    }
+
+    // 正在流式输出的那一层本身无法边吐字边改（下个 token 会直接覆盖）
+    if (isFloorActivelyStreaming(mesId)) {
+        toastr?.info?.('当前楼层正在流式生成中，请等生成结束后再编辑', '三击段落编辑');
+        return;
+    }
+
+    const rawText = String(message.mes ?? '');
+    if (!rawText) {
+        return;
+    }
+
+    const chatEl = document.getElementById('chat');
+    const scrollTopBefore = chatEl ? chatEl.scrollTop : 0;
+
+    // 记录所有展开的 details 索引，确保刷新后准确恢复折叠状态
+    const openDetailIndices = [];
+    const detailsListBefore = mesTextEl.querySelectorAll('details');
+    detailsListBefore.forEach((el, idx) => {
+        if (el.hasAttribute('open') || el.open) {
+            openDetailIndices.push(idx);
+        }
+    });
+
+    const isHr = targetEl.tagName?.toLowerCase() === 'hr';
+    const isCodeBlock = Boolean(targetEl.closest('pre, code'));
+    const clickedDetails = targetEl.closest('details');
+    const preferInsideThink = Boolean(
+        clickedDetails && (
+            clickedDetails.classList.contains('mes_reasoning_details')
+            || /think|思维|思考/i.test(clickedDetails.querySelector('summary')?.textContent || '')
+        ),
+    );
+
+    const clickedRenderedText = isHr ? '' : getClickedParagraphText(event, targetEl, mesTextEl, pointerOverride);
+    if (!isHr && !clickedRenderedText) {
+        return;
+    }
+
+    const fakePointerEvent = pointerOverride
+        ? { clientX: pointerOverride.clientX, clientY: pointerOverride.clientY }
+        : event;
+    const expectedRawOffset = getMessageTripleClickRawCaretOffset(fakePointerEvent, mesEl, mesTextEl);
+    const cardCleanText = getClickedCardCleanText(targetEl, mesTextEl);
+
+    const matchedRange = findBestRawSegmentRange(rawText, clickedRenderedText, {
+        cardCleanText,
+        isCodeBlock,
+        isHr,
+        expectedRawOffset,
+        preferInsideThink,
+    });
+
+    if (!matchedRange) {
+        toastr?.info?.('未定位到对应原文段落，已取消编辑', '三击段落编辑');
+        return;
+    }
+
+    // 清除三击产生的文本选中高亮
+    window.getSelection?.()?.removeAllRanges?.();
+
+    state.editingPopupOpen = true;
+    let editedText;
+    try {
+        editedText = await callGenericPopup('编辑段落内容', POPUP_TYPE.INPUT, matchedRange.text, {
+            okButton: '确认',
+            cancelButton: '取消',
+            rows: Math.min(14, Math.max(4, matchedRange.text.split('\n').length + 1)),
+            allowVerticalScrolling: true,
+        });
+    } catch (error) {
+        console.error(`${LOG_PREFIX} 段落编辑弹窗异常`, error);
+        return;
+    } finally {
+        state.editingPopupOpen = false;
+    }
+
+    if (editedText === undefined || editedText === null || editedText === false) {
+        return;
+    }
+
+    const nextSegmentText = String(editedText);
+    if (nextSegmentText === matchedRange.text) {
+        return;
+    }
+
+    // 二次校验当前内存文本未在弹窗期间被外部覆盖
+    const latestRawText = String(message.mes ?? '');
+    let finalText = applyRawRangeReplacement(latestRawText, matchedRange, nextSegmentText);
+    if (finalText === null) {
+        const reMatched = findBestRawSegmentRange(latestRawText, clickedRenderedText, {
+            cardCleanText,
+            isCodeBlock,
+            isHr,
+            expectedRawOffset,
+            preferInsideThink,
+        });
+        if (!reMatched) {
+            toastr?.warning?.('该楼层内容已变化，未能安全写回，请重试', '三击段落编辑');
+            return;
+        }
+        finalText = applyRawRangeReplacement(latestRawText, reMatched, nextSegmentText);
+    }
+    if (finalText === null) {
+        return;
+    }
+
+    try {
+        // 同步更新 mes 与当前激活 swipe，杜绝刷新后回退成旧文本
+        applyEditedTextToMessageObject(message, finalText);
+
+        if (typeof scriptModule.updateMessageBlock === 'function') {
+            scriptModule.updateMessageBlock(mesId, message);
+        } else {
+            const ctx = globalThis.SillyTavern?.getContext?.();
+            ctx?.updateMessageBlock?.(mesId, message);
+        }
+
+        // 通知宿主与扩展（酒馆助手、状态栏等）楼层已编辑更新
+        const eventSource = scriptModule.eventSource;
+        const eventTypes = scriptModule.event_types;
+        if (eventSource && typeof eventSource.emit === 'function' && eventTypes) {
+            if (eventTypes.MESSAGE_EDITED) {
+                void eventSource.emit(eventTypes.MESSAGE_EDITED, mesId);
+            }
+            if (eventTypes.MESSAGE_UPDATED) {
+                void eventSource.emit(eventTypes.MESSAGE_UPDATED, mesId);
+            }
+        }
+
+        // 若底部另有楼层正在流式，先保持内存与 DOM 生效并在流式结束后自动补存盘；否则立刻存盘
+        if (isAnyGenerationActive()) {
+            ensureDeferredSaveHook();
+            state.deferredSavePending = true;
+        } else if (typeof scriptModule.saveChatConditional === 'function') {
+            await scriptModule.saveChatConditional();
+        }
+
+        const restoreFoldingAndScroll = () => {
+            const updatedMesText = document.querySelector(`#chat .mes[mesid="${mesId}"] .mes_text`);
+            if (updatedMesText && openDetailIndices.length > 0) {
+                const updatedDetails = updatedMesText.querySelectorAll('details');
+                for (const idx of openDetailIndices) {
+                    const detailEl = updatedDetails[idx];
+                    if (detailEl) {
+                        detailEl.setAttribute('open', '');
+                        detailEl.open = true;
+                    }
+                }
+            }
+            if (chatEl) {
+                chatEl.scrollTop = scrollTopBefore;
+            }
+        };
+
+        restoreFoldingAndScroll();
+        setTimeout(restoreFoldingAndScroll, 50);
+        setTimeout(restoreFoldingAndScroll, 150);
+    } catch (error) {
+        console.error(`${LOG_PREFIX} 段落编辑保存失败`, error);
+        toastr?.error?.('段落保存失败，请查看控制台日志', '三击段落编辑');
+    }
 }
 
 function getMessageTripleClickRawCaretOffset(event, mes, mesText) {

@@ -18,6 +18,107 @@ import { isChatLossMitigationSupported } from './reloadGuard.js';
 import { MODULE_NAME, saveExtensionSettings, settings } from './state.js';
 import { installThemeSwitchPointerdownPrewarm } from './theme.js';
 
+const FEATURE_TAB_STYLE_ID = 'bai_bai_toolkit_feature_tab_style';
+
+function ensureFeatureTabStyles() {
+    if (document.getElementById(FEATURE_TAB_STYLE_ID)) {
+        return;
+    }
+
+    const style = document.createElement('style');
+    style.id = FEATURE_TAB_STYLE_ID;
+    style.textContent = `
+        #bai_bai_toolkit_tab_features .bbt-feature-list {
+            gap: 9px;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-card {
+            border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+            border-radius: 7px;
+            background: rgba(128, 128, 145, 0.06);
+            overflow: hidden;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-card:hover {
+            border-color: var(--SmartThemeQuoteColor, var(--SmartThemeBorderColor));
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-card-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 1em;
+            font-weight: 700;
+            line-height: 1.35;
+            color: var(--SmartThemeBodyColor, inherit);
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-card-title i {
+            width: 16px;
+            text-align: center;
+            opacity: 0.9;
+            flex-shrink: 0;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-collapsible .bbt-feature-card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 12px;
+            cursor: pointer;
+            user-select: none;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-collapsible .bbt-feature-card-header:hover {
+            background: rgba(128, 128, 145, 0.08);
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-chevron {
+            font-size: 0.85em;
+            opacity: 0.72;
+            transition: transform 0.2s ease;
+            flex-shrink: 0;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-collapsible[data-bbt-drawer-open="true"] .bbt-feature-chevron {
+            transform: rotate(180deg);
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-collapsible[data-bbt-drawer-open="false"] .bbt-feature-card-body {
+            display: none;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-collapsible[data-bbt-drawer-open="true"] .bbt-feature-card-body {
+            padding: 10px 12px;
+            border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-standalone-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 12px;
+            margin: 0;
+            cursor: pointer;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-standalone-row:hover {
+            background: rgba(128, 128, 145, 0.08);
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-standalone-text {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            flex: 1;
+            min-width: 0;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-standalone-desc {
+            font-size: 0.84em;
+            opacity: 0.72;
+            line-height: 1.4;
+        }
+        #bai_bai_toolkit_tab_features .bbt-feature-standalone-check {
+            flex-shrink: 0;
+            margin: 0;
+            transform: scale(1.1);
+        }
+    `;
+    document.head.appendChild(style);
+}
+
 async function loadVersionedSettingsTemplate() {
     if (typeof settingsTemplateHtml === 'string' && settingsTemplateHtml.length > 0) {
         return settingsTemplateHtml;
@@ -42,9 +143,24 @@ async function renderSettingsPanel() {
     }
 
     const template = await loadVersionedSettingsTemplate();
+    ensureFeatureTabStyles();
     container.empty().append(template);
 
     container.find('.bai_bai_toolkit_current_version').text(EXTENSION_VERSION);
+
+    // 功能页折叠卡片交互（独立绑定，不与酒馆外层 inline-drawer 冲突）
+    container.find('.bbt-feature-collapsible .bbt-feature-card-header').on('click keydown', function (event) {
+        if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') {
+            return;
+        }
+        if (event.type === 'keydown') {
+            event.preventDefault();
+        }
+        const card = $(this).closest('.bbt-feature-collapsible');
+        const nextOpen = card.attr('data-bbt-drawer-open') !== 'true';
+        card.attr('data-bbt-drawer-open', nextOpen ? 'true' : 'false');
+        $(this).attr('aria-expanded', nextOpen ? 'true' : 'false');
+    });
 
     // Initialize tabs
     const tabs = container.find('.bai_bai_toolkit_tab');
