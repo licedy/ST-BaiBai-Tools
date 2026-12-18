@@ -61,6 +61,8 @@ const defaultSettings = {
     reasoningBindingEnabled: false,
     reasoningBindingShowToast: true,
     reasoningBindingRules: [],
+    generationSwipePreviewEnabled: true,
+    generationSwipePreviewAutoReturn: false,
 };
 const linkedPresetOptimizationSettingKeys = [
     'presetScrollOptimizationEnabled',

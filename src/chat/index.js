@@ -4,6 +4,7 @@ export { applyMessageCompletionScrollToMiddle } from './completionScroll.js';
 export { applyMessageCompletionSound } from './completionSound.js';
 export { applyChatDeleteEditFlowOptimization, isChatDeleteEditFlowSupported, isWelcomeRecentChatDirectOpenCompatibilityMode } from './deleteEditFlow.js';
 export { applyMessageEditBottomActions } from './editBottomActions.js';
+export { applyGenerationSwipePreview } from './generationSwipePreview.js';
 export { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 export { applyLongChatDomRenderOptimization } from './longChatRender.js';
 export { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';

@@ -386,6 +386,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyMobileMessageEditScrollGuard();
     chatOptimizations.applyMessageEditBottomActions();
     chatOptimizations.applyMessageTripleClickEdit();
+    chatOptimizations.applyGenerationSwipePreview();
     chatOptimizations.applyMessageCompletionSound();
     applyReasoningBinding();
     installThemeSwitchPointerdownPrewarm();

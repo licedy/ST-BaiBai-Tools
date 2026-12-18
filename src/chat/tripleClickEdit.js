@@ -1,6 +1,12 @@
 import * as scriptModule from '@sillytavern/script';
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
-import { MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR, STATUS_BAR_RENDER_GUARD_SHELL_CLASS, STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS } from './constants.js';
+import {
+    GENERATION_SWIPE_PREVIEW_BAR_CLASS,
+    GENERATION_SWIPE_PREVIEW_HOST_CLASS,
+    MESSAGE_EDIT_BOTTOM_ACTIONS_RELEVANT_SELECTOR,
+    STATUS_BAR_RENDER_GUARD_SHELL_CLASS,
+    STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS,
+} from './constants.js';
 import { ensureMobileMessageEditCaretVisible } from './mobileKeyboard.js';
 import {
     applyEditedTextToMessageObject,
@@ -106,6 +112,9 @@ function isIgnoredParagraphClickTarget(target) {
         return true;
     }
     if (target.closest(`.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}, .${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`)) {
+        return true;
+    }
+    if (target.closest(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}, .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`)) {
         return true;
     }
     if (target.closest('button, a, input, select, textarea, summary, .mes_button, .menu_button')) {

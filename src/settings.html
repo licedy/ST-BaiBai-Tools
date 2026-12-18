@@ -538,7 +538,39 @@
                             </div>
                         </div>
 
-                        <!-- 4. 双击编辑楼层（独立单条卡片，无需折叠） -->
+                        <!-- 4. 生成期间翻页（可折叠） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-book-open-reader"></i>
+                                    <span>生成期间翻页（查看历史 Swipe）</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_generation_swipe_preview_enabled"
+                                        style="align-items: center;"
+                                        title="等待 AI 生成新 Swipe 或重生成回复时，可直接点击楼层左右箭头或状态条按钮翻看其他已完成的 Swipe，随时一键切回正在生成的最新页；采用纯视图层预览，绝不篡改底层数据或打断后台生成。">
+                                        <input id="bai_bai_toolkit_generation_swipe_preview_enabled" type="checkbox"
+                                            class="checkbox">
+                                        <span>启用生成期间翻页</span>
+                                    </label>
+                                    <label class="checkbox_label" for="bai_bai_toolkit_generation_swipe_preview_auto_return"
+                                        style="align-items: center;"
+                                        title="默认关闭：生成完成时若你正在看历史页，会停留在当前页并在顶部提示「查看新回复 / 留在并切换到此页」，不打断阅读；勾选后则在生成结束时自动切回新生成的回复。">
+                                        <input id="bai_bai_toolkit_generation_swipe_preview_auto_return" type="checkbox"
+                                            class="checkbox">
+                                        <span>生成完成后自动切回新回复</span>
+                                    </label>
+                                    <small style="opacity: 0.72; line-height: 1.45;">
+                                        当最后一条 AI 楼层正在生成新 Swipe / 重生成、且已有其他历史 Swipe 时自动激活；翻看历史页不影响后台流式或非流式输出，也不会覆盖旧回复。
+                                    </small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 5. 双击编辑楼层（独立单条卡片，无需折叠） -->
                         <div class="bbt-feature-card bbt-feature-standalone">
                             <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_message_double_click_edit_enabled"
                                 title="双击消息气泡快速打开整楼编辑模式；开启后会自动关闭三击编辑楼层。">

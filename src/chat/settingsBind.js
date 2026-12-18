@@ -6,6 +6,7 @@ import { initializeMessageCompletionSoundControls } from './completionSound.js';
 import { LONG_CHAT_DOM_RENDER_FORCE_DISABLED, REDUCE_LOADED_FLOORS_CHAT_PATHS, REDUCE_LOADED_FLOORS_FETCH_KEY, REDUCE_LOADED_FLOORS_INPUT_IDS, REDUCE_LOADED_FLOORS_LIMIT } from './constants.js';
 import { applyChatDeleteEditFlowOptimization, isChatDeleteEditFlowSupported, isWelcomeRecentChatDirectOpenCompatibilityMode } from './deleteEditFlow.js';
 import { applyMessageEditBottomActions } from './editBottomActions.js';
+import { applyGenerationSwipePreview } from './generationSwipePreview.js';
 import { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 import { applyLongChatDomRenderOptimization } from './longChatRender.js';
 import { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
@@ -165,6 +166,21 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
             }
             persistSettings();
             applyMessageTripleClickEdit();
+        });
+
+    $('#bai_bai_toolkit_generation_swipe_preview_enabled')
+        .prop('checked', settings.generationSwipePreviewEnabled !== false)
+        .on('input', function () {
+            settings.generationSwipePreviewEnabled = Boolean($(this).prop('checked'));
+            persistSettings();
+            applyGenerationSwipePreview();
+        });
+
+    $('#bai_bai_toolkit_generation_swipe_preview_auto_return')
+        .prop('checked', settings.generationSwipePreviewAutoReturn === true)
+        .on('input', function () {
+            settings.generationSwipePreviewAutoReturn = Boolean($(this).prop('checked'));
+            persistSettings();
         });
 }
 
