@@ -8,7 +8,7 @@
 const IMMERSIVE_MUSIC_PROMPT_KEY = 'bai_bai_toolkit_immersive_music';
 const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'full']);
 const IMMERSIVE_MUSIC_PLAY_MODES = new Set(['list', 'single', 'shuffle']);
-const IMMERSIVE_MUSIC_API_MODES = new Set(['netease', 'meting', 'local']);
+const IMMERSIVE_MUSIC_API_MODES = new Set(['builtin', 'netease', 'meting', 'local']);
 const IMMERSIVE_MUSIC_QUALITIES = new Set(['standard', 'higher', 'exhigh', 'lossless']);
 const IMMERSIVE_MUSIC_IMMERSION_LEVELS = new Set(['off', 'subtle', 'medium', 'deep']);
 
@@ -97,8 +97,8 @@ function normalizePlayMode(mode) {
 }
 
 function normalizeApiMode(mode) {
-    const val = String(mode || 'netease').trim().toLowerCase();
-    return IMMERSIVE_MUSIC_API_MODES.has(val) ? val : 'netease';
+    const val = String(mode || 'builtin').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_API_MODES.has(val) ? val : 'builtin';
 }
 
 function normalizeQuality(quality) {
@@ -154,19 +154,20 @@ function parseNeteasePlaylistId(input) {
 }
 
 /**
- * 归一化曲目对象，兼容网易云 / Meting / 本地文件 / 音频直链 / 外置伴侣五种来源。
+ * 归一化曲目对象，兼容网易云 / QQ 音乐 / Meting / 文本待搜 / 本地文件 / 音频直链 / 外置伴侣七种来源。
  */
 function normalizeTrack(raw) {
     if (!raw || typeof raw !== 'object') {
         return null;
     }
-    const title = String(raw.title || raw.name || '').trim();
+    const title = String(raw.title || raw.name || raw.song || '').trim();
     if (!title) {
         return null;
     }
-    const source = ['netease', 'meting', 'local', 'url', 'companion'].includes(raw.source)
+    const allowedSources = ['netease', 'tencent', 'meting', 'query', 'local', 'url', 'companion'];
+    const source = allowedSources.includes(raw.source)
         ? raw.source
-        : 'url';
+        : (raw.url ? 'url' : 'query');
     const rawId = raw.id != null && String(raw.id).trim() !== ''
         ? String(raw.id).trim()
         : `${source}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -174,11 +175,13 @@ function normalizeTrack(raw) {
     return {
         id: rawId,
         source,
-        songId: raw.songId != null ? String(raw.songId).trim() : (source === 'netease' ? rawId : ''),
+        songId: raw.songId != null
+            ? String(raw.songId).trim()
+            : ((source === 'netease' || source === 'tencent') ? rawId.replace(/^(netease|tencent)_/, '') : ''),
         title,
-        artist: String(raw.artist || '未知歌手').trim() || '未知歌手',
+        artist: String(raw.artist || raw.singer || raw.author || (source === 'query' ? '' : '未知歌手')).trim() || (source === 'query' ? '' : '未知歌手'),
         album: String(raw.album || '').trim(),
-        cover: String(raw.cover || '').trim(),
+        cover: String(raw.cover || raw.pic || '').trim(),
         url: String(raw.url || '').trim(),
         lrc: String(raw.lrc || '').trim(),
         lrcUrl: String(raw.lrcUrl || '').trim(),
@@ -186,6 +189,208 @@ function normalizeTrack(raw) {
         fee: Number.isFinite(Number(raw.fee)) ? Number(raw.fee) : 0,
         localKey: String(raw.localKey || '').trim(),
     };
+}
+
+function getTrackDedupeKey(track) {
+    if (!track) return '';
+    if ((track.source === 'netease' || track.source === 'tencent') && track.songId) {
+        return `${track.source}:${track.songId}`;
+    }
+    if (track.source === 'local' && track.localKey) {
+        return `local:${track.localKey}`;
+    }
+    const normTitle = String(track.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const normArtist = String(track.artist || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return `name:${normTitle}::${normArtist === '未知歌手' ? '' : normArtist}`;
+}
+
+/**
+ * 解析纯文本歌单（每行一首，支持「歌名 - 歌手」「1. 歌名 - 歌手」「《歌名》 歌手」或纯歌名）。
+ */
+function parsePlainTextPlaylist(rawText) {
+    const lines = String(rawText || '').split(/\r?\n/);
+    const tracks = [];
+    const seen = new Set();
+
+    for (let i = 0; i < lines.length; i += 1) {
+        let line = lines[i].trim();
+        if (!line || line.startsWith('#') || line.startsWith('//')) {
+            continue;
+        }
+        // 去掉常见序号前缀：1. / 01、 / (1) / [1] / - / •
+        line = line.replace(/^(?:\[\d+\]|\(\d+\)|\d+\s*[.)、:：]|[-•·*]\s+)/, '').trim();
+        if (!line) continue;
+
+        let title = '';
+        let artist = '';
+
+        // 优先识别「《歌名》 歌手」或「《歌名》- 歌手」
+        const bookMatch = line.match(/^《([^》]+)》\s*(?:[-—–/|·]\s*)?(.*)$/);
+        if (bookMatch) {
+            title = bookMatch[1].trim();
+            artist = bookMatch[2].trim();
+        } else {
+            // 识别「歌名 - 歌手」「歌名 — 歌手」「歌名 | 歌手」「歌名\t歌手」
+            const sepMatch = line.match(/^(.+?)\s*(?:\t|\s+[-—–/|]\s+|—|–|\|)\s*(.+)$/);
+            if (sepMatch) {
+                title = sepMatch[1].trim();
+                artist = sepMatch[2].trim();
+            } else {
+                const tightDash = line.match(/^(.+?)-(.+)$/);
+                if (tightDash && tightDash[1].trim() && tightDash[2].trim()) {
+                    title = tightDash[1].trim();
+                    artist = tightDash[2].trim();
+                } else {
+                    title = line;
+                }
+            }
+        }
+
+        title = title.replace(/^《|》$/g, '').trim();
+        if (!title) continue;
+
+        const track = normalizeTrack({
+            id: `query_${i}_${title.slice(0, 16)}_${artist.slice(0, 12)}`.replace(/\s+/g, '_'),
+            source: 'query',
+            title,
+            artist,
+        });
+        if (!track) continue;
+
+        const key = getTrackDedupeKey(track);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tracks.push(track);
+    }
+
+    return tracks;
+}
+
+/**
+ * 导出歌单为易读纯文本（每行「歌名 - 歌手」）。
+ */
+function exportPlaylistToPlainText(tracks) {
+    return (Array.isArray(tracks) ? tracks : [])
+        .map(normalizeTrack)
+        .filter(Boolean)
+        .map((t) => {
+            const artist = t.artist && t.artist !== '未知歌手' ? t.artist : '';
+            return artist ? `${t.title} - ${artist}` : t.title;
+        })
+        .join('\n');
+}
+
+/**
+ * 导出歌单为柏宝箱标准 JSON 字符串（自动剔除仅本机有效的临时 Blob 字段）。
+ */
+function exportPlaylistToJson(tracks, name = '我的歌单') {
+    const cleanTracks = (Array.isArray(tracks) ? tracks : [])
+        .map(normalizeTrack)
+        .filter(Boolean)
+        .filter(t => t.source !== 'local')
+        .map(t => ({
+            id: t.id,
+            source: t.source,
+            songId: t.songId,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            cover: t.cover,
+            url: t.url,
+            lrc: t.lrc,
+            lrcUrl: t.lrcUrl,
+            duration: t.duration,
+        }));
+
+    return JSON.stringify({
+        format: 'bai-bai-toolkit-playlist',
+        version: 1,
+        name: String(name || '我的歌单').trim() || '我的歌单',
+        exportedAt: new Date().toISOString(),
+        tracks: cleanTracks,
+    }, null, 2);
+}
+
+/**
+ * 通用歌单导入解析器：自动识别 JSON 备份文件（标准导出/数组/多歌单对象）或纯文本清单。
+ */
+function parseImportedPlaylistPayload(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) {
+        return { format: 'text', name: '', tracks: [] };
+    }
+
+    if (text.startsWith('{') || text.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(text);
+            let rawItems = [];
+            let name = '';
+            if (Array.isArray(parsed)) {
+                rawItems = parsed;
+            } else if (parsed && typeof parsed === 'object') {
+                name = String(parsed.name || parsed.playlistName || '').trim();
+                if (Array.isArray(parsed.tracks)) {
+                    rawItems = parsed.tracks;
+                } else if (Array.isArray(parsed.songs)) {
+                    rawItems = parsed.songs;
+                } else if (Array.isArray(parsed.list)) {
+                    rawItems = parsed.list;
+                } else if (Array.isArray(parsed.playlists)) {
+                    for (const pl of parsed.playlists) {
+                        if (Array.isArray(pl?.tracks)) rawItems.push(...pl.tracks);
+                    }
+                }
+            }
+            const tracks = [];
+            const seen = new Set();
+            for (const item of rawItems) {
+                const track = typeof item === 'string'
+                    ? parsePlainTextPlaylist(item)[0]
+                    : normalizeTrack(item);
+                if (!track) continue;
+                const key = getTrackDedupeKey(track);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                tracks.push(track);
+            }
+            return { format: 'json', name, tracks };
+        } catch {
+            // 非合法 JSON，回退按纯文本歌单解析
+        }
+    }
+
+    return {
+        format: 'text',
+        name: '',
+        tracks: parsePlainTextPlaylist(text),
+    };
+}
+
+/**
+ * 合并两份曲目列表并按曲目去重（返回新数组与新增条数）。
+ */
+function mergeTracksDedupe(existingTracks = [], incomingTracks = []) {
+    const result = [];
+    const seen = new Set();
+    for (const raw of (Array.isArray(existingTracks) ? existingTracks : [])) {
+        const track = normalizeTrack(raw);
+        if (!track) continue;
+        const key = getTrackDedupeKey(track);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push(track);
+    }
+    let addedCount = 0;
+    for (const raw of (Array.isArray(incomingTracks) ? incomingTracks : [])) {
+        const track = normalizeTrack(raw);
+        if (!track) continue;
+        const key = getTrackDedupeKey(track);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push(track);
+        addedCount += 1;
+    }
+    return { tracks: result, addedCount };
 }
 
 /**
@@ -447,10 +652,14 @@ export {
     IMMERSIVE_MUSIC_SKIN_MODES,
     buildImmersiveMusicPrompt,
     clampVolume,
+    exportPlaylistToJson,
+    exportPlaylistToPlainText,
     extractStoryMusicQuery,
     findActiveLyricIndex,
     formatDurationSeconds,
     getLyricSnippetForPrompt,
+    getTrackDedupeKey,
+    mergeTracksDedupe,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
@@ -460,7 +669,9 @@ export {
     normalizeSkinMode,
     normalizeTrack,
     parseCustomStoryMoodRules,
+    parseImportedPlaylistPayload,
     parseLrcLyrics,
     parseNeteasePlaylistId,
+    parsePlainTextPlaylist,
     stripNonStoryMarkup,
 };

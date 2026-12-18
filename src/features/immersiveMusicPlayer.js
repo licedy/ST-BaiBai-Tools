@@ -12,6 +12,7 @@ import {
     findActiveLyricIndex,
     formatDurationSeconds,
     getLyricSnippetForPrompt,
+    mergeTracksDedupe,
     normalizeImmersionLevel,
     normalizePlayMode,
     normalizeSkinMode,
@@ -22,7 +23,8 @@ import {
     fetchNeteaseUserPlaylists,
     fetchOnlinePlaylistTracks,
     fetchOnlineSongLyric,
-    resolveOnlineSongUrl,
+    resolveFallbackSongUrl,
+    resolveOnlineSongCandidates,
     searchOnlineSongs,
 } from './immersiveMusicApi.js';
 import {
@@ -574,6 +576,8 @@ function createImmersiveMusicPlayer({
     saveSettings,
     onStateChange,
     onRequestStorySearch,
+    onOpenImportPlaylist,
+    onOpenExportPlaylist,
 }) {
     const audio = new Audio();
     audio.preload = 'auto';
@@ -598,6 +602,9 @@ function createImmersiveMusicPlayer({
     let resizeHandler = null;
     let lastPos = { x: null, y: null };
     let lastLyricRenderKey = '';
+    let pendingPlayCandidates = [];
+    let fallbackAttemptedForTrackId = '';
+    let playbackSessionToken = 0;
 
     function emitStateChange() {
         const lyricSnippet = getLyricSnippetForPrompt(parsedLyrics, activeLyricIndex, currentTrack?.lrc || '');
@@ -742,12 +749,150 @@ function createImmersiveMusicPlayer({
         };
     }
 
+    function cacheMatchedTrackBack(originalTrackId, matchedTrack) {
+        if (!matchedTrack) return;
+        const applyEnrich = (item) => ({
+            ...item,
+            source: matchedTrack.source,
+            songId: matchedTrack.songId,
+            artist: item.artist && item.artist !== '未知歌手' ? item.artist : matchedTrack.artist,
+            album: item.album || matchedTrack.album,
+            cover: item.cover || matchedTrack.cover,
+            url: matchedTrack.url || item.url,
+            lrcUrl: matchedTrack.lrcUrl || item.lrcUrl,
+        });
+
+        const qIdx = queue.findIndex(t => t.id === originalTrackId);
+        if (qIdx >= 0) {
+            queue[qIdx] = normalizeTrack(applyEnrich(queue[qIdx])) || queue[qIdx];
+        }
+        const mine = getMyPlaylist();
+        const mIdx = mine.findIndex(t => t.id === originalTrackId);
+        if (mIdx >= 0) {
+            mine[mIdx] = normalizeTrack(applyEnrich(mine[mIdx])) || mine[mIdx];
+            saveMyPlaylist(mine);
+        }
+    }
+
+    function requestLyricInBackground(trackForLyric, token) {
+        if (!trackForLyric || trackForLyric.lrc) return;
+        if (!['netease', 'tencent', 'meting'].includes(trackForLyric.source)) return;
+        const s = getSettings();
+        void fetchOnlineSongLyric({
+            mode: s.immersiveMusicApiMode,
+            baseUrl: s.immersiveMusicApiBaseUrl,
+            track: trackForLyric,
+            cookie: s.immersiveMusicNeteaseCookie,
+            realIpEnabled: s.immersiveMusicRealIpEnabled !== false,
+        }).then((lrcText) => {
+            if (token !== playbackSessionToken || !currentTrack || !lrcText) return;
+            currentTrack.lrc = lrcText;
+            parsedLyrics = parseLrcLyrics(lrcText);
+            activeLyricIndex = findActiveLyricIndex(parsedLyrics, audio.currentTime);
+            render();
+            emitStateChange();
+        });
+    }
+
+    async function tryStartCandidateUrl(url, { autoPlay = true, token } = {}) {
+        if (!url || token !== playbackSessionToken) return false;
+        const s = getSettings();
+        audio.volume = clampVolume(s.immersiveMusicVolume);
+        audio.src = url;
+        audio.load();
+        if (autoPlay) {
+            await audio.play();
+            if (token !== playbackSessionToken) return false;
+            isPlaying = true;
+        } else {
+            isPlaying = false;
+        }
+        return true;
+    }
+
+    async function handlePlaybackChannelFailover(token) {
+        if (token !== playbackSessionToken || !currentTrack) return false;
+        if (currentTrack.source === 'companion' || currentTrack.source === 'local') {
+            return false;
+        }
+
+        // 1. 优先尝试当前曲目的下一个备用节点
+        while (pendingPlayCandidates.length > 0) {
+            const nextUrl = pendingPlayCandidates.shift();
+            if (!nextUrl) continue;
+            try {
+                const ok = await tryStartCandidateUrl(nextUrl, { autoPlay: true, token });
+                if (ok) {
+                    isLoadingTrack = false;
+                    render();
+                    emitStateChange();
+                    return true;
+                }
+            } catch {
+                // 继续尝试下一个候选直链
+            }
+        }
+
+        // 2. 自动跨渠道静默换源兜底（例如网易云版权受限自动切至 QQ 渠道播放同曲）
+        if (fallbackAttemptedForTrackId !== currentTrack.id) {
+            fallbackAttemptedForTrackId = currentTrack.id;
+            isLoadingTrack = true;
+            render();
+            try {
+                const fb = await resolveFallbackSongUrl(currentTrack);
+                if (token !== playbackSessionToken) return false;
+                if (fb.fallbackTrack && !currentTrack.cover && fb.fallbackTrack.cover) {
+                    currentTrack.cover = fb.fallbackTrack.cover;
+                }
+                if (fb.fallbackTrack && !currentTrack.lrc) {
+                    requestLyricInBackground(fb.fallbackTrack, token);
+                }
+                const fbUrls = Array.isArray(fb.candidates) ? [...fb.candidates] : [];
+                while (fbUrls.length > 0) {
+                    const url = fbUrls.shift();
+                    pendingPlayCandidates = [...fbUrls];
+                    try {
+                        const ok = await tryStartCandidateUrl(url, { autoPlay: true, token });
+                        if (ok) {
+                            isLoadingTrack = false;
+                            render();
+                            emitStateChange();
+                            return true;
+                        }
+                    } catch {
+                        // 尝试下一兜底地址
+                    }
+                }
+            } catch {
+                // 全部渠道均失败
+            }
+        }
+
+        if (token === playbackSessionToken) {
+            isLoadingTrack = false;
+            isPlaying = false;
+            render();
+            emitStateChange();
+            globalThis.toastr?.warning(
+                `《${currentTrack.title}》暂时无法播放，已自动尝试所有内置渠道，可换一首或导入本地音频。`,
+                '声临其境',
+                { timeOut: 3200 },
+            );
+        }
+        return false;
+    }
+
     async function playTrackAtIndex(index, { autoPlay = true } = {}) {
         if (!Array.isArray(queue) || index < 0 || index >= queue.length) {
             return false;
         }
         const track = normalizeTrack(queue[index]);
         if (!track) return false;
+
+        playbackSessionToken += 1;
+        const token = playbackSessionToken;
+        pendingPlayCandidates = [];
+        fallbackAttemptedForTrackId = '';
 
         currentIndex = index;
         currentTrack = track;
@@ -771,16 +916,17 @@ function createImmersiveMusicPlayer({
         }
 
         try {
-            let playUrl = '';
-            let isTrial = false;
+            let candidates = [];
+            let trackForLyric = track;
 
             if (track.source === 'local') {
-                playUrl = await getLocalAudioBlobUrl(track.localKey);
-                if (!playUrl) {
+                const localUrl = await getLocalAudioBlobUrl(track.localKey);
+                if (!localUrl) {
                     throw new Error('本机未找到该本地音频文件（可能已清除缓存）。');
                 }
+                candidates = [localUrl];
             } else {
-                const resolved = await resolveOnlineSongUrl({
+                const resolved = await resolveOnlineSongCandidates({
                     mode: s.immersiveMusicApiMode,
                     baseUrl: s.immersiveMusicApiBaseUrl,
                     track,
@@ -788,56 +934,53 @@ function createImmersiveMusicPlayer({
                     cookie: s.immersiveMusicNeteaseCookie,
                     realIpEnabled: s.immersiveMusicRealIpEnabled !== false,
                 });
-                playUrl = resolved.url;
-                isTrial = resolved.isTrial;
+                if (token !== playbackSessionToken) return false;
+
+                candidates = Array.isArray(resolved.candidates) ? [...resolved.candidates] : [];
+                if (resolved.matchedTrack) {
+                    // 文本清单导入的曲目首次播放匹配成功后回填封面/ID，下次点击秒播
+                    cacheMatchedTrackBack(track.id, resolved.matchedTrack);
+                    trackForLyric = resolved.matchedTrack;
+                    if (!currentTrack.cover && resolved.matchedTrack.cover) {
+                        currentTrack.cover = resolved.matchedTrack.cover;
+                    }
+                    if ((!currentTrack.artist || currentTrack.artist === '未知歌手') && resolved.matchedTrack.artist) {
+                        currentTrack.artist = resolved.matchedTrack.artist;
+                    }
+                    currentTrack.source = resolved.matchedTrack.source;
+                    currentTrack.songId = resolved.matchedTrack.songId;
+                }
             }
 
             // 异步拉取同步歌词（不阻塞开播）
-            if (!track.lrc && (track.source === 'netease' || track.source === 'meting')) {
-                void fetchOnlineSongLyric({
-                    mode: s.immersiveMusicApiMode,
-                    baseUrl: s.immersiveMusicApiBaseUrl,
-                    track,
-                    cookie: s.immersiveMusicNeteaseCookie,
-                    realIpEnabled: s.immersiveMusicRealIpEnabled !== false,
-                }).then((lrcText) => {
-                    if (currentTrack?.id !== track.id || !lrcText) return;
-                    currentTrack.lrc = lrcText;
-                    parsedLyrics = parseLrcLyrics(lrcText);
-                    activeLyricIndex = findActiveLyricIndex(parsedLyrics, audio.currentTime);
-                    render();
-                    emitStateChange();
-                });
+            requestLyricInBackground(trackForLyric, token);
+
+            if (candidates.length === 0) {
+                return await handlePlaybackChannelFailover(token);
             }
 
-            if (!playUrl) {
-                throw new Error('该歌曲暂无可播直链（可能需登录 VIP 账号或换一首）。');
-            }
-
-            if (isTrial) {
-                globalThis.toastr?.info(
-                    `《${track.title}》当前为 VIP 试听片段，登录 VIP 账号后可听完整版。`,
-                    '声临其境',
-                    { timeOut: 3000 },
-                );
-            }
-
-            audio.volume = clampVolume(s.immersiveMusicVolume);
-            audio.src = playUrl;
-            audio.load();
+            const firstUrl = candidates.shift();
+            pendingPlayCandidates = candidates;
             isLoadingTrack = false;
 
-            if (autoPlay) {
-                await audio.play();
-                isPlaying = true;
-            } else {
-                isPlaying = false;
+            try {
+                await tryStartCandidateUrl(firstUrl, { autoPlay, token });
+                if (token !== playbackSessionToken) return false;
+                render();
+                emitStateChange();
+                return true;
+            } catch {
+                // 首个直链播放报错时自动无缝切换备用节点或跨渠道换源
+                if (autoPlay) {
+                    return await handlePlaybackChannelFailover(token);
+                }
+                return false;
             }
-
-            render();
-            emitStateChange();
-            return true;
         } catch (error) {
+            if (token !== playbackSessionToken) return false;
+            if (track.source !== 'local' && autoPlay) {
+                return await handlePlaybackChannelFailover(token);
+            }
             isLoadingTrack = false;
             isPlaying = false;
             render();
@@ -997,9 +1140,9 @@ function createImmersiveMusicPlayer({
         }
     }
 
-    async function loadNeteasePlaylist(playlistInput) {
+    async function loadNeteasePlaylist(playlistInput, { saveToMine = false } = {}) {
         const s = getSettings();
-        neteaseStatusText = '正在读取歌单...';
+        neteaseStatusText = '正在读取公开歌单...';
         render();
         try {
             const { name, tracks } = await fetchOnlinePlaylistTracks({
@@ -1010,9 +1153,18 @@ function createImmersiveMusicPlayer({
                 realIpEnabled: s.immersiveMusicRealIpEnabled !== false,
             });
             if (tracks.length === 0) {
-                neteaseStatusText = '该歌单为空或无权限访问。';
+                neteaseStatusText = '该歌单为空或未设为公开状态。';
                 render();
                 return false;
+            }
+            if (saveToMine) {
+                const merged = mergeTracksDedupe(getMyPlaylist(), tracks);
+                saveMyPlaylist(merged.tracks);
+                neteaseStatusText = `已存入我的歌单（新增 ${merged.addedCount} 首，共 ${merged.tracks.length} 首）`;
+                globalThis.toastr?.success(`已导入《${name}》的 ${merged.addedCount} 首新曲目到我的歌单`, '声临其境');
+                activeDrawerTab = 'mine';
+                render();
+                return true;
             }
             neteaseStatusText = `已载入《${name}》（${tracks.length} 首）`;
             setQueueAndPlay(tracks, 0);
@@ -1020,7 +1172,7 @@ function createImmersiveMusicPlayer({
             render();
             return true;
         } catch (error) {
-            neteaseStatusText = `读取失败：${error?.message || '请检查歌单链接与 API 配置'}`;
+            neteaseStatusText = `读取失败：${error?.message || '请检查歌单链接是否为公开歌单'}`;
             render();
             return false;
         }
@@ -1278,15 +1430,23 @@ function createImmersiveMusicPlayer({
             const input = document.createElement('input');
             input.type = 'text';
             input.className = 'bbt-im-input';
-            input.placeholder = '粘贴网易云歌单链接或歌单 ID';
+            input.placeholder = '粘贴公开网易云歌单链接或歌单 ID';
             const loadBtn = document.createElement('button');
             loadBtn.type = 'button';
             loadBtn.className = 'bbt-im-btn is-primary';
-            loadBtn.textContent = '导入';
+            loadBtn.textContent = '播歌单';
             loadBtn.addEventListener('click', () => {
-                void loadNeteasePlaylist(input.value);
+                void loadNeteasePlaylist(input.value, { saveToMine: false });
             });
-            importRow.append(input, loadBtn);
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'bbt-im-btn';
+            saveBtn.title = '直接把公开歌单里的歌存进我的歌单，方便随时离线管理与导出';
+            saveBtn.textContent = '存入我的';
+            saveBtn.addEventListener('click', () => {
+                void loadNeteasePlaylist(input.value, { saveToMine: true });
+            });
+            importRow.append(input, loadBtn, saveBtn);
             container.append(importRow);
 
             if (neteaseStatusText) {
@@ -1341,7 +1501,7 @@ function createImmersiveMusicPlayer({
             } else {
                 const tip = document.createElement('div');
                 tip.className = 'bbt-im-empty';
-                tip.textContent = '直接粘贴任意公开网易云歌单 ID/链接即可导入；在柏宝箱设置里扫码登录网易云账号后，可在此一键读取「我喜欢的音乐」和全部个人歌单。';
+                tip.textContent = '无需登录或部署：只要网易云歌单为公开状态，直接粘贴链接或 ID 即可导入播放或存进「我的歌单」；私有歌单也可在「我的歌单」里用文本清单导入，播放时自动搜歌放歌。';
                 container.append(tip);
             }
             return;
@@ -1447,6 +1607,24 @@ function createImmersiveMusicPlayer({
             actionsRow.after(form);
         });
 
+        const importPlBtn = document.createElement('button');
+        importPlBtn.type = 'button';
+        importPlBtn.className = 'bbt-im-btn';
+        importPlBtn.title = '支持导入 JSON 备份文件，或直接粘贴「歌名 - 歌手」文本歌单（点播时自动搜歌）';
+        importPlBtn.innerHTML = '<i class="fa-solid fa-file-import"></i> 导入歌单';
+        importPlBtn.addEventListener('click', () => {
+            onOpenImportPlaylist?.();
+        });
+
+        const exportPlBtn = document.createElement('button');
+        exportPlBtn.type = 'button';
+        exportPlBtn.className = 'bbt-im-btn';
+        exportPlBtn.title = '导出为 JSON 备份或纯文本「歌名 - 歌手」清单';
+        exportPlBtn.innerHTML = '<i class="fa-solid fa-file-export"></i> 导出歌单';
+        exportPlBtn.addEventListener('click', () => {
+            onOpenExportPlaylist?.();
+        });
+
         const playAllBtn = document.createElement('button');
         playAllBtn.type = 'button';
         playAllBtn.className = 'bbt-im-btn is-primary';
@@ -1458,14 +1636,14 @@ function createImmersiveMusicPlayer({
             }
         });
 
-        actionsRow.append(fileInput, uploadBtn, addCompanionBtn, playAllBtn);
+        actionsRow.append(fileInput, importPlBtn, exportPlBtn, uploadBtn, addCompanionBtn, playAllBtn);
         container.append(actionsRow);
 
         const mine = getMyPlaylist();
         if (mine.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'bbt-im-empty';
-            empty.textContent = '还没有自建歌单：可以收藏搜索结果，或直接导入本地 MP3/FLAC、添加外置网易云 App 正在听的歌曲。';
+            empty.textContent = '还没有自建歌单：可以点「导入歌单」粘贴文本歌名清单或 JSON，也可收藏搜歌结果、导入本地音频。';
             container.append(empty);
             return;
         }
@@ -1488,10 +1666,12 @@ function createImmersiveMusicPlayer({
                 ? '本机'
                 : track.source === 'companion'
                     ? '外置伴侣'
-                    : track.source === 'netease'
-                        ? '网易云'
+                    : track.source === 'query'
+                        ? '自动搜播'
                         : '在线';
-            sub.textContent = `${track.artist} · ${sourceLabel}`;
+            sub.textContent = track.artist && track.artist !== '未知歌手'
+                ? `${track.artist} · ${sourceLabel}`
+                : sourceLabel;
             textWrap.append(name, sub);
 
             const delBtn = document.createElement('button');
@@ -1946,6 +2126,11 @@ function createImmersiveMusicPlayer({
         }
         playNext(1);
     };
+    const onAudioError = () => {
+        if (!mounted || !currentTrack) return;
+        if (currentTrack.source === 'companion' || currentTrack.source === 'local') return;
+        void handlePlaybackChannelFailover(playbackSessionToken);
+    };
 
     function mount() {
         if (mounted || typeof document === 'undefined') return;
@@ -1961,6 +2146,7 @@ function createImmersiveMusicPlayer({
         audio.addEventListener('play', onPlay);
         audio.addEventListener('pause', onPause);
         audio.addEventListener('ended', onEnded);
+        audio.addEventListener('error', onAudioError);
 
         resizeHandler = () => clampPositionToViewport();
         window.addEventListener('resize', resizeHandler);
@@ -1970,6 +2156,9 @@ function createImmersiveMusicPlayer({
     }
 
     function destroy() {
+        playbackSessionToken += 1;
+        pendingPlayCandidates = [];
+        fallbackAttemptedForTrackId = '';
         dragCleanup?.();
         dragCleanup = null;
 
@@ -1983,6 +2172,7 @@ function createImmersiveMusicPlayer({
         audio.removeEventListener('play', onPlay);
         audio.removeEventListener('pause', onPause);
         audio.removeEventListener('ended', onEnded);
+        audio.removeEventListener('error', onAudioError);
 
         try {
             audio.pause();

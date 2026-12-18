@@ -18,13 +18,17 @@ import {
     DEFAULT_IMMERSIVE_MUSIC_PROMPT_TEMPLATE,
     IMMERSIVE_MUSIC_PROMPT_KEY,
     buildImmersiveMusicPrompt,
+    exportPlaylistToJson,
+    exportPlaylistToPlainText,
     extractStoryMusicQuery,
+    mergeTracksDedupe,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
     normalizeNeteaseCookie,
     normalizeQuality,
     normalizeSkinMode,
+    parseImportedPlaylistPayload,
 } from './immersiveMusicCore.js';
 import { createImmersiveMusicPlayer } from './immersiveMusicPlayer.js';
 import { extensionState, saveExtensionSettings, settings } from './state.js';
@@ -223,6 +227,12 @@ function ensurePlayerInstance() {
                 syncImmersiveMusicPrompt();
             },
             onRequestStorySearch: () => getStorySearchRecommendation(),
+            onOpenImportPlaylist: () => {
+                void openPlaylistImportPopup();
+            },
+            onOpenExportPlaylist: () => {
+                void openPlaylistExportPopup();
+            },
         });
     }
     return state.player;
@@ -442,9 +452,215 @@ async function openNeteaseCookieLoginPopup(onLoggedIn) {
     onLoggedIn?.();
 }
 
+function downloadTextFile(filename, content, mimeType = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function copyTextToClipboard(text) {
+    if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand?.('copy');
+    ta.remove();
+    return Boolean(ok);
+}
+
+async function openPlaylistImportPopup() {
+    const wrap = document.createElement('div');
+    wrap.style.display = 'flex';
+    wrap.style.flexDirection = 'column';
+    wrap.style.gap = '8px';
+    wrap.style.textAlign = 'left';
+
+    const title = document.createElement('h4');
+    title.style.margin = '0';
+    title.textContent = '导入我的歌单（JSON / 纯文本清单）';
+
+    const hint = document.createElement('small');
+    hint.style.opacity = '0.8';
+    hint.style.lineHeight = '1.5';
+    hint.textContent = '直接粘贴「歌名 - 歌手」文本清单（每行一首），或选择之前导出的 .json / .txt 歌单文件。导入后点播时插件会自动搜歌播放，无需任何部署或登录。';
+
+    const fileRow = document.createElement('div');
+    fileRow.style.display = 'flex';
+    fileRow.style.alignItems = 'center';
+    fileRow.style.gap = '8px';
+    fileRow.style.flexWrap = 'wrap';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,.txt,application/json,text/plain';
+    fileInput.style.display = 'none';
+
+    const chooseBtn = document.createElement('div');
+    chooseBtn.className = 'menu_button menu_button_icon';
+    chooseBtn.style.padding = '4px 10px';
+    chooseBtn.style.fontSize = '0.88em';
+    chooseBtn.innerHTML = '<i class="fa-solid fa-folder-open"></i><span>选择 .json / .txt 文件</span>';
+
+    const fileStatus = document.createElement('small');
+    fileStatus.style.opacity = '0.78';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'text_pole';
+    textarea.rows = 7;
+    textarea.placeholder = '可直接粘贴歌单文本（每行一首），例如：\n晴天 - 周杰伦\n孤勇者 - 陈奕迅\n平凡之路 - 朴树\n或粘贴之前导出的 JSON 内容...';
+
+    chooseBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        try {
+            const text = await file.text();
+            textarea.value = text;
+            const parsed = parseImportedPlaylistPayload(text);
+            fileStatus.textContent = `已读取 ${file.name}（识别到 ${parsed.tracks.length} 首曲目）`;
+        } catch (error) {
+            fileStatus.textContent = `读取文件失败：${error?.message || ''}`;
+        }
+    });
+    fileRow.append(fileInput, chooseBtn, fileStatus);
+
+    const replaceLabel = document.createElement('label');
+    replaceLabel.className = 'checkbox_label';
+    replaceLabel.style.alignItems = 'center';
+    const replaceCheck = document.createElement('input');
+    replaceCheck.type = 'checkbox';
+    replaceCheck.className = 'checkbox';
+    const replaceText = document.createElement('span');
+    replaceText.textContent = '覆盖现有歌单（默认关闭：自动去重并追加到现有歌单）';
+    replaceLabel.append(replaceCheck, replaceText);
+
+    wrap.append(title, hint, fileRow, textarea, replaceLabel);
+
+    const confirmed = await callGenericPopup(wrap, POPUP_TYPE.CONFIRM, '', {
+        okButton: '确认导入',
+        cancelButton: '取消',
+        allowVerticalScrolling: true,
+    });
+    if (!confirmed) return;
+
+    const parsed = parseImportedPlaylistPayload(textarea.value);
+    if (parsed.tracks.length === 0) {
+        globalThis.toastr?.warning('未识别到有效曲目，请确认每行至少包含一首歌名或为合法 JSON。', '声临其境');
+        return;
+    }
+
+    const currentMine = Array.isArray(settings.immersiveMusicMyPlaylist) ? settings.immersiveMusicMyPlaylist : [];
+    if (replaceCheck.checked) {
+        settings.immersiveMusicMyPlaylist = parsed.tracks.slice(0, 200);
+        saveExtensionSettings();
+        getImmersiveMusicState().player?.render();
+        globalThis.toastr?.success(`已导入并替换我的歌单（共 ${settings.immersiveMusicMyPlaylist.length} 首）`, '声临其境');
+    } else {
+        const merged = mergeTracksDedupe(currentMine, parsed.tracks);
+        settings.immersiveMusicMyPlaylist = merged.tracks.slice(0, 200);
+        saveExtensionSettings();
+        getImmersiveMusicState().player?.render();
+        globalThis.toastr?.success(`已导入 ${merged.addedCount} 首新曲目（歌单共 ${settings.immersiveMusicMyPlaylist.length} 首）`, '声临其境');
+    }
+}
+
+async function openPlaylistExportPopup() {
+    const mine = Array.isArray(settings.immersiveMusicMyPlaylist) ? settings.immersiveMusicMyPlaylist : [];
+    if (mine.length === 0) {
+        globalThis.toastr?.info('我的歌单目前为空，先收藏或导入几首歌吧。', '声临其境');
+        return;
+    }
+
+    const plainText = exportPlaylistToPlainText(mine);
+    const jsonText = exportPlaylistToJson(mine, '我的声临其境歌单');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    const wrap = document.createElement('div');
+    wrap.style.display = 'flex';
+    wrap.style.flexDirection = 'column';
+    wrap.style.gap = '8px';
+    wrap.style.textAlign = 'left';
+
+    const title = document.createElement('h4');
+    title.style.margin = '0';
+    title.textContent = `导出我的歌单（共 ${mine.length} 首）`;
+
+    const hint = document.createElement('small');
+    hint.style.opacity = '0.8';
+    hint.textContent = 'JSON 备份适合换设备无损还原；纯文本「歌名 - 歌手」清单方便直接复制、编辑或在其他地方保存。';
+
+    const btnRow = document.createElement('div');
+    btnRow.style.display = 'flex';
+    btnRow.style.gap = '6px';
+    btnRow.style.flexWrap = 'wrap';
+
+    const dlJsonBtn = document.createElement('div');
+    dlJsonBtn.className = 'menu_button menu_button_icon';
+    dlJsonBtn.style.padding = '5px 10px';
+    dlJsonBtn.innerHTML = '<i class="fa-solid fa-file-code"></i><span>下载 JSON 备份</span>';
+    dlJsonBtn.addEventListener('click', () => {
+        downloadTextFile(`声临其境歌单_${dateStamp}.json`, jsonText, 'application/json;charset=utf-8');
+        globalThis.toastr?.success('已下载 JSON 歌单备份', '声临其境');
+    });
+
+    const dlTxtBtn = document.createElement('div');
+    dlTxtBtn.className = 'menu_button menu_button_icon';
+    dlTxtBtn.style.padding = '5px 10px';
+    dlTxtBtn.innerHTML = '<i class="fa-solid fa-file-lines"></i><span>下载 TXT 清单</span>';
+    dlTxtBtn.addEventListener('click', () => {
+        downloadTextFile(`声临其境歌单_${dateStamp}.txt`, plainText, 'text/plain;charset=utf-8');
+        globalThis.toastr?.success('已下载纯文本歌单', '声临其境');
+    });
+
+    const copyTxtBtn = document.createElement('div');
+    copyTxtBtn.className = 'menu_button menu_button_icon';
+    copyTxtBtn.style.padding = '5px 10px';
+    copyTxtBtn.innerHTML = '<i class="fa-solid fa-copy"></i><span>复制文本清单</span>';
+    copyTxtBtn.addEventListener('click', async () => {
+        try {
+            await copyTextToClipboard(plainText);
+            globalThis.toastr?.success('已复制「歌名 - 歌手」清单到剪贴板', '声临其境');
+        } catch {
+            globalThis.toastr?.warning('复制失败，可直接全选下方文本框手动复制', '声临其境');
+        }
+    });
+
+    btnRow.append(dlJsonBtn, dlTxtBtn, copyTxtBtn);
+
+    const preview = document.createElement('textarea');
+    preview.className = 'text_pole';
+    preview.rows = 7;
+    preview.readOnly = true;
+    preview.value = plainText;
+
+    wrap.append(title, hint, btnRow, preview);
+
+    await callGenericPopup(wrap, POPUP_TYPE.TEXT, '', {
+        okButton: '关闭',
+        allowVerticalScrolling: true,
+    });
+}
+
 function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {}) {
     settings.immersiveMusicSkinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
     settings.immersiveMusicImmersionLevel = normalizeImmersionLevel(settings.immersiveMusicImmersionLevel);
+    // 自动迁移旧版尚未填任何自建地址的用户到「免部署内置搜歌」模式，真正开箱即用
+    if (settings.immersiveMusicApiMode === 'netease' && !normalizeApiBaseUrl(settings.immersiveMusicApiBaseUrl)) {
+        settings.immersiveMusicApiMode = 'builtin';
+    }
     settings.immersiveMusicApiMode = normalizeApiMode(settings.immersiveMusicApiMode);
     settings.immersiveMusicQuality = normalizeQuality(settings.immersiveMusicQuality);
 
@@ -471,6 +687,8 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const logoutBtn = $('#bai_bai_toolkit_immersive_music_logout');
     const storyAutoEl = $('#bai_bai_toolkit_immersive_music_story_auto');
     const storyRulesEl = $('#bai_bai_toolkit_immersive_music_story_rules');
+    const importPlaylistBtn = $('#bai_bai_toolkit_immersive_music_import_playlist');
+    const exportPlaylistBtn = $('#bai_bai_toolkit_immersive_music_export_playlist');
 
     if (!enabledEl.length) {
         return;
@@ -486,7 +704,7 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         const state = getImmersiveMusicState();
 
         bodyPanel.toggle(enabled);
-        apiUrlRow.toggle(apiMode !== 'local');
+        apiUrlRow.toggle(apiMode === 'netease' || apiMode === 'meting');
         neteaseOnlyBox.toggle(apiMode === 'netease');
 
         if (skinEl.length) {
@@ -686,6 +904,18 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         .on('input.baiBaiToolkitImmersiveMusic', function () {
             settings.immersiveMusicStoryMoodRules = String($(this).val() || '');
             persist();
+        });
+
+    importPlaylistBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', () => {
+            void openPlaylistImportPopup();
+        });
+
+    exportPlaylistBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', () => {
+            void openPlaylistExportPopup();
         });
 
     getImmersiveMusicState().refreshPanelUi = renderPanelDynamic;

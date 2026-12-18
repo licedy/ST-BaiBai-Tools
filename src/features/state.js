@@ -82,7 +82,7 @@ const defaultSettings = {
     immersiveMusicImmersionLevel: 'off',
     immersiveMusicInjectWhenPaused: false,
     immersiveMusicPromptTemplate: '',
-    immersiveMusicApiMode: 'netease',
+    immersiveMusicApiMode: 'builtin',
     immersiveMusicApiBaseUrl: '',
     immersiveMusicRealIpEnabled: true,
     immersiveMusicQuality: 'exhigh',

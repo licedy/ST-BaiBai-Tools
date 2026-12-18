@@ -815,22 +815,39 @@
 
                                         <hr style="width: 100%; margin: 0;">
 
-                                        <!-- 音源与网易云账号配置 -->
+                                        <!-- 音源与歌单导入导出 -->
                                         <label class="flex-container alignItemCenter flexGap5"
                                             for="bai_bai_toolkit_immersive_music_api_mode">
-                                            <span style="min-width: 78px;">音源模式</span>
+                                            <span style="min-width: 78px;">搜歌模式</span>
                                             <select id="bai_bai_toolkit_immersive_music_api_mode" class="text_pole" style="flex: 1;">
-                                                <option value="netease">网易云标准 API（支持扫码登录 VIP / 账号歌单）</option>
-                                                <option value="meting">Meting 公共接口（免登录搜歌 / 公开歌单）</option>
+                                                <option value="builtin">免部署内置搜歌（开箱即用 · 推荐）</option>
+                                                <option value="netease">高级：自建网易云接口（需自备地址）</option>
+                                                <option value="meting">高级：自定义 Meting 接口</option>
                                                 <option value="local">仅本机音频 / 直链 / 外置听歌伴侣</option>
                                             </select>
                                         </label>
+                                        <div class="flex-container" style="gap: 6px; flex-wrap: wrap;">
+                                            <div id="bai_bai_toolkit_immersive_music_import_playlist"
+                                                class="menu_button menu_button_icon"
+                                                style="padding: 4px 9px; font-size: 0.86em;"
+                                                title="导入 JSON 备份或粘贴「歌名 - 歌手」纯文本歌单，点播时自动搜歌">
+                                                <i class="fa-solid fa-file-import"></i>
+                                                <span>导入歌单（文本 / JSON）</span>
+                                            </div>
+                                            <div id="bai_bai_toolkit_immersive_music_export_playlist"
+                                                class="menu_button menu_button_icon"
+                                                style="padding: 4px 9px; font-size: 0.86em;"
+                                                title="将当前「我的歌单」导出为 JSON 备份或纯文本清单">
+                                                <i class="fa-solid fa-file-export"></i>
+                                                <span>导出我的歌单</span>
+                                            </div>
+                                        </div>
                                         <div id="bai_bai_toolkit_immersive_music_api_url_row"
-                                            class="flex-container flexFlowColumn" style="gap: 5px;">
+                                            class="flex-container flexFlowColumn" style="display: none; gap: 5px;">
                                             <div class="flex-container alignItemCenter flexGap5">
                                                 <input id="bai_bai_toolkit_immersive_music_api_url" type="text"
                                                     class="text_pole" style="flex: 1;"
-                                                    placeholder="填入部署好的 API 地址，例如 https://xxx.vercel.app">
+                                                    placeholder="填入自建 API 地址（免部署模式无需填写）">
                                                 <div id="bai_bai_toolkit_immersive_music_test_api"
                                                     class="menu_button menu_button_icon"
                                                     style="padding: 4px 8px; font-size: 0.86em;">

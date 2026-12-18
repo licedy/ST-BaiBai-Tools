@@ -3,15 +3,21 @@ import assert from 'node:assert/strict';
 
 import {
     buildImmersiveMusicPrompt,
+    exportPlaylistToJson,
+    exportPlaylistToPlainText,
     extractStoryMusicQuery,
     findActiveLyricIndex,
     formatDurationSeconds,
     getLyricSnippetForPrompt,
+    mergeTracksDedupe,
+    normalizeApiMode,
     normalizeNeteaseCookie,
     normalizeTrack,
     parseCustomStoryMoodRules,
+    parseImportedPlaylistPayload,
     parseLrcLyrics,
     parseNeteasePlaylistId,
+    parsePlainTextPlaylist,
     stripNonStoryMarkup,
 } from '../src/features/immersiveMusicCore.js';
 
@@ -171,4 +177,66 @@ test('buildImmersiveMusicPrompt supports custom prompt templates and duration fo
     assert.equal(rendered, 'BGM=Summer|久石让|菊次郎的夏天|轻松日常|中度（情绪与意象共振）');
     assert.equal(formatDurationSeconds(0), '00:00');
     assert.equal(formatDurationSeconds(125.9), '02:05');
+});
+
+test('normalizeApiMode defaults to builtin and supports all modes', () => {
+    assert.equal(normalizeApiMode(''), 'builtin');
+    assert.equal(normalizeApiMode('unknown'), 'builtin');
+    assert.equal(normalizeApiMode('builtin'), 'builtin');
+    assert.equal(normalizeApiMode('netease'), 'netease');
+    assert.equal(normalizeApiMode('local'), 'local');
+});
+
+test('parsePlainTextPlaylist parses diverse text song list formats and deduplicates', () => {
+    const raw = [
+        '# 我的常用歌单',
+        '1. 晴天 - 周杰伦',
+        '02、孤勇者 — 陈奕迅',
+        '《起风了》 买辣椒也用券',
+        '平凡之路',
+        '晴天 - 周杰伦',
+        '// 注释行应跳过',
+        '- 夜曲 / 周杰伦',
+    ].join('\n');
+
+    const tracks = parsePlainTextPlaylist(raw);
+    assert.equal(tracks.length, 5);
+    assert.equal(tracks[0].title, '晴天');
+    assert.equal(tracks[0].artist, '周杰伦');
+    assert.equal(tracks[0].source, 'query');
+    assert.equal(tracks[1].title, '孤勇者');
+    assert.equal(tracks[1].artist, '陈奕迅');
+    assert.equal(tracks[2].title, '起风了');
+    assert.equal(tracks[2].artist, '买辣椒也用券');
+    assert.equal(tracks[3].title, '平凡之路');
+    assert.equal(tracks[3].artist, '');
+    assert.equal(tracks[4].title, '夜曲');
+    assert.equal(tracks[4].artist, '周杰伦');
+});
+
+test('exportPlaylistToJson / exportPlaylistToPlainText roundtrip with parseImportedPlaylistPayload and mergeTracksDedupe', () => {
+    const initial = [
+        normalizeTrack({ id: 'netease_1901371647', source: 'netease', songId: '1901371647', title: '孤勇者', artist: '陈奕迅' }),
+        normalizeTrack({ id: 'local_1', source: 'local', localKey: 'local_1', title: '本机曲目', artist: '我' }),
+        normalizeTrack({ id: 'q_1', source: 'query', title: '平凡之路', artist: '朴树' }),
+    ];
+
+    const plain = exportPlaylistToPlainText(initial);
+    assert.equal(plain, '孤勇者 - 陈奕迅\n本机曲目 - 我\n平凡之路 - 朴树');
+
+    const json = exportPlaylistToJson(initial, '测试备份');
+    const parsedJson = parseImportedPlaylistPayload(json);
+    assert.equal(parsedJson.format, 'json');
+    assert.equal(parsedJson.name, '测试备份');
+    // 本地 Blob 曲目不导出进 JSON
+    assert.equal(parsedJson.tracks.length, 2);
+    assert.equal(parsedJson.tracks[0].songId, '1901371647');
+
+    const parsedText = parseImportedPlaylistPayload('晴天 - 周杰伦\n平凡之路 - 朴树');
+    assert.equal(parsedText.format, 'text');
+    assert.equal(parsedText.tracks.length, 2);
+
+    const merged = mergeTracksDedupe(parsedJson.tracks, parsedText.tracks);
+    assert.equal(merged.addedCount, 1);
+    assert.equal(merged.tracks.length, 3);
 });
