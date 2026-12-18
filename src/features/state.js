@@ -72,6 +72,9 @@ const defaultSettings = {
     reasoningBindingRules: [],
     generationSwipePreviewEnabled: true,
     generationSwipePreviewAutoReturn: false,
+    extensionPanelSortEnabled: false,
+    extensionPanelSortForceLeft: '',
+    extensionPanelSortForceRight: '',
 };
 const linkedPresetOptimizationSettingKeys = [
     'presetScrollOptimizationEnabled',

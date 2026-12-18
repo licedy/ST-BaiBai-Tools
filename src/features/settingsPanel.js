@@ -8,6 +8,7 @@ import { applyCharacterListAvatarLazyLoadOptimization, applyCharacterSearchInput
 import { EXTENSION_VERSION, LOG_PREFIX } from './constants.js';
 import { applyCustomCssInputOptimization } from './customCss.js';
 import { applyDescriptionCodeMirrorEditorOptimization } from './descEditor.js';
+import { applyExtensionPanelSort, bindExtensionPanelSortSettings } from './extensionPanelSort.js';
 import { bindGenerateBlacklistRetrySettings } from './generateBlacklistRetry.js';
 import { bindGenerateRetrySettings } from './generateRetry.js';
 import { bindGenerateTruncationContinueSettings } from './generateTruncationContinue.js';
@@ -306,6 +307,10 @@ async function renderSettingsPanel() {
     bindGenerateBlacklistRetrySettings({ saveSettings: saveExtensionSettings });
     bindGenerateTruncationContinueSettings({ saveSettings: saveExtensionSettings });
     bindReasoningBindingSettings({ saveSettings: saveExtensionSettings });
+    bindExtensionPanelSortSettings({ saveSettings: saveExtensionSettings });
+    if (settings.extensionPanelSortEnabled === true) {
+        applyExtensionPanelSort();
+    }
 
     $('#bai_bai_toolkit_translate_message_updated_optimization_enabled')
         .prop('checked', settings.translateMessageUpdatedOptimizationEnabled)
@@ -391,6 +396,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyGenerationSwipePreview();
     chatOptimizations.applyMessageCompletionSound();
     applyReasoningBinding();
+    applyExtensionPanelSort();
     installThemeSwitchPointerdownPrewarm();
 }
 

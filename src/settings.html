@@ -682,7 +682,63 @@
                             </div>
                         </div>
 
-                        <!-- 6. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
+                        <!-- 6. 扩展面板左右分栏整理（可折叠） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-table-columns"></i>
+                                    <span>扩展面板左右分栏整理</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_extension_panel_sort_enabled"
+                                        style="align-items: center;"
+                                        title="将酒馆扩展面板自动整理为「左栏 = 系统/TauriTavern 自带，右栏 = 第三方外来安装」，并自动归位晚加载的插件。仅原地搬运节点，不破坏其他插件事件与数据；取消勾选后无损还原原栏位。">
+                                        <input id="bai_bai_toolkit_extension_panel_sort_enabled" type="checkbox"
+                                            class="checkbox">
+                                        <span>启用左右分栏（左：系统自带 / 右：外来安装）</span>
+                                    </label>
+                                    <div id="bai_bai_toolkit_extension_panel_sort_options"
+                                        class="flex-container flexFlowColumn"
+                                        style="display: none; gap: 8px; padding-left: 8px; border-left: 2px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.35));">
+                                        <div class="flex-container alignItemCenter" style="justify-content: space-between; gap: 8px;">
+                                            <small id="bai_bai_toolkit_extension_panel_sort_status"
+                                                style="opacity: 0.8;"></small>
+                                            <div id="bai_bai_toolkit_extension_panel_sort_run_now"
+                                                class="menu_button menu_button_icon"
+                                                style="padding: 3px 8px; font-size: 0.86em;"
+                                                title="立即重新整理一次扩展面板左右栏位">
+                                                <i class="fa-solid fa-rotate"></i>
+                                                <span>立即整理</span>
+                                            </div>
+                                        </div>
+                                        <div class="flex-container flexFlowColumn" style="gap: 4px;">
+                                            <label for="bai_bai_toolkit_extension_panel_sort_force_left"
+                                                style="font-size: 0.88em; opacity: 0.88;">强制归入左栏（可选，每行一个关键词）</label>
+                                            <textarea id="bai_bai_toolkit_extension_panel_sort_force_left"
+                                                class="text_pole" rows="2" aria-label="强制归入左栏扩展关键词"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
+                                                placeholder="例如：QR助手"></textarea>
+                                        </div>
+                                        <div class="flex-container flexFlowColumn" style="gap: 4px;">
+                                            <label for="bai_bai_toolkit_extension_panel_sort_force_right"
+                                                style="font-size: 0.88em; opacity: 0.88;">强制归入右栏（可选，每行一个关键词）</label>
+                                            <textarea id="bai_bai_toolkit_extension_panel_sort_force_right"
+                                                class="text_pole" rows="2" aria-label="强制归入右栏扩展关键词"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
+                                                placeholder="例如：图像描述"></textarea>
+                                        </div>
+                                        <small style="opacity: 0.72; line-height: 1.45;">
+                                            仅搬运扩展折叠卡片节点，不会破坏其他插件状态；关闭上方开关即可无损还原到原始栏位。
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 7. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
                         <div class="bbt-feature-card bbt-feature-standalone">
                             <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_preset_auto_save_after_prompt_edit_enabled"
                                 title="保存 OpenAI 预设条目编辑后，自动点击当前预设的保存按钮。默认关闭。">

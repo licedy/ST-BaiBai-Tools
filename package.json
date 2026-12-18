@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
     "test:paragraph-edit": "node --test scripts/test-paragraph-edit.mjs",
     "test:generation-swipe-preview": "node --test scripts/test-generation-swipe-preview.mjs",
     "test:truncation-continue": "node --test scripts/test-truncation-continue.mjs",
+    "test:extension-panel-sort": "node --test scripts/test-extension-panel-sort.mjs",
     "test:pen": "vitest run",
     "typecheck:pen": "vue-tsc --noEmit -p tsconfig.json",
     "sync-version": "node scripts/sync-version.mjs",
