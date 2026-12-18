@@ -738,7 +738,173 @@
                             </div>
                         </div>
 
-                        <!-- 7. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
+                        <!-- 7. 声临其境（沉浸听歌，独立可折叠） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-headphones"></i>
+                                    <span>声临其境（沉浸听歌）</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_enabled"
+                                        style="align-items: center;"
+                                        title="开启后显示多形态悬浮音乐播放器，支持网易云 API 搜歌/扫码登录 VIP/歌单导入、按剧情找歌与可选剧情融入提示词；关闭后彻底销毁播放器并清空提示词槽，零残留。">
+                                        <input id="bai_bai_toolkit_immersive_music_enabled" type="checkbox" class="checkbox">
+                                        <span>启用声临其境（关闭即彻底清除播放器与注入）</span>
+                                    </label>
+                                    <div id="bai_bai_toolkit_immersive_music_options"
+                                        class="flex-container flexFlowColumn"
+                                        style="display: none; gap: 8px; padding-left: 8px; border-left: 2px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.35));">
+                                        <!-- 播放器形态 -->
+                                        <div class="flex-container alignItemCenter flexGap5">
+                                            <span style="min-width: 78px;">播放器形态</span>
+                                            <select id="bai_bai_toolkit_immersive_music_skin_mode" class="text_pole" style="flex: 1;">
+                                                <option value="pill">迷你胶囊（简约小条）</option>
+                                                <option value="vinyl">灵动唱片（旋转黑胶）</option>
+                                                <option value="lyrics">悬浮歌词（双行同步）</option>
+                                                <option value="full">完整音乐面板</option>
+                                            </select>
+                                            <div id="bai_bai_toolkit_immersive_music_focus_player"
+                                                class="menu_button menu_button_icon"
+                                                style="padding: 4px 8px; font-size: 0.86em;"
+                                                title="展开完整悬浮播放器面板搜歌/选歌">
+                                                <i class="fa-solid fa-music"></i>
+                                                <span>打开面板</span>
+                                            </div>
+                                        </div>
+
+                                        <hr style="width: 100%; margin: 0;">
+
+                                        <!-- 剧情融入配置 -->
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_immersion_level"
+                                            title="选择「不融入（纯听歌）」时绝不会向酒馆注入任何提示词；开启轻/中/深度融入后才会将当前播放曲目与歌词意境注入给 AI。">
+                                            <span style="min-width: 78px;">剧情融入</span>
+                                            <select id="bai_bai_toolkit_immersive_music_immersion_level" class="text_pole" style="flex: 1;">
+                                                <option value="off">不融入（纯听歌 · 零注入）</option>
+                                                <option value="subtle">轻度（环境氛围点缀）</option>
+                                                <option value="medium">中度（情绪与意象共振 · 推荐）</option>
+                                                <option value="deep">深度（声画同频 / 歌词台词融入）</option>
+                                            </select>
+                                        </label>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_inject_paused"
+                                            style="align-items: center;"
+                                            title="默认关闭：暂停播放时不注入提示词；勾选后即使暂时静音/暂停，也会维持当前曲目的剧情融入（仅当上方剧情融入不为「不融入」时生效）。">
+                                            <input id="bai_bai_toolkit_immersive_music_inject_paused" type="checkbox" class="checkbox">
+                                            <span>暂停播放时保持剧情融入</span>
+                                        </label>
+                                        <div class="flex-container flexFlowColumn" style="gap: 4px;">
+                                            <div class="flex-container alignItemCenter" style="justify-content: space-between;">
+                                                <label for="bai_bai_toolkit_immersive_music_prompt_template"
+                                                    style="font-size: 0.88em; opacity: 0.88;">融入提示词模板（支持 {{title}} / {{artist}} / {{lyric_block}} / {{level_guide}}）</label>
+                                                <div id="bai_bai_toolkit_immersive_music_reset_template"
+                                                    class="menu_button" style="padding: 2px 7px; font-size: 0.8em;">恢复默认</div>
+                                            </div>
+                                            <textarea id="bai_bai_toolkit_immersive_music_prompt_template"
+                                                class="text_pole" rows="3" aria-label="融入提示词模板"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"></textarea>
+                                        </div>
+                                        <div class="flex-container flexFlowColumn" style="gap: 3px;">
+                                            <small style="opacity: 0.78;">当前实际注入预览：</small>
+                                            <pre id="bai_bai_toolkit_immersive_music_prompt_preview"
+                                                style="margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.18); border: 1px solid var(--SmartThemeBorderColor, rgba(255,255,255,0.14)); font-size: 0.82em; white-space: pre-wrap; word-break: break-word; opacity: 0.86; font-family: inherit;"></pre>
+                                        </div>
+
+                                        <hr style="width: 100%; margin: 0;">
+
+                                        <!-- 音源与网易云账号配置 -->
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_api_mode">
+                                            <span style="min-width: 78px;">音源模式</span>
+                                            <select id="bai_bai_toolkit_immersive_music_api_mode" class="text_pole" style="flex: 1;">
+                                                <option value="netease">网易云标准 API（支持扫码登录 VIP / 账号歌单）</option>
+                                                <option value="meting">Meting 公共接口（免登录搜歌 / 公开歌单）</option>
+                                                <option value="local">仅本机音频 / 直链 / 外置听歌伴侣</option>
+                                            </select>
+                                        </label>
+                                        <div id="bai_bai_toolkit_immersive_music_api_url_row"
+                                            class="flex-container flexFlowColumn" style="gap: 5px;">
+                                            <div class="flex-container alignItemCenter flexGap5">
+                                                <input id="bai_bai_toolkit_immersive_music_api_url" type="text"
+                                                    class="text_pole" style="flex: 1;"
+                                                    placeholder="填入部署好的 API 地址，例如 https://xxx.vercel.app">
+                                                <div id="bai_bai_toolkit_immersive_music_test_api"
+                                                    class="menu_button menu_button_icon"
+                                                    style="padding: 4px 8px; font-size: 0.86em;">
+                                                    <i class="fa-solid fa-plug"></i>
+                                                    <span>测试连接</span>
+                                                </div>
+                                            </div>
+                                            <small id="bai_bai_toolkit_immersive_music_api_status" style="opacity: 0.8;"></small>
+                                        </div>
+
+                                        <div id="bai_bai_toolkit_immersive_music_netease_box"
+                                            class="flex-container flexFlowColumn" style="gap: 6px;">
+                                            <div class="flex-container alignItemCenter flexGap5">
+                                                <span style="min-width: 78px;">播放音质</span>
+                                                <select id="bai_bai_toolkit_immersive_music_quality" class="text_pole" style="flex: 1;">
+                                                    <option value="standard">标准音质</option>
+                                                    <option value="higher">较高音质</option>
+                                                    <option value="exhigh">极高音质（推荐）</option>
+                                                    <option value="lossless">无损 FLAC（需 VIP）</option>
+                                                </select>
+                                            </div>
+                                            <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_real_ip"
+                                                style="align-items: center;"
+                                                title="部署在 Vercel 等海外机房时自动附带国内 realIP 参数，防止网易云因海外 IP 导致曲目变灰。">
+                                                <input id="bai_bai_toolkit_immersive_music_real_ip" type="checkbox" class="checkbox">
+                                                <span>海外部署防地域限制（自动携带 realIP）</span>
+                                            </label>
+                                            <small id="bai_bai_toolkit_immersive_music_account_status"
+                                                style="opacity: 0.85;"></small>
+                                            <div class="flex-container" style="gap: 6px; flex-wrap: wrap;">
+                                                <div id="bai_bai_toolkit_immersive_music_qr_login"
+                                                    class="menu_button menu_button_icon"
+                                                    style="padding: 4px 9px; font-size: 0.86em;">
+                                                    <i class="fa-solid fa-qrcode"></i>
+                                                    <span>扫码登录网易云</span>
+                                                </div>
+                                                <div id="bai_bai_toolkit_immersive_music_cookie_login"
+                                                    class="menu_button menu_button_icon"
+                                                    style="padding: 4px 9px; font-size: 0.86em;">
+                                                    <i class="fa-solid fa-key"></i>
+                                                    <span>粘贴 Cookie 登录</span>
+                                                </div>
+                                                <div id="bai_bai_toolkit_immersive_music_logout"
+                                                    class="menu_button menu_button_icon"
+                                                    style="display: none; padding: 4px 9px; font-size: 0.86em;">
+                                                    <i class="fa-solid fa-right-from-bracket"></i>
+                                                    <span>退出登录</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <hr style="width: 100%; margin: 0;">
+
+                                        <!-- 根据剧情搜歌配置 -->
+                                        <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_story_auto"
+                                            style="align-items: center;"
+                                            title="当最新楼层剧情情绪发生明显变化时（带 90 秒冷却），自动按剧情关键词搜歌并切曲；不额外消耗任何 AI Token。">
+                                            <input id="bai_bai_toolkit_immersive_music_story_auto" type="checkbox" class="checkbox">
+                                            <span>根据最新剧情氛围自动搜歌切曲</span>
+                                        </label>
+                                        <div class="flex-container flexFlowColumn" style="gap: 4px;">
+                                            <label for="bai_bai_toolkit_immersive_music_story_rules"
+                                                style="font-size: 0.88em; opacity: 0.88;">自定义剧情词 → 搜歌映射（可选，每行一条）</label>
+                                            <textarea id="bai_bai_toolkit_immersive_music_story_rules"
+                                                class="text_pole" rows="2" aria-label="自定义剧情搜歌映射"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
+                                                placeholder="例如：海边,日落 => 温柔 治愈 日系钢琴&#10;教堂,钟声 => 史诗 圣歌 管风琴"></textarea>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 8. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
                         <div class="bbt-feature-card bbt-feature-standalone">
                             <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_preset_auto_save_after_prompt_edit_enabled"
                                 title="保存 OpenAI 预设条目编辑后，自动点击当前预设的保存按钮。默认关闭。">

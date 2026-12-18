@@ -12,6 +12,7 @@ import { applyExtensionPanelSort, bindExtensionPanelSortSettings } from './exten
 import { bindGenerateBlacklistRetrySettings } from './generateBlacklistRetry.js';
 import { bindGenerateRetrySettings } from './generateRetry.js';
 import { bindGenerateTruncationContinueSettings } from './generateTruncationContinue.js';
+import { applyImmersiveMusic, bindImmersiveMusicSettings } from './immersiveMusic.js';
 import { applyTranslateMessageUpdatedOptimization, patchAutoCompletePositioning, patchPowerUserResizeHandler, restoreAutoCompletePositioning, restorePowerUserResizeHandler } from './miscPatches.js';
 import { startPerformanceTrace, stopPerformanceTraceAndExport, updatePerformanceTraceControls } from './perfTrace.js';
 import { applyReasoningBinding, bindReasoningBindingSettings } from './reasoningBinding.js';
@@ -311,6 +312,7 @@ async function renderSettingsPanel() {
     if (settings.extensionPanelSortEnabled === true) {
         applyExtensionPanelSort();
     }
+    bindImmersiveMusicSettings({ saveSettings: saveExtensionSettings });
 
     $('#bai_bai_toolkit_translate_message_updated_optimization_enabled')
         .prop('checked', settings.translateMessageUpdatedOptimizationEnabled)
@@ -397,6 +399,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyMessageCompletionSound();
     applyReasoningBinding();
     applyExtensionPanelSort();
+    applyImmersiveMusic();
     installThemeSwitchPointerdownPrewarm();
 }
 
