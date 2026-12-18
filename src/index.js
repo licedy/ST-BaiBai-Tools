@@ -7,6 +7,7 @@ import { DESCRIPTION_CODEMIRROR_HISTORY_MAX_LENGTH, LOG_PREFIX } from './feature
 import { loadDescriptionCodeMirrorModules } from './features/descEditor.js';
 import { installGenerateBlacklistRetry } from './features/generateBlacklistRetry.js';
 import { installGenerateRetryFetchHook } from './features/generateRetry.js';
+import { installGenerateTruncationContinue } from './features/generateTruncationContinue.js';
 import { installGenerationLifecycle } from './features/generationLifecycle.js';
 import { installPageRestoreSelectionGuard } from './features/globalGuards.js';
 import { installPerformanceTraceFetchHook, recordPerformanceTraceLongDomRefresh } from './features/perfTrace.js';
@@ -52,6 +53,7 @@ installPerformanceTraceFetchHook();
 installGenerationLifecycle();
 installGenerateRetryFetchHook();
 installGenerateBlacklistRetry();
+installGenerateTruncationContinue();
 installReloadGreetingGuard();
 installPageRestoreSelectionGuard();
 chatOptimizations.observeChatManagementPopupCleanup();

@@ -10,6 +10,7 @@ import { applyCustomCssInputOptimization } from './customCss.js';
 import { applyDescriptionCodeMirrorEditorOptimization } from './descEditor.js';
 import { bindGenerateBlacklistRetrySettings } from './generateBlacklistRetry.js';
 import { bindGenerateRetrySettings } from './generateRetry.js';
+import { bindGenerateTruncationContinueSettings } from './generateTruncationContinue.js';
 import { applyTranslateMessageUpdatedOptimization, patchAutoCompletePositioning, patchPowerUserResizeHandler, restoreAutoCompletePositioning, restorePowerUserResizeHandler } from './miscPatches.js';
 import { startPerformanceTrace, stopPerformanceTraceAndExport, updatePerformanceTraceControls } from './perfTrace.js';
 import { applyReasoningBinding, bindReasoningBindingSettings } from './reasoningBinding.js';
@@ -303,6 +304,7 @@ async function renderSettingsPanel() {
     bindGenerateRetrySettings({ saveSettings: saveExtensionSettings });
     bindFloorManagerSettings();
     bindGenerateBlacklistRetrySettings({ saveSettings: saveExtensionSettings });
+    bindGenerateTruncationContinueSettings({ saveSettings: saveExtensionSettings });
     bindReasoningBindingSettings({ saveSettings: saveExtensionSettings });
 
     $('#bai_bai_toolkit_translate_message_updated_optimization_enabled')

@@ -1,6 +1,6 @@
 import { event_types, eventSource } from '@sillytavern/script';
 import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
-import { GENERATE_BLACKLIST_SETTLED_EVENT } from '../features/constants.js';
+import { GENERATE_BLACKLIST_SETTLED_EVENT, GENERATE_TRUNCATION_CONTINUE_SETTLED_EVENT } from '../features/constants.js';
 import { BUILTIN_COMPLETION_SOUNDS, MESSAGE_COMPLETION_SOUND_COOLDOWN_MS, MESSAGE_COMPLETION_SOUND_DB_NAME, MESSAGE_COMPLETION_SOUND_DB_VERSION, MESSAGE_COMPLETION_SOUND_KEEP_ALIVE_SRC, MESSAGE_COMPLETION_SOUND_LOCAL_KEY, MESSAGE_COMPLETION_SOUND_MAX_LOCAL_BYTES, MESSAGE_COMPLETION_SOUND_SOURCES, MESSAGE_COMPLETION_SOUND_STORE } from './constants.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 
@@ -260,6 +260,7 @@ function installMessageCompletionSoundHandlers() {
     const generationStartedHandler = (_type, _options, dryRun) => {
         if (dryRun) return;
         state.waitingForBlacklist = false;
+        state.waitingForTruncationContinue = false;
         state.generationActive = true;
         state.generationStopped = false;
         startMessageCompletionSoundKeepAlive().catch(error => {
@@ -275,6 +276,7 @@ function installMessageCompletionSoundHandlers() {
     const finishGeneration = completed => {
         const shouldPlay = completed && state.generationActive && !state.generationStopped;
         state.waitingForBlacklist = false;
+        state.waitingForTruncationContinue = false;
         state.generationActive = false;
         state.generationStopped = false;
 
@@ -291,22 +293,49 @@ function installMessageCompletionSoundHandlers() {
     };
 
     const generationEndedHandler = () => {
-        // ponytail: use the retry module's final verdict; never scan the reply twice or block ST's end event.
-        if (state.generationActive && !state.generationStopped && extensionState.generateBlacklistRetry?.run) {
-            state.waitingForBlacklist = true;
-            return;
+        // ponytail: use the retry/continue modules' final verdict; never scan the reply twice or block ST's end event.
+        if (state.generationActive && !state.generationStopped) {
+            const waitBlacklist = Boolean(extensionState.generateBlacklistRetry?.run);
+            const waitTruncation = Boolean(extensionState.generateTruncationContinue?.run);
+            if (waitBlacklist || waitTruncation) {
+                state.waitingForBlacklist = waitBlacklist;
+                state.waitingForTruncationContinue = waitTruncation;
+                return;
+            }
         }
         finishGeneration(true);
     };
     const blacklistSettledHandler = completed => {
         if (!state.waitingForBlacklist) return;
-        finishGeneration(completed);
+        state.waitingForBlacklist = false;
+        if (!completed) {
+            finishGeneration(false);
+            return;
+        }
+        if (state.waitingForTruncationContinue || extensionState.generateTruncationContinue?.run) {
+            state.waitingForTruncationContinue = true;
+            return;
+        }
+        finishGeneration(true);
+    };
+    const truncationContinueSettledHandler = completed => {
+        if (!state.waitingForTruncationContinue) return;
+        state.waitingForTruncationContinue = false;
+        if (!completed) {
+            finishGeneration(false);
+            return;
+        }
+        if (state.waitingForBlacklist || extensionState.generateBlacklistRetry?.run) {
+            return;
+        }
+        finishGeneration(true);
     };
 
     addMessageCompletionSoundEventHandler(event_types.GENERATION_STARTED, generationStartedHandler);
     addMessageCompletionSoundEventHandler(event_types.GENERATION_STOPPED, generationStoppedHandler);
     addMessageCompletionSoundEventHandler(event_types.GENERATION_ENDED, generationEndedHandler);
     addMessageCompletionSoundEventHandler(GENERATE_BLACKLIST_SETTLED_EVENT, blacklistSettledHandler);
+    addMessageCompletionSoundEventHandler(GENERATE_TRUNCATION_CONTINUE_SETTLED_EVENT, truncationContinueSettledHandler);
     addMessageCompletionSoundEventHandler(event_types.CHAT_CHANGED, () => finishGeneration(false));
     state.installed = true;
     syncMessageCompletionSoundKeepAliveHandlers();
@@ -331,6 +360,7 @@ function removeMessageCompletionSoundHandlers() {
     state.eventHandlers = [];
     state.installed = false;
     state.waitingForBlacklist = false;
+    state.waitingForTruncationContinue = false;
     state.generationActive = false;
     state.generationStopped = false;
     removeMessageCompletionSoundKeepAliveHandlers();

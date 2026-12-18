@@ -408,12 +408,12 @@
                             </div>
                         </div>
 
-                        <!-- 2. 生成失败自动重试（可折叠） -->
+                        <!-- 2. 生成重试与截断自动续写（可折叠） -->
                         <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
                             <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
                                 <span class="bbt-feature-card-title">
                                     <i class="fa-solid fa-rotate-right"></i>
-                                    <span>生成失败自动重试</span>
+                                    <span>生成重试与截断自动续写</span>
                                 </span>
                                 <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
                             </div>
@@ -444,6 +444,82 @@
                                         style="display: none; width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
                                         title="每行一条：普通文本按包含匹配，忽略英文大小写和空行；写成 /正则/标志 时按正则匹配，例如 /504|bad gateway/i。标志按浏览器支持的 JS 正则标志原样生效，常用 g i m s u y；正则不加 i 时区分大小写，g、y 只影响状态不影响是否命中。写不成合法 /正则/标志 的行（如 /foo/ 后带空格、//、/foo/gi!）以及无效正则一律按普通文本处理，无效正则会在控制台提示一次。"
                                         placeholder="抱歉，我无法&#10;I cannot assist&#10;/timeout|504/i"></textarea>
+                                    <hr style="width: 100%; margin: 0;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_truncation_continue_enabled"
+                                        style="align-items: center;"
+                                        title="AI 回复收尾后，若检测到监测标签（如 <content> 缺少 </content>）、思维链或代码块未闭合，自动延迟 1.5 秒调用酒馆原生继续生成，直到闭合或达到最大续写次数；手动停止或无实质新内容时立即中止。">
+                                        <input id="bai_bai_toolkit_truncation_continue_enabled" type="checkbox" class="checkbox">
+                                        <span>截断自动续写</span>
+                                    </label>
+                                    <div id="bai_bai_toolkit_truncation_continue_options"
+                                        class="flex-container flexFlowColumn"
+                                        style="display: none; gap: 8px; padding-left: 8px; border-left: 2px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.35));">
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_truncation_continue_max_attempts" style="align-items: center;"
+                                            title="单条回复最多自动续写多少次，取值 1 到 5，默认 2。与上方报错/黑名单重试次数独立计算。">
+                                            <span style="min-width: 84px;">最大续写次数</span>
+                                            <input id="bai_bai_toolkit_truncation_continue_max_attempts" class="text_pole"
+                                                type="number" min="1" max="5" step="1" style="flex: 1;">
+                                        </label>
+                                        <div class="flex-container flexFlowColumn" style="gap: 4px;">
+                                            <label for="bai_bai_toolkit_truncation_continue_body_tags"
+                                                style="font-size: 0.9em; opacity: 0.9;">监测正文闭合标签（每行一条）</label>
+                                            <textarea id="bai_bai_toolkit_truncation_continue_body_tags"
+                                                class="text_pole" rows="2" aria-label="监测正文闭合标签"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
+                                                title="每行写一个必闭合标签名（如 content、status），或写 <tag>，也支持用「前缀|后缀」自定义起止符。只有回复里出现了起标签却缺闭标签时才会判定为截断。"
+                                                placeholder="content"></textarea>
+                                        </div>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_truncation_continue_check_thinking"
+                                            style="align-items: center;"
+                                            title="当模型在思维链内部被截断（未闭合思维链标签，或仅输出了思维链但正文为空）时，也自动续写以完成思考并继续输出正文；跨段抽离的思维链会自动缝合。">
+                                            <input id="bai_bai_toolkit_truncation_continue_check_thinking" type="checkbox" class="checkbox">
+                                            <span>同时检测思维链截断</span>
+                                        </label>
+                                        <div id="bai_bai_toolkit_truncation_continue_thinking_options"
+                                            class="flex-container flexFlowColumn"
+                                            style="gap: 6px; padding-left: 10px;">
+                                            <label class="checkbox_label" for="bai_bai_toolkit_truncation_continue_auto_host_reasoning"
+                                                style="align-items: center;"
+                                                title="直接读取酒馆「高级格式化 → 推理内容格式化」当前方案的前缀与后缀；配合「推理格式化自动切换」使用，切模型切方案时自动同步，免手动修改。">
+                                                <input id="bai_bai_toolkit_truncation_continue_auto_host_reasoning" type="checkbox" class="checkbox">
+                                                <span>自动读取酒馆当前推理格式化起止标记</span>
+                                            </label>
+                                            <small id="bai_bai_toolkit_truncation_continue_host_reasoning_preview"
+                                                style="opacity: 0.72; line-height: 1.35;"></small>
+                                            <textarea id="bai_bai_toolkit_truncation_continue_thinking_tags"
+                                                class="text_pole" rows="2" aria-label="额外自定义思维链标签"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
+                                                title="可额外补充自定义思维链标签（每行一条），与上方自动读取合并生效。标准 XML 直接写标签名如 think、check_list；特殊分隔符用 | 分隔起止，如 【思考】|【/思考】。"
+                                                placeholder="额外自定义思维链标签（可选，每行一条）&#10;例如：think、check_list 或 【思考】|【/思考】"></textarea>
+                                        </div>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_truncation_continue_check_code_fence"
+                                            style="align-items: center;"
+                                            title="检测正文里是否存在未闭合的 Markdown 代码块围栏（``` 或 ~~~），适合防止状态栏前端代码输出到一半截断。">
+                                            <input id="bai_bai_toolkit_truncation_continue_check_code_fence" type="checkbox" class="checkbox">
+                                            <span>同时检测未闭合代码块（```）</span>
+                                        </label>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_truncation_continue_anchor_enabled"
+                                            style="align-items: center;"
+                                            title="仅对插件自己发起的自动续写生效：请求前把截断处最后约 100 字原文锚点与缺失标签明确告知模型（并在仅剩思维链时补回上下文），防止 Gemini / GPT / 中转忘掉前文重头写。">
+                                            <input id="bai_bai_toolkit_truncation_continue_anchor_enabled" type="checkbox" class="checkbox">
+                                            <span>续写防失忆锚点增强</span>
+                                        </label>
+                                        <label id="bai_bai_toolkit_truncation_continue_anchor_mode_row"
+                                            class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_truncation_continue_anchor_mode"
+                                            style="align-items: center;"
+                                            title="自动兼容：若当前走酒馆 Continue Nudge 则注入锚点，若走原生 assistant 预填充则保持无缝 Prefill；强锚点模式：强制附带精准截断断点指令，专治 Gemini / GPT / 中转忽略前文重头重写。">
+                                            <span style="min-width: 84px;">防失忆策略</span>
+                                            <select id="bai_bai_toolkit_truncation_continue_anchor_mode" class="text_pole" style="flex: 1;">
+                                                <option value="auto">自动兼容（推荐）</option>
+                                                <option value="force">强锚点模式（适合 Gemini / GPT / 中转）</option>
+                                            </select>
+                                        </label>
+                                        <small style="opacity: 0.72; line-height: 1.45;">
+                                            黑名单重试优先于截断续写；手动点停止或续写无实质新内容会立刻停止；开启酒馆原生「自动继续」时本轮自动退让。
+                                        </small>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -570,36 +646,40 @@
                             </div>
                         </div>
 
-                        <!-- 5. 双击编辑楼层（独立单条卡片，无需折叠） -->
-                        <div class="bbt-feature-card bbt-feature-standalone">
-                            <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_message_double_click_edit_enabled"
-                                title="双击消息气泡快速打开整楼编辑模式；开启后会自动关闭三击编辑楼层。">
-                                <span class="bbt-feature-standalone-text">
-                                    <span class="bbt-feature-card-title">
-                                        <i class="fa-solid fa-pen-to-square"></i>
-                                        <span>双击编辑楼层</span>
-                                    </span>
-                                    <small class="bbt-feature-standalone-desc">双击消息快速打开整楼编辑，并定位到点击位置（与三击互斥）</small>
+                        <!-- 5. 快速楼层编辑（合并双击/三击，可折叠） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                    <span>快速楼层编辑</span>
                                 </span>
-                                <input id="bai_bai_toolkit_message_double_click_edit_enabled" type="checkbox"
-                                    class="checkbox bbt-feature-standalone-check">
-                            </label>
-                        </div>
-
-                        <!-- 5. 三击编辑楼层（独立单条卡片，段落精准编辑 + 防滑屏） -->
-                        <div class="bbt-feature-card bbt-feature-standalone">
-                            <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_message_triple_click_edit_enabled"
-                                title="三击消息中的特定段落进行局部精准编辑，不打开整楼编辑框；手机端内置防滑屏误触，支持同步更新候选回复与流式期间编辑历史楼层；开启后会自动关闭双击编辑楼层。">
-                                <span class="bbt-feature-standalone-text">
-                                    <span class="bbt-feature-card-title">
-                                        <i class="fa-solid fa-highlighter"></i>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_message_double_click_edit_enabled"
+                                        style="align-items: center;"
+                                        title="双击消息气泡快速打开整楼编辑模式，并尽量定位到点击位置；开启后会自动关闭三击编辑楼层。">
+                                        <input id="bai_bai_toolkit_message_double_click_edit_enabled" type="checkbox"
+                                            class="checkbox">
+                                        <span>双击编辑楼层（整楼编辑）</span>
+                                    </label>
+                                    <small style="opacity: 0.72; line-height: 1.4; padding-left: 24px; margin-top: -4px;">
+                                        双击消息快速打开整楼编辑框并定位到点击位置（与三击互斥）
+                                    </small>
+                                    <hr style="width: 100%; margin: 0;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_message_triple_click_edit_enabled"
+                                        style="align-items: center;"
+                                        title="三击消息中的特定段落进行局部精准编辑，不打开整楼编辑框；手机端内置防滑屏误触，支持同步更新候选回复与流式期间编辑历史楼层；开启后会自动关闭双击编辑楼层。">
+                                        <input id="bai_bai_toolkit_message_triple_click_edit_enabled" type="checkbox"
+                                            class="checkbox">
                                         <span>三击编辑楼层（段落精准编辑）</span>
-                                    </span>
-                                    <small class="bbt-feature-standalone-desc">三击指定段落弹窗局部修改，手机端防滑屏误触，保留折叠与滚动位置（与双击互斥）</small>
-                                </span>
-                                <input id="bai_bai_toolkit_message_triple_click_edit_enabled" type="checkbox"
-                                    class="checkbox bbt-feature-standalone-check">
-                            </label>
+                                    </label>
+                                    <small style="opacity: 0.72; line-height: 1.4; padding-left: 24px; margin-top: -4px;">
+                                        三击指定段落弹窗局部修改，手机端防滑屏误触，保留折叠与滚动位置（与双击互斥）
+                                    </small>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- 6. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
