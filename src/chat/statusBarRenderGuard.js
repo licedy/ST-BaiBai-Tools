@@ -1629,13 +1629,52 @@ function buildMirroredThemeCssVars() {
     }
 }
 
-function buildIframeSrcdoc(rawHtml, frameId) {
+function buildIframeSrcdoc(rawHtml, frameId, { mesId = null, enableSwipeBridge = false, swipeMsgType = '' } = {}) {
     const safeFrameId = JSON.stringify(frameId);
     const safeMsgType = JSON.stringify(STATUS_BAR_RENDER_GUARD_RESIZE_MSG_TYPE);
+    const safeMesId = Number.isInteger(mesId) ? mesId : -1;
+    const safeSwipeMsgType = JSON.stringify(swipeMsgType || '');
     const mirroredVars = buildMirroredThemeCssVars();
 
+    const parentBridgeScript = `
+<script data-bbt-sbrg-bridge>
+(function () {
+    try {
+        var p = window.parent;
+        if (!p || p === window) return;
+        var keys = [
+            'TavernHelper',
+            'SillyTavern',
+            'toastr',
+            '_',
+            'getChatMessages',
+            'getVariables',
+            'getAllVariables',
+            'insertOrAssignVariables',
+            'replaceVariables',
+            'triggerSlash',
+            'eventOn',
+            'eventOnce',
+            'eventEmit',
+            'eventRemoveListener',
+            'substitudeMacros',
+            'substituteMacros',
+        ];
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            if (typeof window[k] === 'undefined' && typeof p[k] !== 'undefined') {
+                window[k] = p[k];
+            }
+        }
+        if (${safeMesId} >= 0 && typeof window.getCurrentMessageId === 'undefined') {
+            window.getCurrentMessageId = function () { return ${safeMesId}; };
+        }
+    } catch (e) {}
+})();
+</script>`;
+
     const baseHeadInjection = `
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">${parentBridgeScript}
 <style data-bbt-sbrg-base>
 ${mirroredVars}
 html, body {
@@ -1799,6 +1838,48 @@ html, body {
     scheduleMeasure();
     setTimeout(scheduleMeasure, 80);
     setTimeout(scheduleMeasure, 320);
+
+    if (${enableSwipeBridge ? 'true' : 'false'} && ${safeSwipeMsgType}) {
+        var sx = 0, sy = 0, st = 0, tracking = false;
+        function hasHorizontalScrollableAncestor(node) {
+            var cur = node;
+            while (cur && cur !== document.body && cur !== document.documentElement) {
+                if (cur.nodeType === 1) {
+                    var tag = cur.tagName;
+                    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return true;
+                    if (cur.scrollWidth > cur.clientWidth + 4) {
+                        var ox = window.getComputedStyle ? window.getComputedStyle(cur).overflowX : '';
+                        if (ox === 'auto' || ox === 'scroll') return true;
+                    }
+                }
+                cur = cur.parentNode;
+            }
+            return false;
+        }
+        document.addEventListener('touchstart', function (ev) {
+            if (!ev.touches || ev.touches.length !== 1 || hasHorizontalScrollableAncestor(ev.target)) {
+                tracking = false;
+                return;
+            }
+            sx = ev.touches[0].clientX;
+            sy = ev.touches[0].clientY;
+            st = Date.now();
+            tracking = true;
+        }, { passive: true });
+        document.addEventListener('touchend', function (ev) {
+            if (!tracking || !ev.changedTouches || ev.changedTouches.length === 0) return;
+            tracking = false;
+            var dx = ev.changedTouches[0].clientX - sx;
+            var dy = ev.changedTouches[0].clientY - sy;
+            var dt = Date.now() - st;
+            if (dt <= 900 && Math.abs(dx) >= 50 && Math.abs(dx) >= Math.abs(dy) * 1.45) {
+                try {
+                    window.parent.postMessage({ type: ${safeSwipeMsgType}, frameId: frameId, delta: dx > 0 ? -1 : 1 }, '*');
+                } catch (e) {}
+            }
+        }, { passive: true });
+        document.addEventListener('touchcancel', function () { tracking = false; }, { passive: true });
+    }
 })();
 </script>`;
 
@@ -1830,7 +1911,7 @@ html, body {
     return docHtml;
 }
 
-function createSandboxedStatusIframe(state, rawHtml) {
+function createSandboxedStatusIframe(state, rawHtml, options = {}) {
     state.frameSeq += 1;
     const frameId = `bbt_sbrg_${state.frameSeq}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -1840,7 +1921,7 @@ function createSandboxedStatusIframe(state, rawHtml) {
     iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     iframe.setAttribute('loading', 'eager');
     iframe.style.height = '80px';
-    iframe.srcdoc = buildIframeSrcdoc(rawHtml, frameId);
+    iframe.srcdoc = buildIframeSrcdoc(rawHtml, frameId, options);
 
     state.iframesById.set(frameId, iframe);
     return iframe;
@@ -1873,6 +1954,52 @@ function pruneDisconnectedIframes(state) {
     }
 }
 
+/**
+ * 供「生成期间翻页」等外部预览容器复用：立即将容器内全部前端 HTML/状态栏代码块渲染为真实自适应 iframe，
+ * 并自动确保样式与高度同步消息监听已安装（不改动任何酒馆底层消息数据）。
+ */
+function renderFrontendBlocksInContainer(container, { mesId = null, enableSwipeBridge = false, swipeMsgType = '' } = {}) {
+    if (!(container instanceof HTMLElement)) {
+        return 0;
+    }
+    const state = getGuardState();
+    if (!document.getElementById(STATUS_BAR_RENDER_GUARD_STYLE_ID)) {
+        injectGuardStyle();
+    }
+    ensureWindowMessageListener(state);
+
+    const pres = findUnrenderedFrontendPres(container);
+    let renderedCount = 0;
+    for (const pre of pres) {
+        const rawHtml = extractPreCodeText(pre);
+        const wrapper = document.createElement('div');
+        wrapper.className = STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS;
+        wrapper.addEventListener('click', event => event.stopPropagation());
+
+        const iframe = createSandboxedStatusIframe(state, rawHtml, {
+            mesId,
+            enableSwipeBridge,
+            swipeMsgType,
+        });
+        wrapper.append(iframe);
+
+        pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
+        pre.insertAdjacentElement('afterend', wrapper);
+        renderedCount += 1;
+    }
+    return renderedCount;
+}
+
+function cleanupFrontendBlocksInContainer(container) {
+    if (!(container instanceof HTMLElement)) {
+        return;
+    }
+    const state = getGuardState();
+    cleanupIframesInside(state, container);
+}
+
 export {
     applyStatusBarRenderGuard,
+    cleanupFrontendBlocksInContainer,
+    renderFrontendBlocksInContainer,
 };

@@ -15,18 +15,32 @@ import {
 } from './constants.js';
 import {
     applyCommittedSwipeToMessage,
+    evaluateHorizontalSwipeGesture,
     extractHistoricalSwipeData,
     isSupportedSwipePreviewGenerationType,
     resolveSwipeGenerationSnapshot,
     stepSwipePreviewIndex,
 } from './generationSwipePreviewCore.js';
+import {
+    cleanupFrontendBlocksInContainer,
+    renderFrontendBlocksInContainer,
+} from './statusBarRenderGuard.js';
 import { extensionState, LOG_PREFIX, settings } from './state.js';
+
+const GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE = 'bai_bai_toolkit_gsp_iframe_swipe';
 
 function getPreviewState() {
     return extensionState[GENERATION_SWIPE_PREVIEW_STATE_KEY] ??= {
         installed: false,
-        session: null, // { mesId, messageRef, generationType, totalSwipes, liveIndex, viewIndex, pendingNewSlot, fallbackSwipe0, status: 'generating'|'finished'|'stopped', recheckTimers: [] }
+        session: null, // { mesId, messageRef, generationType, totalSwipes, liveIndex, viewIndex, pendingNewSlot, fallbackSwipe0, status: 'generating'|'finished'|'stopped', recheckTimers: [], liveTypography: null }
         clickCaptureHandler: null,
+        touchStartHandler: null,
+        touchEndHandler: null,
+        touchCancelHandler: null,
+        swipedEventCaptureHandler: null,
+        keydownCaptureHandler: null,
+        iframeSwipeMessageHandler: null,
+        touchGesture: null,
         eventHandlers: [],
     };
 }
@@ -94,34 +108,64 @@ function formatReasoningToHtml(reasoningText) {
     return escapeHtmlBasic(raw).replace(/\r\n|\r|\n/g, '<br>');
 }
 
-function foldLargeHtmlCodeBlocksInPreview(previewTextEl) {
+function captureLiveTypography(liveMesText, session) {
+    if (!(liveMesText instanceof HTMLElement) || !session) {
+        return;
+    }
+    if (liveMesText.classList.contains(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS)) {
+        return;
+    }
+    try {
+        const cs = window.getComputedStyle(liveMesText);
+        if (!cs) {
+            return;
+        }
+        session.liveTypography = {
+            fontFamily: cs.fontFamily,
+            fontSize: cs.fontSize,
+            lineHeight: cs.lineHeight,
+            fontWeight: cs.fontWeight,
+            letterSpacing: cs.letterSpacing,
+            color: cs.color,
+            textAlign: cs.textAlign,
+            paddingTop: cs.paddingTop,
+            paddingRight: cs.paddingRight,
+            paddingBottom: cs.paddingBottom,
+            paddingLeft: cs.paddingLeft,
+        };
+    } catch {
+        // ignore
+    }
+}
+
+function syncPreviewTypographyFromLive(previewTextEl, liveMesText, session) {
     if (!(previewTextEl instanceof HTMLElement)) {
         return;
     }
-
-    const codeNodes = previewTextEl.querySelectorAll('pre > code');
-    for (const codeEl of codeNodes) {
-        const preEl = codeEl.parentElement;
-        if (!(preEl instanceof HTMLElement) || preEl.closest('.bbt-gsp-code-fold')) {
-            continue;
+    if (!session?.liveTypography && liveMesText instanceof HTMLElement) {
+        captureLiveTypography(liveMesText, session);
+    }
+    const typo = session?.liveTypography;
+    if (!typo) {
+        return;
+    }
+    const props = [
+        'fontFamily',
+        'fontSize',
+        'lineHeight',
+        'fontWeight',
+        'letterSpacing',
+        'color',
+        'textAlign',
+        'paddingTop',
+        'paddingRight',
+        'paddingBottom',
+        'paddingLeft',
+    ];
+    for (const prop of props) {
+        if (typo[prop]) {
+            previewTextEl.style[prop] = typo[prop];
         }
-        const text = String(codeEl.textContent || '');
-        const looksLikeHtmlBlock = text.length >= 220 && (
-            /<!doctype\s+html/i.test(text)
-            || /<html[\s>]/i.test(text)
-            || (/<style[\s>]/i.test(text) && /<(div|section|main|table|body)[\s>]/i.test(text))
-        );
-        if (!looksLikeHtmlBlock) {
-            continue;
-        }
-
-        const details = document.createElement('details');
-        details.className = 'bbt-gsp-code-fold';
-        const summary = document.createElement('summary');
-        summary.textContent = '状态栏 / 前端代码（预览模式已自动折叠，切换到正式页后完整渲染）';
-        details.appendChild(summary);
-        preEl.replaceWith(details);
-        details.appendChild(preEl);
     }
 }
 
@@ -280,6 +324,14 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     line-height: 1.5;
 }
 
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text {
+    font-family: var(--mainFontFamily, inherit);
+    font-size: var(--mainFontSize, inherit);
+    color: var(--SmartThemeBodyColor, inherit);
+    max-width: 100%;
+    overflow-wrap: break-word;
+}
+
 .${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text p:first-child {
     margin-top: 0;
 }
@@ -288,18 +340,52 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     margin-bottom: 0;
 }
 
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-code-fold {
-    margin: 8px 0;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px dashed var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
-    background: rgba(128, 128, 145, 0.08);
-    font-size: 0.88em;
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text q {
+    color: var(--SmartThemeQuoteColor, inherit);
 }
 
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-code-fold > summary {
-    cursor: pointer;
-    opacity: 0.82;
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text em {
+    color: var(--SmartThemeEmColor, inherit);
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text u {
+    color: var(--SmartThemeUnderlineColor, inherit);
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text blockquote {
+    margin: 0.6em 0;
+    padding: 0.25em 0.85em;
+    border-left: 3px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.28));
+    opacity: 0.92;
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text pre {
+    overflow-x: auto;
+    max-width: 100%;
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.28));
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text code {
+    font-family: var(--monoFontFamily, monospace);
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text img {
+    max-width: 100%;
+    height: auto;
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text hr {
+    border: none;
+    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
+    margin: 0.8em 0;
+}
+
+.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text table {
+    max-width: 100%;
+    border-collapse: collapse;
 }
 `;
     document.head.append(style);
@@ -317,7 +403,7 @@ function getLiveNodes(mesEl) {
         return { mesBlock: null, liveMesText: null, liveReasoningDetails: [] };
     }
     const mesBlock = mesEl.querySelector('.mes_block') || mesEl;
-    // 取第一个（原生） .mes_text，预览容器永不使用 .mes_text 类名，彻底避免查询冲突
+    // 取第一个（原生） .mes_text，预览容器永不使用 .mes_text 类名，彻底避免流式覆写冲突
     const liveMesText = mesBlock.querySelector(':scope > .mes_text') || mesEl.querySelector('.mes_text');
     const liveReasoningDetails = Array.from(mesBlock.querySelectorAll(':scope > .mes_reasoning_details, :scope > details.mes_reasoning_details'));
     return { mesBlock, liveMesText, liveReasoningDetails };
@@ -333,6 +419,14 @@ function clearSessionTimers(session) {
     session.recheckTimers = [];
 }
 
+function removePreviewHostSafely(el) {
+    if (!(el instanceof HTMLElement)) {
+        return;
+    }
+    cleanupFrontendBlocksInContainer(el);
+    el.remove();
+}
+
 function cleanupDomForMessage(mesEl) {
     if (!(mesEl instanceof HTMLElement)) {
         return;
@@ -341,7 +435,10 @@ function cleanupDomForMessage(mesEl) {
     mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS}`).forEach((el) => {
         el.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
     });
-    mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}, .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
+    mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
+        removePreviewHostSafely(el);
+    });
+    mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`).forEach((el) => {
         el.remove();
     });
     mesEl.querySelectorAll('.swipe_left, .swipe_right').forEach((el) => {
@@ -353,6 +450,7 @@ function teardownSession({ restoreCounter = true } = {}) {
     const state = getPreviewState();
     const session = state.session;
     state.session = null;
+    state.touchGesture = null;
 
     if (session) {
         clearSessionTimers(session);
@@ -366,7 +464,10 @@ function teardownSession({ restoreCounter = true } = {}) {
     }
 
     // 兜底清掉可能残留在其他楼层上的预览节点
-    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_BAR_CLASS}, #chat .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
+    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
+        removePreviewHostSafely(el);
+    });
+    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`).forEach((el) => {
         el.remove();
     });
     document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS}`).forEach((el) => {
@@ -444,6 +545,9 @@ function renderSessionUi() {
         return;
     }
 
+    // 趁 liveMesText 可见时采样真实排版样式，确保历史页视觉完全一致
+    captureLiveTypography(liveMesText, session);
+
     const isPeeking = session.viewIndex !== session.liveIndex;
     const canPrev = session.viewIndex > 0;
     const canNext = session.viewIndex < session.totalSwipes - 1;
@@ -483,8 +587,8 @@ function renderSessionUi() {
         let statusText = '';
         if (session.status === 'generating') {
             statusText = isPeeking
-                ? `正在预览第 ${currentPageLabel} 页（第 ${livePageLabel} 页后台生成中…）`
-                : `第 ${livePageLabel} 页生成中 · 可翻看其他 ${session.totalSwipes - 1} 页`;
+                ? `正在查看第 ${currentPageLabel} 页（第 ${livePageLabel} 页后台生成中…）`
+                : `第 ${livePageLabel} 页生成中 · 可左/右滑或点击箭头翻看其他 ${session.totalSwipes - 1} 页`;
         } else if (session.status === 'finished') {
             statusText = `新回复（第 ${livePageLabel} 页）已生成完成，当前停留在第 ${currentPageLabel} 页`;
         } else {
@@ -529,7 +633,7 @@ function renderSessionUi() {
             detailsEl.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
         }
         if (previewHost instanceof HTMLElement) {
-            previewHost.remove();
+            removePreviewHostSafely(previewHost);
         }
         return;
     }
@@ -549,6 +653,8 @@ function renderSessionUi() {
 
     const renderKey = `${session.mesId}:${session.viewIndex}`;
     if (previewHost.dataset.renderKey !== renderKey) {
+        cleanupFrontendBlocksInContainer(previewHost);
+
         const swipeData = extractHistoricalSwipeData(message, session.viewIndex, session.fallbackSwipe0);
         const bodyHtml = formatSwipeTextToHtml(swipeData.text, message, session.mesId);
         const reasoningHtml = formatReasoningToHtml(swipeData.reasoning);
@@ -567,7 +673,14 @@ function renderSessionUi() {
         previewHost.dataset.renderKey = renderKey;
 
         const previewTextEl = previewHost.querySelector('.bbt-gsp-preview-text');
-        foldLargeHtmlCodeBlocksInPreview(previewTextEl);
+        if (previewTextEl instanceof HTMLElement) {
+            syncPreviewTypographyFromLive(previewTextEl, liveMesText, session);
+            renderFrontendBlocksInContainer(previewTextEl, {
+                mesId: session.mesId,
+                enableSwipeBridge: true,
+                swipeMsgType: GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE,
+            });
+        }
     }
 }
 
@@ -721,6 +834,7 @@ function handleGenerationStarted(type, _options, dryRun) {
             fallbackSwipe0: snapshot.fallbackSwipe0,
             status: 'generating',
             recheckTimers: [],
+            liveTypography: null,
         };
     }
 
@@ -780,6 +894,200 @@ function handleGenerationFinished(isStopped = false) {
 
     session.status = isStopped ? 'stopped' : 'finished';
     renderSessionUi();
+}
+
+function isEditableElement(node) {
+    if (!(node instanceof Element)) {
+        return false;
+    }
+    if (node.closest('input, textarea, select, option, [contenteditable="true"], [contenteditable=""]')) {
+        return true;
+    }
+    return node instanceof HTMLElement && node.isContentEditable;
+}
+
+function hasHorizontalScrollableAncestor(node, stopEl) {
+    let cur = node instanceof Element ? node : null;
+    while (cur && cur !== stopEl && cur !== document.body && cur !== document.documentElement) {
+        if (cur.scrollWidth > cur.clientWidth + 4) {
+            try {
+                const ox = window.getComputedStyle(cur).overflowX;
+                if (ox === 'auto' || ox === 'scroll') {
+                    return true;
+                }
+            } catch {
+                // ignore
+            }
+        }
+        cur = cur.parentElement;
+    }
+    return false;
+}
+
+function handleTouchStart(event) {
+    const state = getPreviewState();
+    const session = state.session;
+    state.touchGesture = null;
+
+    if (!session || settings.generationSwipePreviewEnabled === false) {
+        return;
+    }
+    if (!event.touches || event.touches.length !== 1) {
+        return;
+    }
+
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) {
+        return;
+    }
+
+    const mesEl = target.closest('#chat .mes[mesid]');
+    if (!(mesEl instanceof HTMLElement) || Number(mesEl.getAttribute('mesid')) !== session.mesId) {
+        return;
+    }
+
+    if (
+        isEditableElement(target)
+        || target.closest(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`)
+        || hasHorizontalScrollableAncestor(target, mesEl)
+    ) {
+        return;
+    }
+
+    const touch = event.touches[0];
+    state.touchGesture = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: Date.now(),
+        mesId: session.mesId,
+    };
+}
+
+function handleTouchEnd(event) {
+    const state = getPreviewState();
+    const gesture = state.touchGesture;
+    state.touchGesture = null;
+
+    const session = state.session;
+    if (!gesture || !session || settings.generationSwipePreviewEnabled === false) {
+        return;
+    }
+    if (gesture.mesId !== session.mesId || !event.changedTouches || event.changedTouches.length === 0) {
+        return;
+    }
+
+    const touch = event.changedTouches[0];
+    const delta = evaluateHorizontalSwipeGesture({
+        startX: gesture.startX,
+        startY: gesture.startY,
+        endX: touch.clientX,
+        endY: touch.clientY,
+        durationMs: Date.now() - gesture.startTime,
+    });
+
+    if (delta !== 0) {
+        navigatePreviewByDelta(delta);
+    }
+}
+
+function handleTouchCancel() {
+    const state = getPreviewState();
+    state.touchGesture = null;
+}
+
+function handleSwipedEventCapture(event) {
+    const state = getPreviewState();
+    const session = state.session;
+    if (!session || settings.generationSwipePreviewEnabled === false) {
+        return;
+    }
+
+    const target = event.target instanceof Element ? event.target : null;
+    const mesEl = target?.closest?.('#chat .mes[mesid]');
+    if (!(mesEl instanceof HTMLElement) || Number(mesEl.getAttribute('mesid')) !== session.mesId) {
+        return;
+    }
+
+    // 屏蔽酒馆原生 swiped-left / swiped-right，防止重复翻页或在生成结束后误篡改底层 swipe_id
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+}
+
+function handleIframeSwipeMessage(event) {
+    const state = getPreviewState();
+    const session = state.session;
+    if (!session || settings.generationSwipePreviewEnabled === false) {
+        return;
+    }
+
+    const data = event?.data;
+    if (!data || typeof data !== 'object' || data.type !== GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE) {
+        return;
+    }
+    if (data.delta !== -1 && data.delta !== 1) {
+        return;
+    }
+
+    const mesEl = getMessageElementById(session.mesId);
+    if (!(mesEl instanceof HTMLElement)) {
+        return;
+    }
+
+    const frameId = typeof data.frameId === 'string' ? data.frameId : '';
+    let matched = false;
+    if (frameId) {
+        const iframes = mesEl.querySelectorAll('iframe[data-bbt-sbrg-frame-id]');
+        for (const iframe of iframes) {
+            if (iframe.getAttribute('data-bbt-sbrg-frame-id') === frameId) {
+                if (!event.source || iframe.contentWindow === event.source) {
+                    matched = true;
+                    break;
+                }
+            }
+        }
+    } else if (event.source) {
+        const iframes = mesEl.querySelectorAll('iframe');
+        for (const iframe of iframes) {
+            if (iframe.contentWindow === event.source) {
+                matched = true;
+                break;
+            }
+        }
+    }
+
+    if (!matched) {
+        return;
+    }
+
+    navigatePreviewByDelta(data.delta);
+}
+
+function handleKeydownCapture(event) {
+    const state = getPreviewState();
+    const session = state.session;
+    if (!session || settings.generationSwipePreviewEnabled === false) {
+        return;
+    }
+
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+    }
+
+    if (isEditableElement(document.activeElement) || isEditableElement(event.target)) {
+        return;
+    }
+
+    if (document.querySelector('dialog[open], .popup[open]')) {
+        return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    navigatePreviewByDelta(event.key === 'ArrowLeft' ? -1 : 1);
 }
 
 function handleClickCapture(event) {
@@ -885,7 +1193,21 @@ function installGenerationSwipePreview() {
     });
 
     state.clickCaptureHandler = (event) => handleClickCapture(event);
+    state.touchStartHandler = (event) => handleTouchStart(event);
+    state.touchEndHandler = (event) => handleTouchEnd(event);
+    state.touchCancelHandler = () => handleTouchCancel();
+    state.swipedEventCaptureHandler = (event) => handleSwipedEventCapture(event);
+    state.keydownCaptureHandler = (event) => handleKeydownCapture(event);
+    state.iframeSwipeMessageHandler = (event) => handleIframeSwipeMessage(event);
+
     document.addEventListener('click', state.clickCaptureHandler, true);
+    document.addEventListener('touchstart', state.touchStartHandler, { capture: true, passive: true });
+    document.addEventListener('touchend', state.touchEndHandler, { capture: true, passive: true });
+    document.addEventListener('touchcancel', state.touchCancelHandler, { capture: true, passive: true });
+    document.addEventListener('swiped-left', state.swipedEventCaptureHandler, true);
+    document.addEventListener('swiped-right', state.swipedEventCaptureHandler, true);
+    document.addEventListener('keydown', state.keydownCaptureHandler, true);
+    window.addEventListener('message', state.iframeSwipeMessageHandler);
     state.installed = true;
 }
 
@@ -896,6 +1218,31 @@ function uninstallGenerationSwipePreview() {
     if (state.clickCaptureHandler) {
         document.removeEventListener('click', state.clickCaptureHandler, true);
         state.clickCaptureHandler = null;
+    }
+    if (state.touchStartHandler) {
+        document.removeEventListener('touchstart', state.touchStartHandler, { capture: true });
+        state.touchStartHandler = null;
+    }
+    if (state.touchEndHandler) {
+        document.removeEventListener('touchend', state.touchEndHandler, { capture: true });
+        state.touchEndHandler = null;
+    }
+    if (state.touchCancelHandler) {
+        document.removeEventListener('touchcancel', state.touchCancelHandler, { capture: true });
+        state.touchCancelHandler = null;
+    }
+    if (state.swipedEventCaptureHandler) {
+        document.removeEventListener('swiped-left', state.swipedEventCaptureHandler, true);
+        document.removeEventListener('swiped-right', state.swipedEventCaptureHandler, true);
+        state.swipedEventCaptureHandler = null;
+    }
+    if (state.keydownCaptureHandler) {
+        document.removeEventListener('keydown', state.keydownCaptureHandler, true);
+        state.keydownCaptureHandler = null;
+    }
+    if (state.iframeSwipeMessageHandler) {
+        window.removeEventListener('message', state.iframeSwipeMessageHandler);
+        state.iframeSwipeMessageHandler = null;
     }
 
     const eventSource = scriptModule.eventSource || getStContext()?.eventSource;

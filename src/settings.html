@@ -627,7 +627,7 @@
                                 <div class="flex-container flexFlowColumn" style="gap: 8px;">
                                     <label class="checkbox_label" for="bai_bai_toolkit_generation_swipe_preview_enabled"
                                         style="align-items: center;"
-                                        title="等待 AI 生成新 Swipe 或重生成回复时，可直接点击楼层左右箭头或状态条按钮翻看其他已完成的 Swipe，随时一键切回正在生成的最新页；采用纯视图层预览，绝不篡改底层数据或打断后台生成。">
+                                        title="等待 AI 生成新 Swipe 或重生成回复时，支持直接左/右滑、键盘方向键或点击箭头翻看其他已完成的 Swipe，完整渲染前端界面/状态栏，并随时一键切回正在生成的最新页；采用纯视图层隔离，绝不打断后台生成或影响其他楼层。">
                                         <input id="bai_bai_toolkit_generation_swipe_preview_enabled" type="checkbox"
                                             class="checkbox">
                                         <span>启用生成期间翻页</span>
@@ -640,7 +640,7 @@
                                         <span>生成完成后自动切回新回复</span>
                                     </label>
                                     <small style="opacity: 0.72; line-height: 1.45;">
-                                        当最后一条 AI 楼层正在生成新 Swipe / 重生成、且已有其他历史 Swipe 时自动激活；翻看历史页不影响后台流式或非流式输出，也不会覆盖旧回复。
+                                        生成新 Swipe / 重生成时自动激活：支持正常左/右滑（含前端卡片上方滑动）、方向键与箭头翻看历史页，历史页中的前端界面/状态栏完整正常渲染；新回复在后台静默继续，不影响其他楼层。
                                     </small>
                                 </div>
                             </div>

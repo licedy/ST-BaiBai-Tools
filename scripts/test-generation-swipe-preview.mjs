@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     applyCommittedSwipeToMessage,
+    evaluateHorizontalSwipeGesture,
     extractHistoricalSwipeData,
     isSupportedSwipePreviewGenerationType,
     resolveSwipeGenerationSnapshot,
@@ -98,6 +99,21 @@ test('翻页步进严格限制在 [0, totalSwipes - 1]，绝不越界触发新�
     assert.equal(stepSwipePreviewIndex(0, 3, -1), 0);
     assert.equal(stepSwipePreviewIndex(2, 3, 1), 2);
     assert.equal(stepSwipePreviewIndex(1, 3, 1), 2);
+});
+
+test('evaluateHorizontalSwipeGesture 准确区分正常左/右滑与上下滚动、轻触、慢拖', () => {
+    // 向右滑（dx > 0）=> 上一页 (-1)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 100, startY: 200, endX: 190, endY: 215, durationMs: 220 }), -1);
+    // 向左滑（dx < 0）=> 下一页 (+1)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 220, startY: 200, endX: 130, endY: 190, durationMs: 260 }), 1);
+    // 距离过短 => 忽略 (0)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 100, startY: 200, endX: 130, endY: 202, durationMs: 180 }), 0);
+    // 纵向滚动为主 => 忽略 (0)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 100, startY: 200, endX: 160, endY: 340, durationMs: 250 }), 0);
+    // 斜向滑动（横向占比不足）=> 忽略 (0)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 100, startY: 200, endX: 165, endY: 255, durationMs: 240 }), 0);
+    // 慢速拖动超时 => 忽略 (0)
+    assert.equal(evaluateHorizontalSwipeGesture({ startX: 100, startY: 200, endX: 220, endY: 205, durationMs: 1200 }), 0);
 });
 
 test('extractHistoricalSwipeData 只读提取历史正文与 swipe_info 思维链，不篡改原消息', () => {

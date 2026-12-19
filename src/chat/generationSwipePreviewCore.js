@@ -202,8 +202,45 @@ function applyCommittedSwipeToMessage(message, swipeIndex) {
     return true;
 }
 
+/**
+ * 判定水平滑动手势方向，与酒馆原生手势方向保持完全一致：
+ * - 手指向右滑（deltaX > 0）：返回 -1（翻到上一页）
+ * - 手指向左滑（deltaX < 0）：返回 +1（翻到下一页）
+ * - 纵向滚动、短距离误触、过慢拖动：返回 0（不触发翻页）
+ */
+function evaluateHorizontalSwipeGesture({
+    startX = 0,
+    startY = 0,
+    endX = 0,
+    endY = 0,
+    durationMs = 0,
+    minDistancePx = 48,
+    minHorizontalRatio = 1.45,
+    maxDurationMs = 1000,
+} = {}) {
+    const dx = Number(endX) - Number(startX);
+    const dy = Number(endY) - Number(startY);
+    const dt = Number(durationMs);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+        return 0;
+    }
+    if (Number.isFinite(dt) && dt > maxDurationMs) {
+        return 0;
+    }
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX < minDistancePx) {
+        return 0;
+    }
+    if (absY > 0 && absX < absY * minHorizontalRatio) {
+        return 0;
+    }
+    return dx > 0 ? -1 : 1;
+}
+
 export {
     applyCommittedSwipeToMessage,
+    evaluateHorizontalSwipeGesture,
     extractHistoricalSwipeData,
     isSupportedSwipePreviewGenerationType,
     resolveSwipeGenerationSnapshot,
