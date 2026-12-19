@@ -950,6 +950,10 @@ function isFrontendStatusBarPre(pre) {
         return true;
     }
 
+    if (/<svg[\s>]/i.test(raw) && /<\/svg>/i.test(raw)) {
+        return true;
+    }
+
     const isExplicitHtmlLang = lang === 'html' || lang === 'htm' || lang === 'xhtml' || lang === 'markup' || lang === 'svg';
     const looksWrappedInTags = raw.startsWith('<') && raw.endsWith('>');
     if (isExplicitHtmlLang || looksWrappedInTags) {
@@ -1629,12 +1633,37 @@ function buildMirroredThemeCssVars() {
     }
 }
 
+function buildMirroredIconStylesheetLinks(rawHtml) {
+    if (/font-?awesome/i.test(String(rawHtml || ''))) {
+        return '';
+    }
+    try {
+        const links = [];
+        const seen = new Set();
+        document.querySelectorAll('link[rel="stylesheet"][href]').forEach((linkEl) => {
+            const href = linkEl.href || linkEl.getAttribute('href') || '';
+            if (!href || seen.has(href)) {
+                return;
+            }
+            if (/font-?awesome|all\.min\.css/i.test(href)) {
+                seen.add(href);
+                const safeHref = href.replace(/"/g, '&quot;');
+                links.push(`<link rel="stylesheet" href="${safeHref}">`);
+            }
+        });
+        return links.join('\n');
+    } catch {
+        return '';
+    }
+}
+
 function buildIframeSrcdoc(rawHtml, frameId, { mesId = null, enableSwipeBridge = false, swipeMsgType = '' } = {}) {
     const safeFrameId = JSON.stringify(frameId);
     const safeMsgType = JSON.stringify(STATUS_BAR_RENDER_GUARD_RESIZE_MSG_TYPE);
     const safeMesId = Number.isInteger(mesId) ? mesId : -1;
     const safeSwipeMsgType = JSON.stringify(swipeMsgType || '');
     const mirroredVars = buildMirroredThemeCssVars();
+    const mirroredIconLinks = buildMirroredIconStylesheetLinks(rawHtml);
 
     const parentBridgeScript = `
 <script data-bbt-sbrg-bridge>
@@ -1645,6 +1674,10 @@ function buildIframeSrcdoc(rawHtml, frameId, { mesId = null, enableSwipeBridge =
         var keys = [
             'TavernHelper',
             'SillyTavern',
+            'Mvu',
+            'EjsTemplate',
+            'YAML',
+            'jsyaml',
             'toastr',
             '_',
             'getChatMessages',
@@ -1674,7 +1707,7 @@ function buildIframeSrcdoc(rawHtml, frameId, { mesId = null, enableSwipeBridge =
 </script>`;
 
     const baseHeadInjection = `
-<meta name="viewport" content="width=device-width, initial-scale=1.0">${parentBridgeScript}
+<meta name="viewport" content="width=device-width, initial-scale=1.0">${mirroredIconLinks ? `\n${mirroredIconLinks}` : ''}${parentBridgeScript}
 <style data-bbt-sbrg-base>
 ${mirroredVars}
 html, body {

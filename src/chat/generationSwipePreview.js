@@ -1,15 +1,17 @@
-// 生成期间翻看历史 Swipe（生成翻页）模块
-// 架构原则：纯视图层隔离预览。
-// 生成进行中绝不修改 chat[mesId].swipe_id / mes / swipes，确保流式与非流式生成零干扰、零覆盖风险。
-// 翻看历史页时仅视觉隐藏实时 .mes_text / .mes_reasoning_details，并在其后挂载独立预览容器；
-// 随时可 0 延迟切回正在生成的最新页，生成结束后支持停留在当前阅读页并一键查看新回复或正式切换到该页。
+// 生成期间翻看历史 Swipe（生成翻页）模块 — 前台优先原生 DOM 架构
+// 架构原则：
+// 1. 前台永远属于用户正在看的页面：翻看历史 Swipe 时，将后台流式节点暂存到离屏隐身代理容器，
+//    让历史页直接使用楼层真实的原生 .mes_text 与 .mes_reasoning_details，并绕过流式正则跳过开关，
+//    使主题 CSS、角色卡样式、状态栏正则、前端卡片与思维链渲染与“未在生成时正常查看”完全一致。
+// 2. 后台生成零干扰：底层 chat[mesId].swipe_id / mes / swipes 在生成期间绝不篡改；
+//    通过轻量代理拦截 streamingProcessor 的 DOM 写入，使其静默写入离屏后台节点，绝不覆写前台正在阅读的历史页。
+// 3. 原生翻页手势：支持在生成中楼层（含前端 iframe 上方）直接左/右滑、键盘方向键、原生箭头及状态条翻页，
+//    同时不影响聊天中其他任何楼层。
 
 import * as scriptModule from '@sillytavern/script';
 import {
     GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS,
     GENERATION_SWIPE_PREVIEW_BAR_CLASS,
-    GENERATION_SWIPE_PREVIEW_HOST_CLASS,
-    GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS,
     GENERATION_SWIPE_PREVIEW_STATE_KEY,
     GENERATION_SWIPE_PREVIEW_STYLE_ID,
 } from './constants.js';
@@ -25,14 +27,18 @@ import {
     cleanupFrontendBlocksInContainer,
     renderFrontendBlocksInContainer,
 } from './statusBarRenderGuard.js';
+import { runWithoutStreamingRegexDefer } from './streamingRegexDefer.js';
 import { extensionState, LOG_PREFIX, settings } from './state.js';
 
 const GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE = 'bai_bai_toolkit_gsp_iframe_swipe';
+const BG_SINK_ID = 'bbt-gsp-bg-sink';
+const STREAMING_PROCESSOR_SHIELD_FLAG = '__baiBaiToolkitGenerationSwipeShieldPatched';
+const IFRAME_TOUCH_BRIDGED_FLAG = '__bbtGspTouchBridged';
 
 function getPreviewState() {
     return extensionState[GENERATION_SWIPE_PREVIEW_STATE_KEY] ??= {
         installed: false,
-        session: null, // { mesId, messageRef, generationType, totalSwipes, liveIndex, viewIndex, pendingNewSlot, fallbackSwipe0, status: 'generating'|'finished'|'stopped', recheckTimers: [], liveTypography: null }
+        session: null,
         clickCaptureHandler: null,
         touchStartHandler: null,
         touchEndHandler: null,
@@ -61,6 +67,10 @@ function getChatArray() {
     return Array.isArray(ctxChat) ? ctxChat : [];
 }
 
+function getActiveStreamingProcessor() {
+    return scriptModule.streamingProcessor || getStContext()?.streamingProcessor || null;
+}
+
 function escapeHtmlBasic(str) {
     return String(str ?? '')
         .replace(/&/g, '&amp;')
@@ -82,13 +92,14 @@ function formatSwipeTextToHtml(text, message, mesId) {
 
     if (typeof formatter === 'function') {
         try {
-            const html = formatter(
+            // 关键：绕过「流式生成跳过美化正则」，确保历史页完整执行全部状态栏与显示正则
+            const html = runWithoutStreamingRegexDefer(() => formatter(
                 raw,
                 message?.name ?? '',
                 Boolean(message?.is_system),
                 Boolean(message?.is_user),
                 mesId,
-            );
+            ));
             if (typeof html === 'string') {
                 return html;
             }
@@ -108,65 +119,16 @@ function formatReasoningToHtml(reasoningText) {
     return escapeHtmlBasic(raw).replace(/\r\n|\r|\n/g, '<br>');
 }
 
-function captureLiveTypography(liveMesText, session) {
-    if (!(liveMesText instanceof HTMLElement) || !session) {
-        return;
+function ensureBgSink() {
+    let sink = document.getElementById(BG_SINK_ID);
+    if (!(sink instanceof HTMLElement)) {
+        sink = document.createElement('div');
+        sink.id = BG_SINK_ID;
+        sink.setAttribute('aria-hidden', 'true');
+        sink.style.display = 'none';
+        document.body.appendChild(sink);
     }
-    if (liveMesText.classList.contains(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS)) {
-        return;
-    }
-    try {
-        const cs = window.getComputedStyle(liveMesText);
-        if (!cs) {
-            return;
-        }
-        session.liveTypography = {
-            fontFamily: cs.fontFamily,
-            fontSize: cs.fontSize,
-            lineHeight: cs.lineHeight,
-            fontWeight: cs.fontWeight,
-            letterSpacing: cs.letterSpacing,
-            color: cs.color,
-            textAlign: cs.textAlign,
-            paddingTop: cs.paddingTop,
-            paddingRight: cs.paddingRight,
-            paddingBottom: cs.paddingBottom,
-            paddingLeft: cs.paddingLeft,
-        };
-    } catch {
-        // ignore
-    }
-}
-
-function syncPreviewTypographyFromLive(previewTextEl, liveMesText, session) {
-    if (!(previewTextEl instanceof HTMLElement)) {
-        return;
-    }
-    if (!session?.liveTypography && liveMesText instanceof HTMLElement) {
-        captureLiveTypography(liveMesText, session);
-    }
-    const typo = session?.liveTypography;
-    if (!typo) {
-        return;
-    }
-    const props = [
-        'fontFamily',
-        'fontSize',
-        'lineHeight',
-        'fontWeight',
-        'letterSpacing',
-        'color',
-        'textAlign',
-        'paddingTop',
-        'paddingRight',
-        'paddingBottom',
-        'paddingLeft',
-    ];
-    for (const prop of props) {
-        if (typo[prop]) {
-            previewTextEl.style[prop] = typo[prop];
-        }
-    }
+    return sink;
 }
 
 function ensureGenerationSwipePreviewStyle(enabled) {
@@ -182,7 +144,8 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     const style = document.createElement('style');
     style.id = GENERATION_SWIPE_PREVIEW_STYLE_ID;
     style.textContent = `
-.${GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS} {
+#${BG_SINK_ID},
+.bbt-gsp-bg-proxy {
     display: none !important;
 }
 
@@ -205,20 +168,16 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px 10px;
-    margin: 6px 0 8px 0;
-    padding: 6px 10px;
-    border-radius: 7px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-    background: var(--SmartThemeBlurTintColor, rgba(30, 32, 42, 0.55));
-    font-size: 0.86em;
+    gap: 5px 8px;
+    margin: 4px 0 8px 0;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 145, 0.28));
+    background: var(--SmartThemeBlurTintColor, rgba(128, 128, 145, 0.1));
+    font-size: 0.82em;
     line-height: 1.35;
     user-select: none;
     box-sizing: border-box;
-}
-
-.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}[data-mode="peeking"] {
-    border-color: var(--SmartThemeQuoteColor, var(--SmartThemeBorderColor));
 }
 
 .${GENERATION_SWIPE_PREVIEW_BAR_CLASS} .bbt-gsp-status {
@@ -226,13 +185,14 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     align-items: center;
     gap: 6px;
     min-width: 0;
-    flex: 1 1 160px;
+    flex: 1 1 150px;
     color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.9;
 }
 
 .${GENERATION_SWIPE_PREVIEW_BAR_CLASS} .bbt-gsp-dot {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     flex-shrink: 0;
     background: var(--SmartThemeQuoteColor, #e5a93c);
@@ -259,7 +219,7 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex-shrink: 0;
 }
 
@@ -267,22 +227,21 @@ function ensureGenerationSwipePreviewStyle(enabled) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    min-height: 26px;
-    padding: 2px 8px;
+    gap: 3px;
+    min-height: 24px;
+    padding: 2px 7px;
     border-radius: 5px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
-    background: rgba(128, 128, 145, 0.14);
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 145, 0.3));
+    background: rgba(128, 128, 145, 0.1);
     color: var(--SmartThemeBodyColor, inherit);
     font-size: 0.92em;
     cursor: pointer;
     line-height: 1.2;
-    transition: background-color 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
 .${GENERATION_SWIPE_PREVIEW_BAR_CLASS} .bbt-gsp-btn:hover:not(:disabled) {
-    background: rgba(128, 128, 145, 0.28);
-    border-color: var(--SmartThemeQuoteColor, var(--SmartThemeBorderColor));
+    background: rgba(128, 128, 145, 0.24);
 }
 
 .${GENERATION_SWIPE_PREVIEW_BAR_CLASS} .bbt-gsp-btn:disabled {
@@ -291,101 +250,9 @@ function ensureGenerationSwipePreviewStyle(enabled) {
 }
 
 .${GENERATION_SWIPE_PREVIEW_BAR_CLASS} .bbt-gsp-btn-primary {
-    border-color: var(--SmartThemeQuoteColor, rgba(229, 169, 60, 0.65));
-    background: rgba(229, 169, 60, 0.18);
+    border-color: var(--SmartThemeQuoteColor, rgba(229, 169, 60, 0.6));
+    background: rgba(128, 128, 145, 0.18);
     font-weight: 600;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} {
-    margin-top: 2px;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-reasoning-details {
-    margin: 0 0 8px 0;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-    background: rgba(128, 128, 145, 0.08);
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-reasoning-summary {
-    cursor: pointer;
-    font-size: 0.9em;
-    opacity: 0.8;
-    user-select: none;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-reasoning-body {
-    margin-top: 6px;
-    font-size: 0.92em;
-    opacity: 0.85;
-    line-height: 1.5;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text {
-    font-family: var(--mainFontFamily, inherit);
-    font-size: var(--mainFontSize, inherit);
-    color: var(--SmartThemeBodyColor, inherit);
-    max-width: 100%;
-    overflow-wrap: break-word;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text p:first-child {
-    margin-top: 0;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text p:last-child {
-    margin-bottom: 0;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text q {
-    color: var(--SmartThemeQuoteColor, inherit);
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text em {
-    color: var(--SmartThemeEmColor, inherit);
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text u {
-    color: var(--SmartThemeUnderlineColor, inherit);
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text blockquote {
-    margin: 0.6em 0;
-    padding: 0.25em 0.85em;
-    border-left: 3px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.28));
-    opacity: 0.92;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text pre {
-    overflow-x: auto;
-    max-width: 100%;
-    border-radius: 6px;
-    padding: 8px 10px;
-    background: var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.28));
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text code {
-    font-family: var(--monoFontFamily, monospace);
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text img {
-    max-width: 100%;
-    height: auto;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text hr {
-    border: none;
-    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
-    margin: 0.8em 0;
-}
-
-.${GENERATION_SWIPE_PREVIEW_HOST_CLASS} .bbt-gsp-preview-text table {
-    max-width: 100%;
-    border-collapse: collapse;
 }
 `;
     document.head.append(style);
@@ -398,33 +265,550 @@ function getMessageElementById(mesId) {
     return document.querySelector(`#chat .mes[mesid="${mesId}"]`);
 }
 
-function getLiveNodes(mesEl) {
+function getMesBlock(mesEl) {
     if (!(mesEl instanceof HTMLElement)) {
+        return null;
+    }
+    return mesEl.querySelector('.mes_block') || mesEl;
+}
+
+function getNativeLiveNodes(mesEl) {
+    const mesBlock = getMesBlock(mesEl);
+    if (!mesBlock) {
         return { mesBlock: null, liveMesText: null, liveReasoningDetails: [] };
     }
-    const mesBlock = mesEl.querySelector('.mes_block') || mesEl;
-    // 取第一个（原生） .mes_text，预览容器永不使用 .mes_text 类名，彻底避免流式覆写冲突
-    const liveMesText = mesBlock.querySelector(':scope > .mes_text') || mesEl.querySelector('.mes_text');
-    const liveReasoningDetails = Array.from(mesBlock.querySelectorAll(':scope > .mes_reasoning_details, :scope > details.mes_reasoning_details'));
+    const liveMesText = mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+        || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+    const liveReasoningDetails = Array.from(
+        mesBlock.querySelectorAll(':scope > .mes_reasoning_details:not([data-bbt-gsp-hist-reasoning="true"]), :scope > details.mes_reasoning_details:not([data-bbt-gsp-hist-reasoning="true"])'),
+    );
     return { mesBlock, liveMesText, liveReasoningDetails };
 }
 
-function clearSessionTimers(session) {
-    if (!session || !Array.isArray(session.recheckTimers)) {
-        return;
-    }
-    for (const timer of session.recheckTimers) {
-        clearTimeout(timer);
-    }
-    session.recheckTimers = [];
+function isSessionPeeking(session) {
+    return Boolean(session && session.viewIndex !== session.liveIndex);
 }
 
-function removePreviewHostSafely(el) {
-    if (!(el instanceof HTMLElement)) {
+function clearSessionTimers(session) {
+    if (!session) {
         return;
     }
-    cleanupFrontendBlocksInContainer(el);
-    el.remove();
+    if (Array.isArray(session.recheckTimers)) {
+        for (const timer of session.recheckTimers) {
+            clearTimeout(timer);
+        }
+        session.recheckTimers = [];
+    }
+    if (Array.isArray(session.renderTimers)) {
+        for (const timer of session.renderTimers) {
+            clearTimeout(timer);
+        }
+        session.renderTimers = [];
+    }
+}
+
+function clearRenderTimers(session) {
+    if (!session || !Array.isArray(session.renderTimers)) {
+        return;
+    }
+    for (const timer of session.renderTimers) {
+        clearTimeout(timer);
+    }
+    session.renderTimers = [];
+}
+
+function disconnectMesBlockObserver(session) {
+    if (session?.mesBlockObserver) {
+        try {
+            session.mesBlockObserver.disconnect();
+        } catch {
+            // ignore
+        }
+        session.mesBlockObserver = null;
+    }
+}
+
+function removeHistoricalDomNodes(session, mesEl) {
+    clearRenderTimers(session);
+    if (session?.histMesText instanceof HTMLElement) {
+        cleanupFrontendBlocksInContainer(session.histMesText);
+        session.histMesText.remove();
+        session.histMesText = null;
+    }
+    if (session?.histReasoningEl instanceof HTMLElement) {
+        session.histReasoningEl.remove();
+        session.histReasoningEl = null;
+    }
+    if (session) {
+        session.renderedHistKey = '';
+    }
+    if (mesEl instanceof HTMLElement) {
+        mesEl.querySelectorAll('[data-bbt-gsp-hist-text="true"]').forEach((el) => {
+            cleanupFrontendBlocksInContainer(el);
+            el.remove();
+        });
+        mesEl.querySelectorAll('[data-bbt-gsp-hist-reasoning="true"]').forEach((el) => {
+            el.remove();
+        });
+    }
+}
+
+function parkLiveNodesToBackground(session, mesEl) {
+    if (!session || session.liveParked) {
+        return Boolean(session?.liveParked);
+    }
+
+    const { mesBlock, liveMesText, liveReasoningDetails } = getNativeLiveNodes(mesEl);
+    if (!mesBlock || !(liveMesText instanceof HTMLElement)) {
+        return false;
+    }
+
+    const sink = ensureBgSink();
+    const proxy = document.createElement('div');
+    proxy.className = 'mes bbt-gsp-bg-proxy';
+    proxy.dataset.bbtGspProxy = 'true';
+    const proxyBlock = document.createElement('div');
+    proxyBlock.className = 'mes_block';
+    proxy.appendChild(proxyBlock);
+    sink.appendChild(proxy);
+
+    const anchor = document.createComment('bbt-gsp-live-anchor');
+    const firstLiveNode = liveReasoningDetails[0] || liveMesText;
+    firstLiveNode.parentNode?.insertBefore(anchor, firstLiveNode);
+
+    session.isApplyingDom = true;
+    try {
+        for (const detailsEl of liveReasoningDetails) {
+            proxyBlock.appendChild(detailsEl);
+        }
+        proxyBlock.appendChild(liveMesText);
+    } finally {
+        session.isApplyingDom = false;
+    }
+
+    session.bgProxy = proxy;
+    session.bgProxyBlock = proxyBlock;
+    session.liveAnchor = anchor;
+    session.liveMesText = liveMesText;
+    session.liveReasoningDetails = liveReasoningDetails;
+    session.liveParked = true;
+    return true;
+}
+
+function restoreLiveNodesFromBackground(session, mesEl) {
+    if (!session || !session.liveParked) {
+        return;
+    }
+
+    disconnectMesBlockObserver(session);
+    removeHistoricalDomNodes(session, mesEl);
+
+    session.isApplyingDom = true;
+    try {
+        const mesBlock = getMesBlock(mesEl);
+        const anchor = session.liveAnchor;
+        const nodesToRestore = [];
+
+        if (session.bgProxyBlock instanceof HTMLElement) {
+            // 把代理块内可能由流式新挂载的所有节点（含新出现的思维链与 .mes_text）按原顺序全部迁回
+            nodesToRestore.push(...Array.from(session.bgProxyBlock.childNodes));
+        } else {
+            for (const detailsEl of session.liveReasoningDetails || []) {
+                if (detailsEl instanceof HTMLElement) {
+                    nodesToRestore.push(detailsEl);
+                }
+            }
+            if (session.liveMesText instanceof HTMLElement) {
+                nodesToRestore.push(session.liveMesText);
+            }
+        }
+
+        if (anchor && anchor.parentNode) {
+            for (const node of nodesToRestore) {
+                anchor.parentNode.insertBefore(node, anchor);
+            }
+            anchor.remove();
+        } else if (mesBlock) {
+            for (const node of nodesToRestore) {
+                mesBlock.appendChild(node);
+            }
+        }
+
+        if (session.bgProxy instanceof HTMLElement) {
+            session.bgProxy.remove();
+        }
+    } finally {
+        session.isApplyingDom = false;
+    }
+
+    session.bgProxy = null;
+    session.bgProxyBlock = null;
+    session.liveAnchor = null;
+    session.liveMesText = null;
+    session.liveReasoningDetails = [];
+    session.liveParked = false;
+}
+
+function runWithBackgroundProxyActive(session, callback) {
+    if (!session || !session.liveParked || !isSessionPeeking(session)) {
+        return callback();
+    }
+
+    const mesEl = getMessageElementById(session.mesId);
+    const chatEl = document.getElementById('chat');
+    const bgProxy = session.bgProxy;
+    const sink = ensureBgSink();
+    if (!(mesEl instanceof HTMLElement) || !(chatEl instanceof HTMLElement) || !(bgProxy instanceof HTMLElement)) {
+        return callback();
+    }
+
+    // 同步原子切换 mesid 到离屏隐身代理：
+    // 1. chat[mesId] 底层数据 100% 正常更新；
+    // 2. 流式处理器对 `#chat .mes[mesid] .mes_text` / `.mes_reasoning_details` 的全部 DOM 写入静默落入后台代理；
+    // 3. 用户正在看的前台历史页 DOM 与 iframe 纹丝不动、零闪烁！
+    const mesIdStr = String(session.mesId);
+    mesEl.removeAttribute('mesid');
+    bgProxy.setAttribute('mesid', mesIdStr);
+    chatEl.appendChild(bgProxy);
+    try {
+        return callback();
+    } finally {
+        bgProxy.removeAttribute('mesid');
+        sink.appendChild(bgProxy);
+        mesEl.setAttribute('mesid', mesIdStr);
+    }
+}
+
+function ensureStreamingProcessorShielded(processor = getActiveStreamingProcessor()) {
+    if (!processor || typeof processor !== 'object' || processor[STREAMING_PROCESSOR_SHIELD_FLAG]) {
+        return;
+    }
+
+    Object.defineProperty(processor, STREAMING_PROCESSOR_SHIELD_FLAG, {
+        value: true,
+        configurable: true,
+        enumerable: false,
+    });
+
+    const wrapMethod = (methodName, markRefreshOnCall = false) => {
+        if (typeof processor[methodName] !== 'function') {
+            return;
+        }
+        const original = processor[methodName];
+        processor[methodName] = function (...args) {
+            const state = getPreviewState();
+            const session = state.session;
+            if (
+                session
+                && isSessionPeeking(session)
+                && session.liveParked
+                && Number(this?.messageId) === session.mesId
+            ) {
+                if (markRefreshOnCall) {
+                    session.liveNeedsNativeRefresh = true;
+                }
+                return runWithBackgroundProxyActive(session, () => original.apply(this, args));
+            }
+            return original.apply(this, args);
+        };
+    };
+
+    wrapMethod('writeMesText', false);
+    wrapMethod('onProgressStreaming', true);
+    wrapMethod('onReasoningStreaming', false);
+    wrapMethod('updateReasoningUI', false);
+    wrapMethod('onFinishStreaming', true);
+}
+
+function attachSameOriginIframeSwipePassthrough(container) {
+    if (!(container instanceof HTMLElement)) {
+        return;
+    }
+
+    const iframes = container.querySelectorAll('iframe');
+    for (const iframe of iframes) {
+        if (!(iframe instanceof HTMLIFrameElement) || iframe.classList.contains('bbt-sbrg-iframe')) {
+            continue;
+        }
+        try {
+            const doc = iframe.contentDocument;
+            const win = iframe.contentWindow;
+            if (!doc || !win || win[IFRAME_TOUCH_BRIDGED_FLAG]) {
+                continue;
+            }
+            win[IFRAME_TOUCH_BRIDGED_FLAG] = true;
+
+            let sx = 0;
+            let sy = 0;
+            let st = 0;
+            let tracking = false;
+
+            const isBlockedTarget = (node) => {
+                let cur = node;
+                while (cur && cur !== doc.body && cur !== doc.documentElement) {
+                    if (cur.nodeType === 1) {
+                        const tag = cur.tagName;
+                        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+                            return true;
+                        }
+                        if (cur.scrollWidth > cur.clientWidth + 4) {
+                            const ox = win.getComputedStyle ? win.getComputedStyle(cur).overflowX : '';
+                            if (ox === 'auto' || ox === 'scroll') {
+                                return true;
+                            }
+                        }
+                    }
+                    cur = cur.parentNode;
+                }
+                return false;
+            };
+
+            doc.addEventListener('touchstart', (ev) => {
+                if (!ev.touches || ev.touches.length !== 1 || isBlockedTarget(ev.target)) {
+                    tracking = false;
+                    return;
+                }
+                sx = ev.touches[0].clientX;
+                sy = ev.touches[0].clientY;
+                st = Date.now();
+                tracking = true;
+            }, { passive: true });
+
+            doc.addEventListener('touchend', (ev) => {
+                if (!tracking || !ev.changedTouches || ev.changedTouches.length === 0) {
+                    return;
+                }
+                tracking = false;
+                const delta = evaluateHorizontalSwipeGesture({
+                    startX: sx,
+                    startY: sy,
+                    endX: ev.changedTouches[0].clientX,
+                    endY: ev.changedTouches[0].clientY,
+                    durationMs: Date.now() - st,
+                });
+                if (delta !== 0) {
+                    navigatePreviewByDelta(delta);
+                }
+            }, { passive: true });
+
+            doc.addEventListener('touchcancel', () => {
+                tracking = false;
+            }, { passive: true });
+        } catch {
+            // 跨域 iframe 静默跳过
+        }
+    }
+}
+
+function buildNativeReasoningDetailsElement(reasoningHtml, templateEl) {
+    const details = document.createElement('details');
+    details.className = templateEl instanceof HTMLElement && templateEl.className
+        ? templateEl.className
+        : 'mes_reasoning_details';
+    if (!details.classList.contains('mes_reasoning_details')) {
+        details.classList.add('mes_reasoning_details');
+    }
+    details.dataset.bbtGspHistReasoning = 'true';
+
+    const templateTitle = templateEl instanceof HTMLElement
+        ? (templateEl.querySelector('.mes_reasoning_header_title')?.textContent?.trim() || '')
+        : '';
+    const headerTitle = templateTitle || '思考过程';
+
+    details.innerHTML = `
+        <summary class="mes_reasoning_header">
+            <span class="mes_reasoning_header_title">${escapeHtmlBasic(headerTitle)}</span>
+            <i class="mes_reasoning_arrow fa-solid fa-chevron-right"></i>
+        </summary>
+        <div class="mes_reasoning">${reasoningHtml}</div>
+    `;
+    return details;
+}
+
+function installMesBlockIntegrityObserver(session, mesEl) {
+    disconnectMesBlockObserver(session);
+    const mesBlock = getMesBlock(mesEl);
+    if (!mesBlock || typeof MutationObserver !== 'function') {
+        return;
+    }
+
+    let pendingRestore = false;
+    const observer = new MutationObserver(() => {
+        const state = getPreviewState();
+        if (state.session !== session || !isSessionPeeking(session) || session.isApplyingDom) {
+            return;
+        }
+
+        const histEl = session.histMesText;
+        const sentinelIntact = histEl instanceof HTMLElement
+            && histEl.isConnected
+            && Boolean(histEl.querySelector('[data-bbt-gsp-hist-sentinel="true"]'));
+        const strayLiveMesText = mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])');
+
+        if (sentinelIntact && !strayLiveMesText) {
+            return;
+        }
+
+        // 酒馆在后台完成或异步刷新时覆写了真实 .mes_text：标记新回复需刷新，并立即保住用户正在看的历史页
+        session.liveNeedsNativeRefresh = true;
+        if (pendingRestore) {
+            return;
+        }
+        pendingRestore = true;
+        queueMicrotask(() => {
+            pendingRestore = false;
+            if (getPreviewState().session !== session || !isSessionPeeking(session)) {
+                return;
+            }
+            const currentMesEl = getMessageElementById(session.mesId);
+            const currentBlock = getMesBlock(currentMesEl);
+            if (!currentBlock) {
+                return;
+            }
+            session.isApplyingDom = true;
+            try {
+                // 把酒馆异步塞进来的实时节点收进后台代理，防止重复
+                currentBlock.querySelectorAll(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"]), :scope > .mes_reasoning_details:not([data-bbt-gsp-hist-reasoning="true"])').forEach((node) => {
+                    if (session.bgProxyBlock instanceof HTMLElement) {
+                        session.bgProxyBlock.appendChild(node);
+                    } else {
+                        node.remove();
+                    }
+                });
+            } finally {
+                session.isApplyingDom = false;
+            }
+            if (!(session.histMesText instanceof HTMLElement) || !session.histMesText.isConnected || !session.histMesText.querySelector('[data-bbt-gsp-hist-sentinel="true"]')) {
+                session.renderedHistKey = '';
+                renderSessionUi();
+            }
+        });
+    });
+
+    observer.observe(mesBlock, { childList: true, subtree: true });
+    session.mesBlockObserver = observer;
+}
+
+function mountHistoricalSwipeIntoRealDom(session, mesEl, message) {
+    const renderKey = `${session.mesId}:${session.viewIndex}`;
+    if (
+        session.renderedHistKey === renderKey
+        && session.histMesText instanceof HTMLElement
+        && session.histMesText.isConnected
+        && session.histMesText.querySelector('[data-bbt-gsp-hist-sentinel="true"]')
+    ) {
+        return;
+    }
+
+    if (!session.liveParked) {
+        const parked = parkLiveNodesToBackground(session, mesEl);
+        if (!parked) {
+            return;
+        }
+    }
+
+    removeHistoricalDomNodes(session, mesEl);
+
+    const swipeData = extractHistoricalSwipeData(message, session.viewIndex, session.fallbackSwipe0);
+    const bodyHtml = formatSwipeTextToHtml(swipeData.text, message, session.mesId);
+    const reasoningHtml = formatReasoningToHtml(swipeData.reasoning);
+
+    const histMesText = document.createElement('div');
+    histMesText.className = 'mes_text';
+    histMesText.dataset.bbtGspHistText = 'true';
+    histMesText.innerHTML = bodyHtml;
+
+    const sentinel = document.createElement('span');
+    sentinel.dataset.bbtGspHistSentinel = 'true';
+    sentinel.style.display = 'none';
+    histMesText.appendChild(sentinel);
+
+    let histReasoningEl = null;
+    if (reasoningHtml) {
+        const templateReasoning = session.liveReasoningDetails?.[0] || null;
+        histReasoningEl = buildNativeReasoningDetailsElement(reasoningHtml, templateReasoning);
+    }
+
+    const mesBlock = getMesBlock(mesEl);
+    session.isApplyingDom = true;
+    try {
+        if (session.liveAnchor && session.liveAnchor.parentNode) {
+            if (histReasoningEl) {
+                session.liveAnchor.parentNode.insertBefore(histReasoningEl, session.liveAnchor);
+            }
+            session.liveAnchor.parentNode.insertBefore(histMesText, session.liveAnchor);
+        } else if (mesBlock) {
+            if (histReasoningEl) {
+                mesBlock.appendChild(histReasoningEl);
+            }
+            mesBlock.appendChild(histMesText);
+        }
+    } finally {
+        session.isApplyingDom = false;
+    }
+
+    session.histMesText = histMesText;
+    session.histReasoningEl = histReasoningEl;
+    session.renderedHistKey = renderKey;
+
+    installMesBlockIntegrityObserver(session, mesEl);
+
+    // 优先给宿主 MutationObserver（如 TauriTavern 内置代码渲染）45ms 机会直接接管；
+    // 未被宿主接管的前端 HTML / 状态栏 / SVG 代码块立即由沙盒渲染器完整渲染，并与正常查看保持一致！
+    const expectedKey = renderKey;
+    const renderTimer = setTimeout(() => {
+        if (getPreviewState().session !== session || session.renderedHistKey !== expectedKey || !histMesText.isConnected) {
+            return;
+        }
+        session.isApplyingDom = true;
+        try {
+            renderFrontendBlocksInContainer(histMesText, {
+                mesId: session.mesId,
+                enableSwipeBridge: true,
+                swipeMsgType: GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE,
+            });
+            attachSameOriginIframeSwipePassthrough(histMesText);
+        } finally {
+            session.isApplyingDom = false;
+        }
+    }, 45);
+    session.renderTimers.push(renderTimer);
+
+    // 延迟补挂一次宿主晚加载 iframe 的滑动透传
+    const passthroughTimer = setTimeout(() => {
+        if (getPreviewState().session !== session || session.renderedHistKey !== expectedKey || !histMesText.isConnected) {
+            return;
+        }
+        attachSameOriginIframeSwipePassthrough(histMesText);
+    }, 320);
+    session.renderTimers.push(passthroughTimer);
+}
+
+function refreshNativeLiveMessage(mesId, message) {
+    if (!message || !Number.isInteger(mesId) || mesId < 0) {
+        return;
+    }
+    try {
+        const ctx = getStContext();
+        runWithoutStreamingRegexDefer(() => {
+            if (typeof scriptModule.updateMessageBlock === 'function') {
+                scriptModule.updateMessageBlock(mesId, message);
+            } else if (typeof ctx?.updateMessageBlock === 'function') {
+                ctx.updateMessageBlock(mesId, message);
+            }
+        });
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} generation swipe preview refresh live message failed`, error);
+    }
+
+    // 兜底确保返回的新生成页中的前端状态栏也已完成渲染
+    setTimeout(() => {
+        const mesEl = getMessageElementById(mesId);
+        const mesText = mesEl?.querySelector('.mes_text');
+        if (mesText instanceof HTMLElement) {
+            renderFrontendBlocksInContainer(mesText, { mesId });
+        }
+    }, 120);
 }
 
 function cleanupDomForMessage(mesEl) {
@@ -432,50 +816,18 @@ function cleanupDomForMessage(mesEl) {
         return;
     }
     mesEl.classList.remove(GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS);
-    mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS}`).forEach((el) => {
-        el.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
+    mesEl.querySelectorAll('[data-bbt-gsp-hist-text="true"]').forEach((el) => {
+        cleanupFrontendBlocksInContainer(el);
+        el.remove();
     });
-    mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
-        removePreviewHostSafely(el);
+    mesEl.querySelectorAll('[data-bbt-gsp-hist-reasoning="true"]').forEach((el) => {
+        el.remove();
     });
     mesEl.querySelectorAll(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`).forEach((el) => {
         el.remove();
     });
     mesEl.querySelectorAll('.swipe_left, .swipe_right').forEach((el) => {
         el.classList.remove('bbt-gsp-arrow-disabled');
-    });
-}
-
-function teardownSession({ restoreCounter = true } = {}) {
-    const state = getPreviewState();
-    const session = state.session;
-    state.session = null;
-    state.touchGesture = null;
-
-    if (session) {
-        clearSessionTimers(session);
-        const mesEl = getMessageElementById(session.mesId);
-        if (mesEl) {
-            cleanupDomForMessage(mesEl);
-            if (restoreCounter) {
-                syncNativeCounterText(mesEl, session.mesId);
-            }
-        }
-    }
-
-    // 兜底清掉可能残留在其他楼层上的预览节点
-    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`).forEach((el) => {
-        removePreviewHostSafely(el);
-    });
-    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`).forEach((el) => {
-        el.remove();
-    });
-    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS}`).forEach((el) => {
-        el.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
-    });
-    document.querySelectorAll(`#chat .mes.${GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS}`).forEach((el) => {
-        el.classList.remove(GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS);
-        el.querySelectorAll('.swipe_left, .swipe_right').forEach((btn) => btn.classList.remove('bbt-gsp-arrow-disabled'));
     });
 }
 
@@ -492,6 +844,62 @@ function syncNativeCounterText(mesEl, mesId) {
     const total = Array.isArray(message.swipes) ? Math.max(1, message.swipes.length) : 1;
     const current = Number.isInteger(message.swipe_id) ? Math.max(0, Math.min(message.swipe_id, total - 1)) : 0;
     counter.textContent = `${current + 1}/${total}`;
+}
+
+function teardownSession({ restoreCounter = true, refreshLiveDom = false } = {}) {
+    const state = getPreviewState();
+    const session = state.session;
+    state.session = null;
+    state.touchGesture = null;
+
+    if (session) {
+        clearSessionTimers(session);
+        const mesEl = getMessageElementById(session.mesId);
+        if (mesEl) {
+            if (session.liveParked) {
+                restoreLiveNodesFromBackground(session, mesEl);
+            } else {
+                disconnectMesBlockObserver(session);
+                removeHistoricalDomNodes(session, mesEl);
+            }
+            cleanupDomForMessage(mesEl);
+
+            const chatArr = getChatArray();
+            const message = chatArr[session.mesId];
+            if (refreshLiveDom && message && message === session.messageRef) {
+                refreshNativeLiveMessage(session.mesId, message);
+            }
+            if (restoreCounter) {
+                syncNativeCounterText(mesEl, session.mesId);
+            }
+        } else {
+            disconnectMesBlockObserver(session);
+            if (session.bgProxy instanceof HTMLElement) {
+                session.bgProxy.remove();
+            }
+        }
+    }
+
+    // 兜底清掉残留的状态条与历史占位节点
+    document.querySelectorAll(`#chat .${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`).forEach((el) => {
+        el.remove();
+    });
+    document.querySelectorAll('#chat [data-bbt-gsp-hist-text="true"]').forEach((el) => {
+        cleanupFrontendBlocksInContainer(el);
+        el.remove();
+    });
+    document.querySelectorAll('#chat [data-bbt-gsp-hist-reasoning="true"]').forEach((el) => {
+        el.remove();
+    });
+    document.querySelectorAll(`#chat .mes.${GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS}`).forEach((el) => {
+        el.classList.remove(GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS);
+        el.querySelectorAll('.swipe_left, .swipe_right').forEach((btn) => btn.classList.remove('bbt-gsp-arrow-disabled'));
+    });
+
+    const sink = document.getElementById(BG_SINK_ID);
+    if (sink instanceof HTMLElement) {
+        sink.innerHTML = '';
+    }
 }
 
 function refreshSessionSnapshotFromMessage(session) {
@@ -538,17 +946,15 @@ function renderSessionUi() {
         return;
     }
 
+    ensureStreamingProcessorShielded();
     mesEl.classList.add(GENERATION_SWIPE_PREVIEW_ACTIVE_CLASS);
 
-    const { mesBlock, liveMesText, liveReasoningDetails } = getLiveNodes(mesEl);
-    if (!mesBlock || !liveMesText) {
+    const mesBlock = getMesBlock(mesEl);
+    if (!mesBlock) {
         return;
     }
 
-    // 趁 liveMesText 可见时采样真实排版样式，确保历史页视觉完全一致
-    captureLiveTypography(liveMesText, session);
-
-    const isPeeking = session.viewIndex !== session.liveIndex;
+    const isPeeking = isSessionPeeking(session);
     const canPrev = session.viewIndex > 0;
     const canNext = session.viewIndex < session.totalSwipes - 1;
 
@@ -566,14 +972,18 @@ function renderSessionUi() {
         counter.textContent = `${session.viewIndex + 1}/${session.totalSwipes}`;
     }
 
-    // 1. 渲染或更新顶部状态条（放在原生 .mes_text / 思维链之前）
+    // 1. 渲染或更新顶部状态条
     let bar = mesEl.querySelector(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}`);
     if (!(bar instanceof HTMLElement)) {
         bar = document.createElement('div');
         bar.className = GENERATION_SWIPE_PREVIEW_BAR_CLASS;
         bar.dataset.bbtGspBar = 'true';
-        const anchor = liveReasoningDetails[0] || liveMesText;
-        anchor.insertAdjacentElement('beforebegin', bar);
+        const anchor = mesBlock.querySelector(':scope > .mes_reasoning_details, :scope > details.mes_reasoning_details, :scope > .mes_text');
+        if (anchor instanceof HTMLElement) {
+            anchor.insertAdjacentElement('beforebegin', bar);
+        } else {
+            mesBlock.prepend(bar);
+        }
     }
 
     bar.dataset.mode = isPeeking ? 'peeking' : 'live';
@@ -587,10 +997,10 @@ function renderSessionUi() {
         let statusText = '';
         if (session.status === 'generating') {
             statusText = isPeeking
-                ? `正在查看第 ${currentPageLabel} 页（第 ${livePageLabel} 页后台生成中…）`
-                : `第 ${livePageLabel} 页生成中 · 可左/右滑或点击箭头翻看其他 ${session.totalSwipes - 1} 页`;
+                ? `第 ${currentPageLabel} 页（第 ${livePageLabel} 页后台生成中…）`
+                : `第 ${livePageLabel} 页生成中 · 左右滑可看其他页`;
         } else if (session.status === 'finished') {
-            statusText = `新回复（第 ${livePageLabel} 页）已生成完成，当前停留在第 ${currentPageLabel} 页`;
+            statusText = `新回复（第 ${livePageLabel} 页）已就绪，当前停留在第 ${currentPageLabel} 页`;
         } else {
             statusText = `生成已停止（第 ${livePageLabel} 页），当前停留在第 ${currentPageLabel} 页`;
         }
@@ -624,64 +1034,20 @@ function renderSessionUi() {
         bar.dataset.barRenderKey = barRenderKey;
     }
 
-    // 2. 控制实时节点显隐 + 预览容器内容
-    let previewHost = mesEl.querySelector(`.${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`);
-
+    // 2. 前台展示切换：回到实时页 vs 完整原生渲染历史页
     if (!isPeeking) {
-        liveMesText.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
-        for (const detailsEl of liveReasoningDetails) {
-            detailsEl.classList.remove(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
-        }
-        if (previewHost instanceof HTMLElement) {
-            removePreviewHostSafely(previewHost);
+        if (session.liveParked) {
+            const needRefresh = session.status !== 'generating' || session.liveNeedsNativeRefresh;
+            restoreLiveNodesFromBackground(session, mesEl);
+            if (needRefresh && session.status !== 'generating') {
+                session.liveNeedsNativeRefresh = false;
+                refreshNativeLiveMessage(session.mesId, message);
+            }
         }
         return;
     }
 
-    // 翻看历史页：视觉隐藏实时节点，后台继续静默更新
-    liveMesText.classList.add(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
-    for (const detailsEl of liveReasoningDetails) {
-        detailsEl.classList.add(GENERATION_SWIPE_PREVIEW_LIVE_HIDDEN_CLASS);
-    }
-
-    if (!(previewHost instanceof HTMLElement)) {
-        previewHost = document.createElement('div');
-        previewHost.className = GENERATION_SWIPE_PREVIEW_HOST_CLASS;
-        previewHost.dataset.bbtGspHost = 'true';
-        liveMesText.insertAdjacentElement('afterend', previewHost);
-    }
-
-    const renderKey = `${session.mesId}:${session.viewIndex}`;
-    if (previewHost.dataset.renderKey !== renderKey) {
-        cleanupFrontendBlocksInContainer(previewHost);
-
-        const swipeData = extractHistoricalSwipeData(message, session.viewIndex, session.fallbackSwipe0);
-        const bodyHtml = formatSwipeTextToHtml(swipeData.text, message, session.mesId);
-        const reasoningHtml = formatReasoningToHtml(swipeData.reasoning);
-
-        const parts = [];
-        if (reasoningHtml) {
-            parts.push(`
-                <details class="bbt-gsp-preview-reasoning-details">
-                    <summary class="bbt-gsp-preview-reasoning-summary">思考过程（历史第 ${session.viewIndex + 1} 页）</summary>
-                    <div class="bbt-gsp-preview-reasoning-body">${reasoningHtml}</div>
-                </details>
-            `);
-        }
-        parts.push(`<div class="bbt-gsp-preview-text">${bodyHtml}</div>`);
-        previewHost.innerHTML = parts.join('');
-        previewHost.dataset.renderKey = renderKey;
-
-        const previewTextEl = previewHost.querySelector('.bbt-gsp-preview-text');
-        if (previewTextEl instanceof HTMLElement) {
-            syncPreviewTypographyFromLive(previewTextEl, liveMesText, session);
-            renderFrontendBlocksInContainer(previewTextEl, {
-                mesId: session.mesId,
-                enableSwipeBridge: true,
-                swipeMsgType: GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE,
-            });
-        }
-    }
+    mountHistoricalSwipeIntoRealDom(session, mesEl, message);
 }
 
 function navigatePreviewByDelta(delta) {
@@ -697,9 +1063,9 @@ function navigatePreviewByDelta(delta) {
     }
     session.viewIndex = nextIndex;
 
-    // 若生成已结束且翻回了新生成的那一页，直接结束预览并恢复原生显示
+    // 若生成已结束且翻回了新生成的那一页，直接结束会话并完整渲染新回复
     if (session.status !== 'generating' && session.viewIndex === session.liveIndex) {
-        teardownSession({ restoreCounter: true });
+        teardownSession({ restoreCounter: true, refreshLiveDom: true });
         return;
     }
 
@@ -716,7 +1082,7 @@ function returnToLiveSwipe() {
     session.viewIndex = session.liveIndex;
 
     if (session.status !== 'generating') {
-        teardownSession({ restoreCounter: true });
+        teardownSession({ restoreCounter: true, refreshLiveDom: true });
         return;
     }
 
@@ -734,12 +1100,12 @@ async function commitCurrentPreviewSwipeAfterGeneration() {
     const chatArr = getChatArray();
     const message = chatArr[mesId];
     if (!message || message !== messageRef) {
-        teardownSession({ restoreCounter: true });
+        teardownSession({ restoreCounter: true, refreshLiveDom: false });
         return;
     }
 
     const applied = applyCommittedSwipeToMessage(message, viewIndex);
-    teardownSession({ restoreCounter: true });
+    teardownSession({ restoreCounter: true, refreshLiveDom: false });
 
     if (!applied) {
         return;
@@ -747,11 +1113,13 @@ async function commitCurrentPreviewSwipeAfterGeneration() {
 
     try {
         const ctx = getStContext();
-        if (typeof scriptModule.updateMessageBlock === 'function') {
-            scriptModule.updateMessageBlock(mesId, message);
-        } else if (typeof ctx?.updateMessageBlock === 'function') {
-            ctx.updateMessageBlock(mesId, message);
-        }
+        runWithoutStreamingRegexDefer(() => {
+            if (typeof scriptModule.updateMessageBlock === 'function') {
+                scriptModule.updateMessageBlock(mesId, message);
+            } else if (typeof ctx?.updateMessageBlock === 'function') {
+                ctx.updateMessageBlock(mesId, message);
+            }
+        });
 
         const mesEl = getMessageElementById(mesId);
         if (mesEl) {
@@ -779,11 +1147,12 @@ function handleGenerationStarted(type, _options, dryRun) {
         return;
     }
 
+    ensureStreamingProcessorShielded();
+
     const state = getPreviewState();
     if (!isSupportedSwipePreviewGenerationType(type)) {
-        // 普通发消息 / 冒充 / 静默生成：清理可能残留的“生成完成停留态”预览
         if (state.session) {
-            teardownSession({ restoreCounter: true });
+            teardownSession({ restoreCounter: true, refreshLiveDom: false });
         }
         return;
     }
@@ -804,7 +1173,7 @@ function handleGenerationStarted(type, _options, dryRun) {
 
     if (!snapshot) {
         if (state.session) {
-            teardownSession({ restoreCounter: true });
+            teardownSession({ restoreCounter: true, refreshLiveDom: false });
         }
         return;
     }
@@ -816,12 +1185,13 @@ function handleGenerationStarted(type, _options, dryRun) {
         state.session.liveIndex = snapshot.liveIndex;
         state.session.pendingNewSlot = snapshot.pendingNewSlot;
         state.session.status = 'generating';
+        state.session.liveNeedsNativeRefresh = false;
         if (state.session.viewIndex >= snapshot.totalSwipes) {
             state.session.viewIndex = snapshot.totalSwipes - 1;
         }
     } else {
         if (state.session) {
-            teardownSession({ restoreCounter: true });
+            teardownSession({ restoreCounter: true, refreshLiveDom: false });
         }
         state.session = {
             mesId,
@@ -834,19 +1204,31 @@ function handleGenerationStarted(type, _options, dryRun) {
             fallbackSwipe0: snapshot.fallbackSwipe0,
             status: 'generating',
             recheckTimers: [],
-            liveTypography: null,
+            renderTimers: [],
+            liveParked: false,
+            bgProxy: null,
+            bgProxyBlock: null,
+            liveAnchor: null,
+            liveMesText: null,
+            liveReasoningDetails: [],
+            histMesText: null,
+            histReasoningEl: null,
+            renderedHistKey: '',
+            mesBlockObserver: null,
+            isApplyingDom: false,
+            liveNeedsNativeRefresh: false,
         };
     }
 
     renderSessionUi();
 
-    // 部分酒馆版本在 GENERATION_STARTED 稍后几毫秒才推送空槽位或刷新按钮，做两次轻量复核
     const sessionRef = state.session;
     for (const delay of [60, 260]) {
         const timer = setTimeout(() => {
             if (state.session !== sessionRef) {
                 return;
             }
+            ensureStreamingProcessorShielded();
             if (refreshSessionSnapshotFromMessage(sessionRef)) {
                 renderSessionUi();
             }
@@ -856,6 +1238,8 @@ function handleGenerationStarted(type, _options, dryRun) {
 }
 
 function handleStreamTokenOrMessageRendered(renderedMesId) {
+    ensureStreamingProcessorShielded();
+
     const state = getPreviewState();
     const session = state.session;
     if (!session) {
@@ -872,7 +1256,6 @@ function handleStreamTokenOrMessageRendered(renderedMesId) {
         return;
     }
 
-    // 实时同步隐藏状态，防止流式途中新挂载的思维链/重绘的 .mes_text 盖掉历史预览
     renderSessionUi();
 }
 
@@ -886,13 +1269,14 @@ function handleGenerationFinished(isStopped = false) {
     clearSessionTimers(session);
     refreshSessionSnapshotFromMessage(session);
 
-    const isPeeking = session.viewIndex !== session.liveIndex;
+    const isPeeking = isSessionPeeking(session);
     if (!isPeeking || settings.generationSwipePreviewAutoReturn === true) {
-        teardownSession({ restoreCounter: true });
+        teardownSession({ restoreCounter: true, refreshLiveDom: isPeeking });
         return;
     }
 
     session.status = isStopped ? 'stopped' : 'finished';
+    session.liveNeedsNativeRefresh = true;
     renderSessionUi();
 }
 
@@ -1102,7 +1486,7 @@ function handleClickCapture(event) {
         return;
     }
 
-    // 1. 生成翻页状态条按钮点击
+    // 1. 状态条按钮点击
     const actionBtn = target.closest(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS} [data-bbt-gsp-action]`);
     if (actionBtn instanceof HTMLElement) {
         event.preventDefault();
@@ -1183,13 +1567,13 @@ function installGenerationSwipePreview() {
         handleGenerationFinished(true);
     });
     addEvent(eventTypes.CHAT_CHANGED, () => {
-        teardownSession({ restoreCounter: false });
+        teardownSession({ restoreCounter: false, refreshLiveDom: false });
     });
     addEvent(eventTypes.CHAT_LOADED, () => {
-        teardownSession({ restoreCounter: false });
+        teardownSession({ restoreCounter: false, refreshLiveDom: false });
     });
     addEvent(eventTypes.MESSAGE_DELETED, () => {
-        teardownSession({ restoreCounter: false });
+        teardownSession({ restoreCounter: false, refreshLiveDom: false });
     });
 
     state.clickCaptureHandler = (event) => handleClickCapture(event);
@@ -1213,7 +1597,7 @@ function installGenerationSwipePreview() {
 
 function uninstallGenerationSwipePreview() {
     const state = getPreviewState();
-    teardownSession({ restoreCounter: true });
+    teardownSession({ restoreCounter: true, refreshLiveDom: false });
 
     if (state.clickCaptureHandler) {
         document.removeEventListener('click', state.clickCaptureHandler, true);

@@ -143,9 +143,10 @@ function extractHistoricalSwipeData(message, swipeIndex, fallbackSwipe0 = null) 
     }
 
     if (Array.isArray(message.swipes) && swipeIndex < message.swipes.length) {
-        const text = String(message.swipes[swipeIndex] ?? '');
         const info = Array.isArray(message.swipe_info) ? message.swipe_info[swipeIndex] : null;
         const extra = info && typeof info.extra === 'object' ? info.extra : null;
+        const displayText = typeof extra?.display_text === 'string' && extra.display_text ? extra.display_text : null;
+        const text = displayText ?? String(message.swipes[swipeIndex] ?? '');
         const reasoning = typeof extra?.reasoning === 'string' ? extra.reasoning : '';
         const reasoningDuration = extra?.reasoning_duration ?? null;
         return { text, reasoning, reasoningDuration, exists: true };

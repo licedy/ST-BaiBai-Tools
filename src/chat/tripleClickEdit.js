@@ -114,7 +114,7 @@ function isIgnoredParagraphClickTarget(target) {
     if (target.closest(`.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}, .${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`)) {
         return true;
     }
-    if (target.closest(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}, .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}`)) {
+    if (target.closest(`.${GENERATION_SWIPE_PREVIEW_BAR_CLASS}, .${GENERATION_SWIPE_PREVIEW_HOST_CLASS}, [data-bbt-gsp-hist-text="true"]`)) {
         return true;
     }
     if (target.closest('button, a, input, select, textarea, summary, .mes_button, .menu_button')) {

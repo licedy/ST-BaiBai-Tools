@@ -16,7 +16,18 @@ function getStreamingRegexDeferState() {
         installed: false,
         pending: null,
         activeDepth: 0,
+        bypassCount: 0,
     };
+}
+
+function runWithoutStreamingRegexDefer(callback) {
+    const state = getStreamingRegexDeferState();
+    state.bypassCount = (state.bypassCount || 0) + 1;
+    try {
+        return callback();
+    } finally {
+        state.bypassCount = Math.max(0, (state.bypassCount || 1) - 1);
+    }
 }
 
 function isStreamingBeautifyRegexScript(script) {
@@ -87,7 +98,7 @@ function runWithStreamingBeautifyRegexesDeferred(processor, callback) {
     }
 
     const state = getStreamingRegexDeferState();
-    if (state.activeDepth > 0) {
+    if (state.bypassCount > 0 || state.activeDepth > 0) {
         return callback();
     }
 
@@ -192,7 +203,8 @@ function installStreamingRegexDeferBridge() {
 }
 
 function beforeStreamingRegexScript(script, text, context) {
-    if (settings.streamingRegexDeferEnabled === false
+    if (getStreamingRegexDeferState().bypassCount > 0
+        || settings.streamingRegexDeferEnabled === false
         || context?.isMarkdown !== true
         || context.depth !== 0
         || context.placement !== regex_placement.AI_OUTPUT
@@ -257,5 +269,6 @@ export {
     applyStreamingRegexDefer,
     ensureStreamingProcessorPatched,
     isStreamingRegexDeferSupported,
+    runWithoutStreamingRegexDefer,
 };
 

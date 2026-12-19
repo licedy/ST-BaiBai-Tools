@@ -124,7 +124,7 @@ test('extractHistoricalSwipeData 只读提取历史正文与 swipe_info 思维�
         swipes: ['第一页正文', '第二页正文', '第三页实时内容'],
         swipe_info: [
             { extra: { reasoning: '第一页思考' } },
-            { extra: { reasoning: '第二页思考' } },
+            { extra: { reasoning: '第二页思考', display_text: '第二页展示译文' } },
             { extra: { reasoning: '第三页实时思考' } },
         ],
     };
@@ -132,6 +132,9 @@ test('extractHistoricalSwipeData 只读提取历史正文与 swipe_info 思维�
     const page0 = extractHistoricalSwipeData(msg, 0);
     assert.equal(page0.text, '第一页正文');
     assert.equal(page0.reasoning, '第一页思考');
+    const page1 = extractHistoricalSwipeData(msg, 1);
+    assert.equal(page1.text, '第二页展示译文');
+    assert.equal(page1.reasoning, '第二页思考');
     // 原消息 swipe_id 与 mes 纹丝不动
     assert.equal(msg.swipe_id, 2);
     assert.equal(msg.mes, '第三页实时内容');
