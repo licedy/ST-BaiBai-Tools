@@ -381,6 +381,7 @@ function applyFeatureSettings() {
     presetOptimizations.applyPresetToggleOptimization();
     presetOptimizations.applyPresetPromptCodeMirrorEditorOptimization();
     presetOptimizations.applyPresetSaveOptimization();
+    presetOptimizations.applyPresetEntryStates();
     applyRegexQuickOperationOptimization();
     chatOptimizations.applyWelcomeRecentChatDirectOpenOptimization();
     chatOptimizations.applyChatDeleteEditFlowOptimization();

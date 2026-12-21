@@ -40,6 +40,14 @@ const defaultSettings = {
     presetInterfaceCollapseEnabled: true,
     presetPromptCodeMirrorEditorEnabled: false,
     presetAutoSaveAfterPromptEditEnabled: false,
+    presetEntryStatesEnabled: true,
+    presetEntryStatesWandMenuEnabled: true,
+    presetEntryStatesSaveWorldBindings: true,
+    presetEntryStatesSaveApiBindings: true,
+    presetEntryStatesAutoSwitchApi: false,
+    presetEntryStatesApiProvider: 'acm',
+    presetEntryStatesFilterMode: 'all',
+    presetEntryStatesLsMigrated: false,
     regexQuickOperationOptimizationEnabled: true,
     regexListGroups: {},
     chatDeleteEditFlowOptimizationEnabled: true,
@@ -195,16 +203,62 @@ function initializeSettings() {
     }
 
     Object.assign(settings, defaultSettings, extension_settings[SETTINGS_KEY]);
+    const migratedEntryStatesPrefs = migratePresetEntryStatesLocalStorageOnce();
     const normalizedPresetLinkedOptimizationSettings = normalizeLinkedPresetOptimizationSettings();
     const normalizedMessageEditClickSetting = normalizeMessageEditClickSettings();
 
     if (
         removedLegacySetting
+        || migratedEntryStatesPrefs
         || normalizedPresetLinkedOptimizationSettings
         || normalizedMessageEditClickSetting
     ) {
         saveSettingsDebounced();
     }
+}
+
+function migratePresetEntryStatesLocalStorageOnce() {
+    if (settings.presetEntryStatesLsMigrated === true) {
+        return false;
+    }
+    try {
+        const ls = globalThis.localStorage;
+        if (ls) {
+            const rawWb = ls.getItem('preset-transfer-entry-states-save-world-bindings');
+            if (rawWb !== null) {
+                settings.presetEntryStatesSaveWorldBindings = rawWb !== 'false';
+            }
+            const rawApi = ls.getItem('preset-transfer-entry-states-save-api-bindings');
+            if (rawApi !== null) {
+                settings.presetEntryStatesSaveApiBindings = rawApi !== 'false';
+            }
+            const rawAutoApi = ls.getItem('preset-transfer-entry-states-auto-preset-api');
+            if (rawAutoApi !== null) {
+                settings.presetEntryStatesAutoSwitchApi = rawAutoApi === 'true';
+            }
+            const rawProv = ls.getItem('preset-transfer-entry-states-api-provider');
+            if (rawProv === 'acm' || rawProv === 'router') {
+                settings.presetEntryStatesApiProvider = rawProv;
+            }
+            const rawFilter = ls.getItem('preset-transfer-entry-states-pm-filter');
+            if (rawFilter === 'all' || rawFilter === 'enabled' || rawFilter === 'disabled') {
+                settings.presetEntryStatesFilterMode = rawFilter;
+            }
+        }
+    } catch {
+        // ignore storage access errors
+    }
+
+    settings.presetEntryStatesLsMigrated = true;
+    Object.assign(extension_settings[SETTINGS_KEY], {
+        presetEntryStatesSaveWorldBindings: settings.presetEntryStatesSaveWorldBindings,
+        presetEntryStatesSaveApiBindings: settings.presetEntryStatesSaveApiBindings,
+        presetEntryStatesAutoSwitchApi: settings.presetEntryStatesAutoSwitchApi,
+        presetEntryStatesApiProvider: settings.presetEntryStatesApiProvider,
+        presetEntryStatesFilterMode: settings.presetEntryStatesFilterMode,
+        presetEntryStatesLsMigrated: true,
+    });
+    return true;
 }
 
 function normalizeMessageEditClickSettings() {

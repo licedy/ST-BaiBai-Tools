@@ -1048,7 +1048,67 @@
                             </div>
                         </div>
 
-                        <!-- 8. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
+                        <!-- 8. 预设条目状态管理 -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-layer-group"></i>
+                                    <span>预设条目状态管理</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 7px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_preset_entry_states_enabled"
+                                        title="在对话补全预设面板底部嵌入「条目状态」折叠栏，并支持独立悬浮窗多版本保存/覆盖/对比条目开关与柏宝箱分组供电状态、绑定世界书与关联双源 API 方案。关闭后彻底卸载零残留。">
+                                        <input id="bai_bai_toolkit_preset_entry_states_enabled" type="checkbox" class="checkbox">
+                                        <span>启用预设条目状态管理（兼容原版 extensions.entryStates 数据）</span>
+                                    </label>
+                                    <div id="bai_bai_toolkit_preset_entry_states_details" class="flex-container flexFlowColumn" style="gap: 6px; padding-left: 4px;">
+                                        <div class="flex-container alignItemCenter" style="gap: 6px; flex-wrap: wrap;">
+                                            <div id="bai_bai_toolkit_preset_entry_states_open_modal" class="menu_button menu_button_icon"
+                                                style="padding: 4px 10px; font-size: 0.86em;"
+                                                title="立即弹出预设条目状态管理悬浮窗（也可使用斜杠命令 /entry-states 或 /条目状态 打开）">
+                                                <i class="fa-solid fa-up-right-from-square"></i>
+                                                <span>打开条目状态管理悬浮窗</span>
+                                            </div>
+                                        </div>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_preset_entry_states_wand_enabled"
+                                            title="在聊天输入框左侧魔法棒菜单中添加「条目状态管理」快捷入口。">
+                                            <input id="bai_bai_toolkit_preset_entry_states_wand_enabled" type="checkbox" class="checkbox">
+                                            <span>在魔法棒菜单显示「条目状态管理」入口</span>
+                                        </label>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_preset_entry_states_wb_enabled"
+                                            title="保存状态版本时记录当前全局世界书选择，应用状态版本时自动同步切换世界书。">
+                                            <input id="bai_bai_toolkit_preset_entry_states_wb_enabled" type="checkbox" class="checkbox">
+                                            <span>保存与应用状态时同步绑定世界书</span>
+                                        </label>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_preset_entry_states_api_enabled"
+                                            title="允许应用状态版本或切换预设时联动切换所关联的 API 方案。">
+                                            <input id="bai_bai_toolkit_preset_entry_states_api_enabled" type="checkbox" class="checkbox">
+                                            <span>启用状态 / 预设关联 API 联动切换</span>
+                                        </label>
+                                        <label class="checkbox_label" for="bai_bai_toolkit_preset_entry_states_auto_api_enabled"
+                                            title="需同时开启上方「关联 API 联动切换」；开启后切换预设时自动应用该预设当前状态或预设默认的 API 方案。">
+                                            <input id="bai_bai_toolkit_preset_entry_states_auto_api_enabled" type="checkbox" class="checkbox">
+                                            <span>切换预设时自动切换关联 API</span>
+                                        </label>
+                                        <div class="flex-container alignItemCenter flexGap5" style="flex-wrap: wrap;">
+                                            <span style="font-size: 0.88em; opacity: 0.88;">关联 API 方案数据源：</span>
+                                            <select id="bai_bai_toolkit_preset_entry_states_api_provider" class="text_pole" style="flex: 1; min-width: 160px;">
+                                                <option value="acm">API配置管理器 (api-config-manager)</option>
+                                                <option value="router">智能轮询 (st_preset_api_router)</option>
+                                            </select>
+                                        </div>
+                                        <small style="opacity: 0.74; line-height: 1.4;">
+                                            已无缝继承预设内原有的全部状态版本与分组供电快照；若之前在酒馆助手中开着独立版脚本，可直接关闭独立版（未关也会自动清理避让，不会重复渲染）。支持斜杠命令 <code>/entry-states</code> 或 <code>/条目状态</code> 一键唤出悬浮面板。
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 9. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
                         <div class="bbt-feature-card bbt-feature-standalone">
                             <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_preset_auto_save_after_prompt_edit_enabled"
                                 title="保存 OpenAI 预设条目编辑后，自动点击当前预设的保存按钮。默认关闭。">

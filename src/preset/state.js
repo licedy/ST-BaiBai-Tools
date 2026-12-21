@@ -2,6 +2,7 @@ import { saveSettings } from '@sillytavern/script';
 import { applyPresetPromptCodeMirrorEditorOptimization } from './codeMirror.js';
 import { LINKED_PRESET_OPTIMIZATION_OPTIONS } from './constants.js';
 import { applyPresetDragOptimization, cancelPromptManagerCustomDragPending, finishPromptManagerCustomDrag } from './dragCustom.js';
+import { bindPresetEntryStatesSettings } from './entryStates.js';
 import { applyPresetInterfaceCollapse } from './interfaceCollapse.js';
 import { applyPresetSaveOptimization, applyPresetToggleOptimization } from './saveToggle.js';
 import { applyPresetScrollOptimization } from './scroll.js';
@@ -97,6 +98,8 @@ function bindPresetOptimizationSettings({ saveSettings } = {}) {
             settings.presetAutoSaveAfterPromptEditEnabled = Boolean($(this).prop('checked'));
             persistSettings();
         });
+
+    bindPresetEntryStatesSettings();
 }
 
 function syncLinkedPresetOptimizationSettings(enabled) {

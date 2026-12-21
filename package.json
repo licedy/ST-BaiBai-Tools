@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
     "test:preset-backup-retention": "node --experimental-vm-modules --test scripts/test-preset-backup-retention.mjs",
     "test:generate-retry": "node --experimental-vm-modules --test scripts/test-generate-blacklist-retry.mjs",
     "test:preset-search": "node --experimental-vm-modules --test scripts/test-preset-entry-search.mjs",
+    "test:preset-entry-states": "node --test scripts/test-preset-entry-states.mjs",
     "test:reasoning-binding": "node --test scripts/test-reasoning-binding.mjs",
     "test:paragraph-edit": "node --test scripts/test-paragraph-edit.mjs",
     "test:generation-swipe-preview": "node --test scripts/test-generation-swipe-preview.mjs",

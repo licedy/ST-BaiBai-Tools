@@ -2,6 +2,7 @@
 export { applyPresetAutoBackup, setPresetAutoBackupBackendAvailable } from './autoBackup.js';
 export { applyPresetPromptCodeMirrorEditorOptimization } from './codeMirror.js';
 export { applyPresetDragOptimization, cancelPromptManagerCustomDragPending, finishPromptManagerCustomDrag } from './dragCustom.js';
+export { applyPresetEntryStates, bindPresetEntryStatesSettings, openEntryStatesModal } from './entryStates.js';
 export { applyPresetInterfaceCollapse } from './interfaceCollapse.js';
 export { applyPresetSaveOptimization, applyPresetToggleOptimization } from './saveToggle.js';
 export { applyPresetScrollOptimization } from './scroll.js';
