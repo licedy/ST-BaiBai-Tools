@@ -3,233 +3,2178 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>柏宝箱 · TauriTavern 自用二改版</title>
+  <title>声临其境 · 情景微条播放器设计预览台 — 柏宝箱</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      color-scheme: light dark;
-      --bg: #f6f7f9;
-      --surface: #ffffff;
-      --border: #e5e7eb;
-      --text: #111827;
-      --muted: #6b7280;
-      --accent: #2563eb;
-      --accent-soft: #eff6ff;
-      --warn-bg: #fffbeb;
-      --warn-border: #fde68a;
-      --warn-text: #92400e;
-      --ok: #059669;
-      --ok-soft: #ecfdf5;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1115;
-        --surface: #171a21;
-        --border: #262b36;
-        --text: #f3f4f6;
-        --muted: #9ca3af;
-        --accent: #60a5fa;
-        --accent-soft: rgba(96, 165, 250, 0.14);
-        --warn-bg: rgba(245, 158, 11, 0.1);
-        --warn-border: rgba(245, 158, 11, 0.3);
-        --warn-text: #fcd34d;
-        --ok: #34d399;
-        --ok-soft: rgba(52, 211, 153, 0.14);
-      }
+      --bg: #0c0d11;
+      --surface: #13151c;
+      --surface-elevated: #191c25;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #eceef4;
+      --text-secondary: #9ba1b0;
+      --text-muted: #666c7c;
+      --accent: #d4a373;
+      --accent-ink: #18130e;
+      --font-sans: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+      --font-editorial: "Cormorant Garamond", "Noto Serif SC", serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     }
 
     * {
       box-sizing: border-box;
     }
 
-    body {
+    html, body {
       margin: 0;
-      min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      padding: 0;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.6;
-      padding: 32px 20px 48px;
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
     }
 
-    .container {
-      max-width: 720px;
+    button, input, select {
+      font-family: inherit;
+    }
+
+    /* 顶部栏：严格三区契约 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 32px;
+      padding: 14px 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(12, 13, 17, 0.86);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      position: sticky;
+      top: 0;
+      z-index: 200;
+    }
+
+    .brand-wordmark {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .topnav {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+    }
+
+    .topnav a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color 0.16s ease;
+    }
+
+    .topnav a:hover {
+      color: var(--text);
+    }
+
+    .topbar-cta {
+      appearance: none;
+      border: 1px solid rgba(212, 163, 115, 0.38);
+      background: rgba(212, 163, 115, 0.14);
+      color: #edd0b2;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 0.16s ease, border-color 0.16s ease;
+    }
+
+    .topbar-cta:hover {
+      background: rgba(212, 163, 115, 0.24);
+      border-color: rgba(212, 163, 115, 0.6);
+    }
+
+    /* 主容器 */
+    .shell {
+      max-width: 1240px;
       margin: 0 auto;
+      padding: 28px 24px 64px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 36px;
     }
 
-    .card {
+    .intro-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .intro-title-group {
+      max-width: 700px;
+    }
+
+    .intro-kicker {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .intro-title {
+      margin: 0;
+      font-size: clamp(1.55rem, 2.5vw, 2.15rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      text-wrap: balance;
+    }
+
+    .intro-desc {
+      margin: 8px 0 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    .perf-meta {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    /* 工作台布局：左侧实景舞台 + 右侧调音/方案控制台 */
+    .workbench {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 980px) {
+      .workbench {
+        grid-template-columns: 1fr;
+      }
+      .topnav {
+        display: none;
+      }
+    }
+
+    /* 实景阅读舞台外框 */
+    .stage-wrapper {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px 22px;
+      border-radius: 16px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
 
-    .header {
+    .stage-toolbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text);
+    }
+
+    .seg-btn.is-active {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* 模拟酒馆阅读视口 */
+    .stage-viewport-shell {
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      flex: 1;
+      min-height: 500px;
+    }
+
+    .stage-viewport {
+      position: relative;
+      width: 100%;
+      min-height: 500px;
+      border-radius: 12px;
+      overflow: hidden;
+      transition: max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.25s ease, color 0.25s ease;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stage-viewport.is-mobile {
+      max-width: 390px;
+    }
+
+    /* 三种阅读底色情境 */
+    .stage-viewport[data-backdrop="night"] {
+      --stage-bg: #111319;
+      --stage-card: rgba(22, 25, 34, 0.78);
+      --stage-text: #d9dde8;
+      --stage-muted: #7f8699;
+      --stage-quote: #dcb386;
+      --stage-border: rgba(255, 255, 255, 0.07);
+      background:
+        radial-gradient(85% 60% at 18% 12%, rgba(74, 93, 132, 0.14), transparent 70%),
+        radial-gradient(70% 55% at 85% 88%, rgba(186, 132, 88, 0.1), transparent 70%),
+        #111319;
+      color: var(--stage-text);
+    }
+
+    .stage-viewport[data-backdrop="cinema"] {
+      --stage-bg: #0c1017;
+      --stage-card: rgba(15, 20, 29, 0.66);
+      --stage-text: #e4e8f2;
+      --stage-muted: #8e9ab0;
+      --stage-quote: #9ec5ff;
+      --stage-border: rgba(180, 205, 255, 0.1);
+      background:
+        radial-gradient(circle at 75% 18%, rgba(92, 130, 186, 0.24), transparent 48%),
+        radial-gradient(circle at 22% 78%, rgba(46, 79, 114, 0.24), transparent 55%),
+        linear-gradient(165deg, #0b0f17 0%, #131b28 52%, #0d121b 100%);
+      color: var(--stage-text);
+    }
+
+    .stage-viewport[data-backdrop="paper"] {
+      --stage-bg: #f4f0e8;
+      --stage-card: rgba(255, 252, 246, 0.82);
+      --stage-text: #282520;
+      --stage-muted: #7c756b;
+      --stage-quote: #8c5828;
+      --stage-border: rgba(40, 35, 25, 0.09);
+      background:
+        radial-gradient(70% 50% at 50% 0%, rgba(255, 255, 255, 0.7), transparent 75%),
+        #f2ede4;
+      color: var(--stage-text);
+    }
+
+    /* 模拟酒馆顶栏与消息楼层 */
+    .mock-st-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      font-size: 12px;
+      color: var(--stage-muted);
+      border-bottom: 1px solid var(--stage-border);
+      background: rgba(0, 0, 0, 0.08);
+    }
+
+    .mock-chat-scroll {
+      padding: 22px 26px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      font-family: var(--font-serif);
+      font-size: 15.5px;
+      line-height: 1.92;
+      letter-spacing: 0.015em;
+      user-select: text;
+    }
+
+    .stage-viewport.is-mobile .mock-chat-scroll {
+      padding: 16px 16px 26px;
+      font-size: 14.8px;
+      line-height: 1.85;
+    }
+
+    .mock-floor {
+      background: var(--stage-card);
+      border: 1px solid var(--stage-border);
+      border-radius: 12px;
+      padding: 18px 22px;
+    }
+
+    .mock-floor-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      margin-bottom: 10px;
+      color: var(--stage-muted);
+    }
+
+    .mock-char-name {
+      font-weight: 600;
+      color: var(--stage-text);
+      font-size: 13.5px;
+    }
+
+    .mock-floor p {
+      margin: 0 0 13px;
+      text-align: justify;
+    }
+
+    .mock-floor p:last-child {
+      margin-bottom: 0;
+    }
+
+    .mock-dialogue {
+      color: var(--stage-quote);
+    }
+
+    .stage-foot-tip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* 水平居中磁吸辅助线 */
+    .snap-guide-x {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      background: linear-gradient(180deg, transparent, rgba(212, 163, 115, 0.45), transparent);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      z-index: 25;
+    }
+
+    .snap-guide-x.is-visible {
+      opacity: 1;
+    }
+
+    /* ==========================================================================
+       核心主角：情景微条播放器（4 套高级方案 + 渐隐微特效裙摆）
+       ========================================================================== */
+    .ambient-player-anchor {
+      position: absolute;
+      z-index: 40;
+      left: 50%;
+      top: 52px;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      /* 变量：由滑块实时驱动 */
+      --bar-alpha: 0.48;
+      --bar-blur: 18px;
+      --bar-border-alpha: 0.18;
+      --bar-shadow-alpha: 0.24;
+      --aura-rgb: 138, 174, 224;
+    }
+
+    /* 底部渐隐特效裙摆：严格限制在窄条正下方 54px，pointer-events: none 绝不挡正文点击/选字 */
+    .ambient-fx-curtain {
+      position: absolute;
+      left: 4px;
+      right: 4px;
+      top: 100%;
+      height: 56px;
+      pointer-events: none;
+      overflow: hidden;
+      -webkit-mask-image: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.96) 0%,
+        rgba(0, 0, 0, 0.62) 45%,
+        rgba(0, 0, 0, 0.16) 78%,
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.96) 0%,
+        rgba(0, 0, 0, 0.62) 45%,
+        rgba(0, 0, 0, 0.16) 78%,
+        transparent 100%
+      );
+    }
+
+    .ambient-fx-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* 纯 CSS 声波雾霭特效（第 6 种零粒子轻雾模式） */
+    .ambient-fx-mist {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      background:
+        radial-gradient(60% 90% at 32% 0%, rgba(var(--aura-rgb), 0.34), transparent 72%),
+        radial-gradient(55% 85% at 70% 0%, rgba(255, 255, 255, 0.16), transparent 68%);
+      transform-origin: top center;
+    }
+
+    .ambient-player-anchor[data-fx="mist"].is-playing .ambient-fx-mist {
+      opacity: 1;
+      animation: mistBreathe 4.6s ease-in-out infinite;
+    }
+
+    @keyframes mistBreathe {
+      0%, 100% { transform: scaleY(0.78) translate3d(-2%, 0, 0); opacity: 0.62; }
+      50% { transform: scaleY(1.05) translate3d(2%, 0, 0); opacity: 0.95; }
+    }
+
+    /* 窄条公共骨架：高度严格控制在 28px ~ 30px，绝不遮挡正文 */
+    .ambient-bar {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 29px;
+      width: 336px;
+      max-width: calc(100vw - 44px);
+      padding: 0 9px 0 11px;
+      cursor: grab;
+      transition:
+        background-color 0.2s ease,
+        border-color 0.2s ease,
+        box-shadow 0.2s ease;
+    }
+
+    .stage-viewport.is-mobile .ambient-bar {
+      width: 312px;
+    }
+
+    .ambient-bar:active {
+      cursor: grabbing;
+    }
+
+    /* 亮色纸张底色下的自适应微调 */
+    .stage-viewport[data-backdrop="paper"] .ambient-bar {
+      --glass-base: 248, 244, 236;
+      --ink-main: rgba(34, 30, 24, 0.94);
+      --ink-sub: rgba(78, 70, 58, 0.72);
+      --ink-shadow: 0 1px 6px rgba(255, 255, 255, 0.75);
+      --hairline-rgb: 60, 50, 38;
+    }
+
+    .stage-viewport:not([data-backdrop="paper"]) .ambient-bar {
+      --glass-base: 18, 21, 29;
+      --ink-main: rgba(244, 246, 252, 0.95);
+      --ink-sub: rgba(200, 208, 224, 0.68);
+      --ink-shadow: 0 1px 8px rgba(0, 0, 0, 0.52);
+      --hairline-rgb: 255, 255, 255;
+    }
+
+    /* ---------------- 方案一：凝霜浮光 (Vision Frosted Hairline) ---------------- */
+    .ambient-bar[data-scheme="vision"] {
+      border-radius: 999px;
+      background: rgba(var(--glass-base), var(--bar-alpha));
+      backdrop-filter: blur(var(--bar-blur)) saturate(165%);
+      -webkit-backdrop-filter: blur(var(--bar-blur)) saturate(165%);
+      border: 1px solid rgba(var(--hairline-rgb), var(--bar-border-alpha));
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, calc(var(--bar-border-alpha) * 1.15)),
+        0 8px 24px rgba(0, 0, 0, var(--bar-shadow-alpha));
+    }
+
+    /* 底部极细呼吸进度光丝 */
+    .ambient-bar[data-scheme="vision"] .bar-progress-line {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: -0.5px;
+      height: 1.5px;
+      border-radius: 999px;
+      background: rgba(var(--hairline-rgb), 0.08);
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .ambient-bar[data-scheme="vision"] .bar-progress-fill {
+      height: 100%;
+      width: 38%;
+      background: linear-gradient(90deg, transparent, rgba(var(--aura-rgb), 0.95));
+      border-radius: 999px;
+      transition: width 0.3s linear;
+    }
+
+    /* ---------------- 方案二：留白书签 (Editorial Horizon 无界渐隐) ---------------- */
+    .ambient-bar[data-scheme="editorial"] {
+      width: 356px;
+      height: 27px;
+      border-radius: 0;
+      padding: 0 22px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(var(--glass-base), var(--bar-alpha)) 16%,
+        rgba(var(--glass-base), var(--bar-alpha)) 84%,
+        transparent 100%
+      );
+      backdrop-filter: blur(var(--bar-blur));
+      -webkit-backdrop-filter: blur(var(--bar-blur));
+      border-top: 1px solid transparent;
+      border-bottom: 1px solid transparent;
+      border-image: linear-gradient(
+        90deg,
+        transparent 2%,
+        rgba(var(--hairline-rgb), var(--bar-border-alpha)) 24%,
+        rgba(var(--hairline-rgb), var(--bar-border-alpha)) 76%,
+        transparent 98%
+      ) 1;
+      box-shadow: none;
+    }
+
+    .ambient-bar[data-scheme="editorial"] .bar-lyric-text {
+      font-family: var(--font-serif);
+      letter-spacing: 0.04em;
+      text-align: center;
+    }
+
+    .ambient-bar[data-scheme="editorial"] .bar-progress-line {
+      position: absolute;
+      left: 18%;
+      right: 18%;
+      bottom: -1px;
+      height: 1px;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .ambient-bar[data-scheme="editorial"] .bar-progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(212, 163, 115, 0.85), transparent);
+    }
+
+    /* ---------------- 方案三：黑金弦线 (B&O Acoustic Ruler) ---------------- */
+    .ambient-bar[data-scheme="acoustic"] {
+      height: 28px;
+      border-radius: 6px;
+      padding: 0 8px 0 10px;
+      background: rgba(var(--glass-base), calc(var(--bar-alpha) * 1.08));
+      backdrop-filter: blur(var(--bar-blur)) contrast(104%);
+      -webkit-backdrop-filter: blur(var(--bar-blur)) contrast(104%);
+      border: 1px solid rgba(212, 163, 115, calc(var(--bar-border-alpha) * 1.35));
+      box-shadow:
+        inset 0 1px 0 rgba(238, 209, 175, calc(var(--bar-border-alpha) * 0.65)),
+        0 10px 26px rgba(0, 0, 0, var(--bar-shadow-alpha));
+    }
+
+    .ambient-bar[data-scheme="acoustic"] .bar-progress-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 1.5px;
+      background: rgba(212, 163, 115, 0.1);
+      overflow: hidden;
+      border-radius: 6px 6px 0 0;
+      pointer-events: none;
+    }
+
+    .ambient-bar[data-scheme="acoustic"] .bar-progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, rgba(212, 163, 115, 0.35), #e5bc8a);
+    }
+
+    /* ---------------- 方案四：流光拾色 (Chromatic Aura Ribbon) ---------------- */
+    .ambient-bar[data-scheme="aura"] {
+      height: 30px;
+      border-radius: 10px;
+      padding: 0 8px 0 6px;
+      background:
+        linear-gradient(
+          105deg,
+          rgba(var(--aura-rgb), calc(var(--bar-alpha) * 0.42)) 0%,
+          rgba(var(--glass-base), var(--bar-alpha)) 48%,
+          rgba(var(--aura-rgb), calc(var(--bar-alpha) * 0.22)) 100%
+        );
+      backdrop-filter: blur(calc(var(--bar-blur) * 1.15)) saturate(180%);
+      -webkit-backdrop-filter: blur(calc(var(--bar-blur) * 1.15)) saturate(180%);
+      border: 1px solid rgba(var(--aura-rgb), calc(var(--bar-border-alpha) * 1.45));
+      box-shadow:
+        0 8px 26px rgba(0, 0, 0, var(--bar-shadow-alpha)),
+        0 2px 14px rgba(var(--aura-rgb), calc(var(--bar-alpha) * 0.22));
+    }
+
+    .ambient-bar[data-scheme="aura"] .bar-progress-line {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      height: 1.5px;
+      background: rgba(var(--hairline-rgb), 0.08);
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .ambient-bar[data-scheme="aura"] .bar-progress-fill {
+      height: 100%;
+      background: rgba(var(--aura-rgb), 0.92);
+    }
+
+    /* 窄条内部左侧微件（声波丝 / 时间码 / 微缩封面） */
+    .bar-lead {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .micro-eq {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 11px;
+      width: 11px;
+    }
+
+    .micro-eq span {
+      width: 2px;
+      border-radius: 2px;
+      background: rgba(var(--aura-rgb), 0.9);
+      height: 4px;
+      transition: height 0.2s ease;
+    }
+
+    .ambient-player-anchor[data-scheme="acoustic"] .micro-eq span,
+    .ambient-player-anchor[data-scheme="editorial"] .micro-eq span {
+      background: #d8ae7e;
+    }
+
+    .ambient-player-anchor.is-playing .micro-eq span:nth-child(1) {
+      animation: eqPulse 0.95s ease-in-out infinite;
+    }
+    .ambient-player-anchor.is-playing .micro-eq span:nth-child(2) {
+      animation: eqPulse 0.75s ease-in-out 0.18s infinite;
+    }
+    .ambient-player-anchor.is-playing .micro-eq span:nth-child(3) {
+      animation: eqPulse 1.05s ease-in-out 0.34s infinite;
+    }
+
+    @keyframes eqPulse {
+      0%, 100% { height: 3px; opacity: 0.55; }
+      50% { height: 11px; opacity: 1; }
+    }
+
+    .micro-timecode {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      color: var(--ink-sub);
+      padding-right: 6px;
+      border-right: 1px solid rgba(var(--hairline-rgb), 0.14);
+      line-height: 1;
+      display: none;
+    }
+
+    .ambient-bar[data-scheme="acoustic"] .micro-timecode {
+      display: inline-block;
+    }
+
+    .ambient-bar[data-scheme="acoustic"] .micro-eq {
+      display: none;
+    }
+
+    .micro-cover {
+      width: 19px;
+      height: 19px;
+      border-radius: 5px;
+      display: none;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background-size: cover;
+      background-position: center;
+    }
+
+    .ambient-bar[data-scheme="aura"] .micro-cover {
+      display: block;
+    }
+
+    /* 歌词单行羽化视窗 */
+    .bar-lyric-viewport {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
+      mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
+    }
+
+    .bar-lyric-text {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-main);
+      text-shadow: var(--ink-shadow);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 28px;
+      padding: 0 4px;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .bar-lyric-text.is-switching {
+      opacity: 0;
+      transform: translate3d(0, 4px, 0);
+    }
+
+    /* 右侧极微控制键：平时半隐不抢戏，悬停/触碰时清晰浮现 */
+    .bar-micro-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+      opacity: 0.85;
+      transition: opacity 0.2s ease;
+    }
+
+    .ambient-player-anchor.is-auto-dim:not(:hover):not(.is-popover-open) .bar-micro-actions {
+      opacity: 0.24;
+    }
+
+    .micro-icon-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-main);
+      width: 21px;
+      height: 21px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      cursor: pointer;
+      opacity: 0.82;
+      transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
+    }
+
+    .micro-icon-btn:hover {
+      opacity: 1;
+      background: rgba(var(--hairline-rgb), 0.12);
+    }
+
+    .micro-icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    .micro-icon-btn svg {
+      width: 11.5px;
+      height: 11.5px;
+      fill: currentColor;
+    }
+
+    /* 窄条自带的轻量毛玻璃调透/特效微浮层 */
+    .bar-quick-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 228px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(18, 20, 28, 0.9);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+      color: #eef0f6;
+      font-size: 11.5px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 60;
+    }
+
+    .ambient-player-anchor.is-popover-open .bar-quick-popover {
+      display: flex;
+    }
+
+    .pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .pop-slider {
+      flex: 1;
+      height: 3px;
+      accent-color: #d4a373;
+      cursor: pointer;
+    }
+
+    .pop-fx-mini {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+    }
+
+    .pop-fx-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.04);
+      color: #c5cad8;
+      font-size: 10.5px;
+      padding: 3px 4px;
+      border-radius: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .pop-fx-btn.is-active {
+      background: rgba(212, 163, 115, 0.24);
+      border-color: rgba(212, 163, 115, 0.65);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    /* ==========================================================================
+       右侧控制面板
+       ========================================================================== */
+    .console-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .ctrl-block {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .ctrl-block + .ctrl-block {
+      padding-top: 15px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ctrl-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .ctrl-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .scheme-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .scheme-opt {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .scheme-opt:hover {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border-strong);
+    }
+
+    .scheme-opt.is-active {
+      background: rgba(212, 163, 115, 0.1);
+      border-color: rgba(212, 163, 115, 0.55);
+    }
+
+    .scheme-opt-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .scheme-opt-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .fx-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .fx-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--text-secondary);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .fx-btn:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .fx-btn.is-active {
+      background: rgba(212, 163, 115, 0.14);
+      border-color: rgba(212, 163, 115, 0.55);
+      color: #f5dfc7;
+      font-weight: 600;
+    }
+
+    .range-input {
+      width: 100%;
+      height: 4px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .range-marks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .scene-list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .scene-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--text-secondary);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 11.5px;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: all 0.15s ease;
+    }
+
+    .scene-btn:hover {
+      color: var(--text);
+    }
+
+    .scene-btn.is-active {
+      border-color: rgba(212, 163, 115, 0.5);
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .toggle-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .toggle-line input {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* ==========================================================================
+       下方：四款方案静态同屏细节对比展板
+       ========================================================================== */
+    .gallery-section {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
       gap: 12px;
     }
 
-    h1 {
+    .section-title {
       margin: 0;
-      font-size: 1.4rem;
+      font-size: 20px;
       font-weight: 700;
       letter-spacing: -0.01em;
     }
 
-    .subtitle {
-      margin: 6px 0 0;
-      color: var(--muted);
-      font-size: 0.92rem;
+    .section-meta {
+      font-size: 12.5px;
+      color: var(--text-secondary);
     }
 
-    .badges {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
-
-    .badge-ok {
-      background: var(--ok-soft);
-      color: var(--ok);
-    }
-
-    .notice {
-      background: var(--warn-bg);
-      border-color: var(--warn-border);
-      color: var(--warn-text);
-      font-size: 0.9rem;
-    }
-
-    .notice strong {
-      font-weight: 700;
-    }
-
-    .notice a {
-      color: inherit;
-      text-underline-offset: 3px;
-    }
-
-    h2 {
-      margin: 0 0 12px;
-      font-size: 1rem;
-      font-weight: 600;
-    }
-
-    .meta-grid {
+    .gallery-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 10px 16px;
-      font-size: 0.88rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
     }
 
-    .meta-item {
+    @media (max-width: 820px) {
+      .gallery-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .gallery-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 14px;
+      cursor: pointer;
+      transition: border-color 0.16s ease, background-color 0.16s ease;
     }
 
-    .meta-label {
-      color: var(--muted);
-      font-size: 0.78rem;
+    .gallery-tile:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-elevated);
     }
 
-    code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.84em;
-      padding: 1px 6px;
-      border-radius: 5px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      word-break: break-all;
+    .gallery-tile.is-selected {
+      border-color: rgba(212, 163, 115, 0.55);
     }
 
-    pre.changelog {
+    .tile-preview-box {
+      position: relative;
+      height: 98px;
+      border-radius: 10px;
+      background:
+        radial-gradient(80% 90% at 25% 15%, rgba(92, 118, 168, 0.18), transparent 70%),
+        #0e1016;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 0 12px;
+    }
+
+    .tile-bg-prose {
+      position: absolute;
+      inset: 10px 16px;
+      font-family: var(--font-serif);
+      font-size: 12.5px;
+      line-height: 1.75;
+      color: rgba(215, 220, 232, 0.36);
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .tile-info-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tile-name {
+      font-size: 15px;
+      font-weight: 700;
       margin: 0;
-      padding: 12px 14px;
-      border-radius: 8px;
-      background: var(--bg);
+    }
+
+    .tile-spec {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .tile-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    /* 折叠式构建与版本信息（保留原 preview 全部占位信息） */
+    details.release-drawer {
+      background: var(--surface);
       border: 1px solid var(--border);
-      font-family: inherit;
-      font-size: 0.88rem;
-      white-space: pre-wrap;
-      word-break: break-word;
+      border-radius: 14px;
+      padding: 14px 20px;
+    }
+
+    details.release-drawer summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+
+    details.release-drawer summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .release-body {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .release-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px 18px;
+    }
+
+    .release-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
       color: var(--text);
     }
 
-    .footer {
-      text-align: center;
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-top: 4px;
+    pre.release-changelog {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--border);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-secondary);
+      max-height: 240px;
+      overflow-y: auto;
     }
   </style>
 </head>
 <body>
-  <main class="container">
-    <section class="card">
-      <div class="header">
+  <!-- 严格三区顶栏 -->
+  <header class="topbar">
+    <a href="#workbench" class="brand-wordmark">柏宝箱 · 声临其境预览台</a>
+    <nav class="topnav">
+      <a href="#workbench">实景交互舞台</a>
+      <a href="#gallery">四款设计对照</a>
+      <a href="#release-info">插件构建状态</a>
+    </nav>
+    <button type="button" class="topbar-cta" id="btnResetCenter">归位至阅读顶栏</button>
+  </header>
+
+  <main class="shell">
+    <!-- 标题导语 -->
+    <section class="intro-head">
+      <div class="intro-title-group">
+        <div class="intro-kicker">
+          <span>声临其境 · 情景微条模式（Ambient Micro-Bar）</span>
+          <span aria-hidden="true">·</span>
+          <span>27–30px 极窄横条</span>
+          <span aria-hidden="true">·</span>
+          <span>独立毛玻璃调透</span>
+          <span aria-hidden="true">·</span>
+          <span>54px 渐隐微特效裙摆</span>
+        </div>
+        <h1 class="intro-title">不遮挡半行正文，让歌词与微风细雪自然融进字里行间</h1>
+        <p class="intro-desc">
+          直接在下方模拟正文舞台中<strong>按住拖动窄条</strong>、<strong>滑动毛玻璃浓度</strong>（底壳可化入空气而歌词依旧清晰）、切换<strong>下雪 / 细雨 / 落花 / 萤火 / 暖烬 / 雾霭</strong>。特效严格限制在横条下方 54px 渐隐区内且完全穿透点击，手机与桌面长文阅读零卡顿。
+        </p>
+      </div>
+      <div class="perf-meta">
+        <span id="perfReadout">特效画布 336×56px · 16 粒子 · &lt;0.2ms/帧</span>
+      </div>
+    </section>
+
+    <!-- 核心交互预览舞台 + 控制台 -->
+    <section id="workbench" class="workbench">
+      <!-- 左侧：模拟酒馆正文阅读区 -->
+      <div class="stage-wrapper">
+        <div class="stage-toolbar">
+          <div class="seg-group" role="group" aria-label="阅读底色">
+            <button type="button" class="seg-btn is-active" data-backdrop-btn="night">深邃夜读</button>
+            <button type="button" class="seg-btn" data-backdrop-btn="cinema">冷夜微光</button>
+            <button type="button" class="seg-btn" data-backdrop-btn="paper">羊皮暖纸</button>
+          </div>
+
+          <div class="seg-group" role="group" aria-label="视口宽度">
+            <button type="button" class="seg-btn is-active" data-viewport-btn="desktop">桌面阅读宽度</button>
+            <button type="button" class="seg-btn" data-viewport-btn="mobile">手机窄屏 (390px)</button>
+          </div>
+        </div>
+
+        <div class="stage-viewport-shell">
+          <div class="stage-viewport" id="stageViewport" data-backdrop="night">
+            <div class="snap-guide-x" id="snapGuideX"></div>
+
+            <div class="mock-st-header">
+              <span>#18 · 深夜旧书店与窗外初雪</span>
+              <span id="activeSceneBadge">当前配乐：《雨天》孙燕姿 · 雨夜思念</span>
+            </div>
+
+            <!-- 可自由拖拽的情景微条播放器本体 -->
+            <div class="ambient-player-anchor is-playing is-auto-dim" id="playerAnchor" data-scheme="vision" data-fx="snow">
+              <div class="ambient-bar" id="ambientBar" data-scheme="vision" title="按住任意空白或歌词处可自由拖动">
+                <div class="bar-lead">
+                  <span class="micro-cover" id="microCover"></span>
+                  <span class="micro-timecode" id="microTimecode">01:28</span>
+                  <span class="micro-eq" aria-hidden="true">
+                    <span></span><span></span><span></span>
+                  </span>
+                </div>
+
+                <div class="bar-lyric-viewport">
+                  <div class="bar-lyric-text" id="barLyricText">站在十字路的交点，该怎么走，我却只想回头</div>
+                </div>
+
+                <div class="bar-micro-actions">
+                  <button type="button" class="micro-icon-btn" id="btnBarPlay" title="播放 / 暂停">
+                    <svg id="iconPlayPause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+                  </button>
+                  <button type="button" class="micro-icon-btn" id="btnBarNext" title="切下一句 / 下一曲情景">
+                    <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                  </button>
+                  <button type="button" class="micro-icon-btn" id="btnBarTune" title="透明度与情景特效微调">
+                    <svg viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+                  </button>
+                </div>
+
+                <div class="bar-progress-line">
+                  <div class="bar-progress-fill" id="barProgressFill"></div>
+                </div>
+              </div>
+
+              <!-- 横条下方 54px 渐隐情景特效层（点击完全穿透） -->
+              <div class="ambient-fx-curtain" aria-hidden="true">
+                <div class="ambient-fx-mist"></div>
+                <canvas class="ambient-fx-canvas" id="fxCanvas"></canvas>
+              </div>
+
+              <!-- 窄条内置快捷调透/切特效迷你浮层 -->
+              <div class="bar-quick-popover" id="barPopover">
+                <div class="pop-row">
+                  <span>毛玻璃浓度</span>
+                  <input type="range" min="8" max="92" value="46" class="pop-slider" id="popOpacitySlider" />
+                  <span id="popOpacityVal" style="font-family:var(--font-mono);width:32px;text-align:right;">46%</span>
+                </div>
+                <div class="pop-fx-mini">
+                  <button type="button" class="pop-fx-btn" data-quick-fx="off">无</button>
+                  <button type="button" class="pop-fx-btn is-active" data-quick-fx="snow">初雪</button>
+                  <button type="button" class="pop-fx-btn" data-quick-fx="rain">细雨</button>
+                  <button type="button" class="pop-fx-btn" data-quick-fx="petals">落花</button>
+                  <button type="button" class="pop-fx-btn" data-quick-fx="fireflies">萤火</button>
+                  <button type="button" class="pop-fx-btn" data-quick-fx="embers">暖烬</button>
+                  <button type="button" class="pop-fx-btn" data-quick-fx="mist">雾霭</button>
+                  <button type="button" class="pop-fx-btn" id="btnPopClose">收起</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 模拟长篇小说正文（可直接用鼠标穿透特效区选中文字验证零遮挡） -->
+            <div class="mock-chat-scroll" id="mockProse">
+              <article class="mock-floor">
+                <div class="mock-floor-head">
+                  <span class="mock-char-name">沈清晏</span>
+                  <span>23:42 · 约 640 字</span>
+                </div>
+                <p>
+                  推开木门时，门楣上的旧黄铜风铃只是极轻地晃了一下，没发出太大的声响，像是怕惊扰了屋里沉积了一整晚的暖意。玻璃窗外正飘着今冬的第一场细雪，街灯昏黄的光晕被夜雾晕染开，在潮湿的青石路面上铺出一层薄薄的银霜。
+                </p>
+                <p>
+                  他把沾了寒气的大衣搭在门边的胡桃木衣架上，指节还带着室外微凉的温度，转身却看见吧台角落那盏低垂的琥珀色台灯还亮着。老旧的留声机唱针正沿着黑胶纹路缓缓滑行，极轻的旋律混在壁炉柴火偶尔炸开的细碎声响里，不疾不徐地漫过整排书架。
+                </p>
+                <p class="mock-dialogue">
+                  “以为你今晚会被暴风雪绊在半路。”他走近两步，将温热的白瓷杯推到你手边，眼尾映着一点灯火的碎影，声音压得很低，“正好，这首歌才刚放到第一段副歌。”
+                </p>
+                <p>
+                  杯口升起袅袅的白雾，带着一点佛手柑与红茶微苦的香气。你可以试着把上方的歌词微条直接拖到这段正文中间，或者把毛玻璃浓度拉低到 20%——透过那层薄如蝉翼的雾面，底下的每一个字依然清晰可辨，而飘落的雪絮会在触及下一行文字前悄然消融。
+                </p>
+              </article>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-foot-tip">
+          <span>提示：按住微条任意位置拖动（靠近水平中线时有柔和居中磁吸）；也可点微条右侧调音键直接呼出迷你透明度滑杆。</span>
+          <span>特效区设 `pointer-events: none`，可直接穿透划选下方正文</span>
+        </div>
+      </div>
+
+      <!-- 右侧：实时方案与参数控制台 -->
+      <aside class="console-card">
+        <div class="ctrl-block">
+          <div class="ctrl-head">
+            <span>01. 选择高级视觉方案</span>
+            <span class="ctrl-val" id="schemeCodeLabel">方案一</span>
+          </div>
+          <div class="scheme-stack" id="schemeSelector">
+            <button type="button" class="scheme-opt is-active" data-scheme-btn="vision">
+              <div class="scheme-opt-top">
+                <span>方案一 · 凝霜浮光</span>
+                <span style="font-size:11px;color:var(--text-secondary);">29px 光学胶囊</span>
+              </div>
+              <span class="scheme-opt-sub">Apple VisionOS 折射高光边 + 底部 1.5px 呼吸进度光丝，温润百搭</span>
+            </button>
+
+            <button type="button" class="scheme-opt" data-scheme-btn="editorial">
+              <div class="scheme-opt-top">
+                <span>方案二 · 留白书签</span>
+                <span style="font-size:11px;color:var(--text-secondary);">27px 无界渐隐</span>
+              </div>
+              <span class="scheme-opt-sub">左右两端完全化入空气无边框切割，宋刻衬线歌词，像浮在书页间的一缕雾</span>
+            </button>
+
+            <button type="button" class="scheme-opt" data-scheme-btn="acoustic">
+              <div class="scheme-opt-top">
+                <span>方案三 · 黑金弦线</span>
+                <span style="font-size:11px;color:var(--text-secondary);">28px 声学标尺</span>
+              </div>
+              <span class="scheme-opt-sub">B&amp;O 香槟金细框 + 左侧等宽时间码刻度 + 顶部金色激光进度线</span>
+            </button>
+
+            <button type="button" class="scheme-opt" data-scheme-btn="aura">
+              <div class="scheme-opt-top">
+                <span>方案四 · 流光拾色</span>
+                <span style="font-size:11px;color:var(--text-secondary);">30px 氛围晕染</span>
+              </div>
+              <span class="scheme-opt-sub">自动提取当前歌曲封面/情景主题色晕染毛玻璃与微粒子，带 19px 微封面</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-head">
+            <span>02. 毛玻璃底壳浓度（文字独立保真）</span>
+            <span class="ctrl-val" id="opacityReadout">46%</span>
+          </div>
+          <input type="range" min="8" max="92" value="46" class="range-input" id="mainOpacitySlider" />
+          <div class="range-marks">
+            <span>8% 空气隐形</span>
+            <span>46% 薄雾微透</span>
+            <span>92% 凝霜深底</span>
+          </div>
+          <label class="toggle-line">
+            <span>闲置时右侧小按钮自动半隐（更纯粹）</span>
+            <input type="checkbox" id="chkAutoDim" checked />
+          </label>
+        </div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-head">
+            <span>03. 条下渐隐情景微特效</span>
+            <span class="ctrl-val" id="fxNameReadout">初雪落絮</span>
+          </div>
+          <div class="fx-grid" id="fxSelector">
+            <button type="button" class="fx-btn is-active" data-fx-btn="snow">初雪落絮</button>
+            <button type="button" class="fx-btn" data-fx-btn="rain">细雨微澜</button>
+            <button type="button" class="fx-btn" data-fx-btn="petals">落花微尘</button>
+            <button type="button" class="fx-btn" data-fx-btn="fireflies">星尘萤火</button>
+            <button type="button" class="fx-btn" data-fx-btn="embers">暖烬浮光</button>
+            <button type="button" class="fx-btn" data-fx-btn="mist">声波雾霭</button>
+            <button type="button" class="fx-btn" data-fx-btn="off" style="grid-column: span 2; text-align: center;">关闭微特效（仅极窄毛玻璃条）</button>
+          </div>
+          <div class="ctrl-head" style="margin-top:4px;">
+            <span style="font-weight:500;color:var(--text-secondary);font-size:12px;">特效克制度</span>
+            <div class="seg-group">
+              <button type="button" class="seg-btn is-active" data-density-btn="subtle">轻盈点缀</button>
+              <button type="button" class="seg-btn" data-density-btn="rich">沉浸氛围</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-head">
+            <span>04. 试切剧情情景（联动曲目与配色）</span>
+          </div>
+          <div class="scene-list" id="sceneSelector">
+            <button type="button" class="scene-btn is-active" data-scene-idx="0">初雪书店 · 发如雪</button>
+            <button type="button" class="scene-btn" data-scene-idx="1">雨夜街头 · 雨天</button>
+            <button type="button" class="scene-btn" data-scene-idx="2">微醺酒吧 · 阴天</button>
+            <button type="button" class="scene-btn" data-scene-idx="3">晚风落樱 · 晴天</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- 四款方案静态同屏细节对照 -->
+    <section id="gallery" class="gallery-section">
+      <div class="section-head">
+        <h2 class="section-title">四款极窄情景微条 · 同屏结构对照</h2>
+        <span class="section-meta">点击任意卡片可直接将该方案载入上方实景舞台试拖</span>
+      </div>
+
+      <div class="gallery-grid">
+        <div class="gallery-tile is-selected" data-gallery-pick="vision">
+          <div class="tile-preview-box">
+            <div class="tile-bg-prose">窗外的雪落得很慢，街灯把影子拉得修长。他低头拨弄着杯沿，旋律在安静的空气里轻轻回旋……</div>
+            <div class="ambient-bar" data-scheme="vision" style="position:relative;pointer-events:none;--bar-alpha:0.5;--bar-blur:16px;--bar-border-alpha:0.2;--bar-shadow-alpha:0.3;--aura-rgb:150,188,235;--glass-base:18,21,29;--ink-main:#f3f5fb;--ink-sub:#aeb6c8;--hairline-rgb:255,255,255;">
+              <div class="bar-lead"><span class="micro-eq"><span style="height:8px"></span><span style="height:11px"></span><span style="height:5px"></span></span></div>
+              <div class="bar-lyric-viewport"><div class="bar-lyric-text">你发如雪，凄美了离别，我焚香感动了谁</div></div>
+              <div class="bar-progress-line"><div class="bar-progress-fill" style="width:52%"></div></div>
+            </div>
+          </div>
+          <div class="tile-info-top">
+            <h3 class="tile-name">01. 凝霜浮光（Vision Frosted Hairline）</h3>
+            <span class="tile-spec">高 29px · 0.5px 顶部镜面高光 · 底部呼吸光丝</span>
+          </div>
+          <p class="tile-desc">圆润克制的光学毛玻璃窄胶囊。底部边缘嵌有一根 1.5px 渐隐进度光丝，雪花与雨丝恰好从这根发光细线下方析出并渐渐消散，无论亮色还是暗色酒馆主题都极为通透耐看。</p>
+        </div>
+
+        <div class="gallery-tile" data-gallery-pick="editorial">
+          <div class="tile-preview-box">
+            <div class="tile-bg-prose">窗外的雪落得很慢，街灯把影子拉得修长。他低头拨弄着杯沿，旋律在安静的空气里轻轻回旋……</div>
+            <div class="ambient-bar" data-scheme="editorial" style="position:relative;pointer-events:none;--bar-alpha:0.52;--bar-blur:14px;--bar-border-alpha:0.22;--glass-base:18,21,29;--ink-main:#f3f5fb;--ink-sub:#aeb6c8;--hairline-rgb:255,255,255;">
+              <div class="bar-lyric-viewport"><div class="bar-lyric-text">再见了，我最爱的你，这一场雨下得无声无息</div></div>
+              <div class="bar-progress-line"><div class="bar-progress-fill" style="width:64%"></div></div>
+            </div>
+          </div>
+          <div class="tile-info-top">
+            <h3 class="tile-name">02. 留白书签（Editorial Horizon）</h3>
+            <span class="tile-spec">高 27px · 左右无界羽化 · 电影字幕衬线感</span>
+          </div>
+          <p class="tile-desc">彻底去掉左右两侧的硬边框，让毛玻璃底雾与上下极细金银丝线在两端自然衰减至完全透明。横在小说段落上方时没有任何“悬浮弹窗感”，宛如电影画幅内原生晕开的旁白字幕。</p>
+        </div>
+
+        <div class="gallery-tile" data-gallery-pick="acoustic">
+          <div class="tile-preview-box">
+            <div class="tile-bg-prose">窗外的雪落得很慢，街灯把影子拉得修长。他低头拨弄着杯沿，旋律在安静的空气里轻轻回旋……</div>
+            <div class="ambient-bar" data-scheme="acoustic" style="position:relative;pointer-events:none;--bar-alpha:0.58;--bar-blur:18px;--bar-border-alpha:0.24;--bar-shadow-alpha:0.32;--glass-base:18,21,29;--ink-main:#f3f5fb;--ink-sub:#cbb69b;--hairline-rgb:255,255,255;">
+              <div class="bar-lead"><span class="micro-timecode" style="display:inline-block">02:14</span></div>
+              <div class="bar-lyric-viewport"><div class="bar-lyric-text">阴天，在不开灯的房间，当所有思绪都一点一点沉淀</div></div>
+              <div class="bar-progress-line"><div class="bar-progress-fill" style="width:45%"></div></div>
+            </div>
+          </div>
+          <div class="tile-info-top">
+            <h3 class="tile-name">03. 黑金弦线（B&amp;O Acoustic Ruler）</h3>
+            <span class="tile-spec">高 28px · 6px 微倒角 · 等宽时间码刻度</span>
+          </div>
+          <p class="tile-desc">汲取丹麦高端声学硬件与徕卡取景器的精密比例：6px 利落微圆角、暖香槟金细描边、左侧独立等宽时间码刻度，现代都市、暗夜酒馆、悬疑与科幻题材格调拉满。</p>
+        </div>
+
+        <div class="gallery-tile" data-gallery-pick="aura">
+          <div class="tile-preview-box">
+            <div class="tile-bg-prose">窗外的雪落得很慢，街灯把影子拉得修长。他低头拨弄着杯沿，旋律在安静的空气里轻轻回旋……</div>
+            <div class="ambient-bar" data-scheme="aura" style="position:relative;pointer-events:none;--bar-alpha:0.52;--bar-blur:18px;--bar-border-alpha:0.24;--bar-shadow-alpha:0.28;--aura-rgb:218,146,164;--glass-base:18,21,29;--ink-main:#f3f5fb;--ink-sub:#aeb6c8;--hairline-rgb:255,255,255;">
+              <div class="bar-lead"><span class="micro-cover" style="display:block;background:linear-gradient(135deg,#e09cb3,#55638f)"></span></div>
+              <div class="bar-lyric-viewport"><div class="bar-lyric-text">从前从前，有个人爱你很久，但偏偏风渐渐把距离吹得好远</div></div>
+              <div class="bar-progress-line"><div class="bar-progress-fill" style="width:70%"></div></div>
+            </div>
+          </div>
+          <div class="tile-info-top">
+            <h3 class="tile-name">04. 流光拾色（Chromatic Aura Ribbon）</h3>
+            <span class="tile-spec">高 30px · 19px 微封面 · 封面/情景自适应晕染</span>
+          </div>
+          <p class="tile-desc">保留一枚精致的 19px 微缩圆角封面，并低饱和提取封面或当前剧情情景的主色调（如雨夜冷靛蓝、酒馆暖琥珀、落樱雾粉）轻柔晕染毛玻璃与下方飘落粒子，色彩呼吸感最强。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 保留仓库原有的构建状态与更新日志信息（折叠收纳，零破坏） -->
+    <details id="release-info" class="release-drawer">
+      <summary>
+        <span>__PREVIEW_DISPLAY_NAME__ · v__PREVIEW_VERSION__（__PREVIEW_DIST_STATUS__）— 查看插件构建产物与更新日志</span>
+        <span>展开 ▾</span>
+      </summary>
+      <div class="release-body">
         <div>
-          <h1>__PREVIEW_DISPLAY_NAME__</h1>
-          <p class="subtitle">SillyTavern / TauriTavern 纯前端扩展插件 · 极简发布信息页</p>
+          <strong>二改与仅自用声明：</strong>
+          本仓库基于开源插件 <strong>柏宝箱（<a href="https://github.com/baibai-git/ST-BaiBai-Tools" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">ST-BaiBai-Tools</a>）</strong>（原作者：柏柏）进行个人二次修改与 TauriTavern 适配。仅限个人学习与自用，不对外分发或商用。
         </div>
-        <div class="badges">
-          <span class="badge">v__PREVIEW_VERSION__</span>
-          <span class="badge badge-ok">__PREVIEW_DIST_STATUS__</span>
+        <div class="release-meta-grid">
+          <div>Manifest 入口：<span class="release-code">__PREVIEW_MANIFEST_JS__</span></div>
+          <div>构建产物：<span class="release-code">bundle/index.js（__PREVIEW_DIST_JS_SIZE__） / bundle/index.css（__PREVIEW_DIST_CSS_SIZE__）</span></div>
+          <div>运行环境：<span class="release-code">TauriTavern / SillyTavern 桌面端与移动端</span></div>
+          <div>当前页说明：<span class="release-code">预览台交互设计沙盒（不参与 npm run build 插件打包）</span></div>
         </div>
+        <pre class="release-changelog">__PREVIEW_CHANGELOG__</pre>
       </div>
-    </section>
-
-    <section class="card notice">
-      <strong>二改与仅自用声明：</strong>
-      本仓库基于开源插件 <strong>柏宝箱（<a href="https://github.com/baibai-git/ST-BaiBai-Tools" target="_blank" rel="noopener noreferrer">ST-BaiBai-Tools</a>）</strong>（原作者：柏柏）进行个人二次修改与 TauriTavern 适配。仅限个人学习与自用，不对外分发或商用，原版版权与致谢归属原作者。
-    </section>
-
-    <section class="card">
-      <h2>构建与入口信息</h2>
-      <div class="meta-grid">
-        <div class="meta-item">
-          <span class="meta-label">Manifest 入口</span>
-          <span><code>__PREVIEW_MANIFEST_JS__</code></span>
-        </div>
-        <div class="meta-item">
-          <span class="meta-label">构建产物</span>
-          <span><code>bundle/index.js</code>（__PREVIEW_DIST_JS_SIZE__） / <code>bundle/index.css</code>（__PREVIEW_DIST_CSS_SIZE__）</span>
-        </div>
-        <div class="meta-item">
-          <span class="meta-label">运行环境</span>
-          <span>TauriTavern / SillyTavern 桌面端与移动端</span>
-        </div>
-        <div class="meta-item">
-          <span class="meta-label">页面用途</span>
-          <span>纯静态发布信息预览（不参与插件构建）</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>最近更新（CHANGELOG.md）</h2>
-      <pre class="changelog">__PREVIEW_CHANGELOG__</pre>
-    </section>
-
-    <p class="footer">在酒馆中请通过仓库根目录 manifest.json + bundle/ 加载本扩展</p>
+    </details>
   </main>
+
+  <script>
+    (() => {
+      // 4 组联动情景曲目数据
+      const SCENES = [
+        {
+          badge: '当前配乐：《发如雪》周杰伦 · 古风初雪',
+          fx: 'snow',
+          aura: '154, 192, 238',
+          coverGrad: 'linear-gradient(135deg, #6e8cb8 0%, #243046 100%)',
+          lyrics: [
+            { time: '01:14', progress: 34, text: '狼牙月，伊人憔悴，我举杯，饮尽了风雪' },
+            { time: '01:22', progress: 42, text: '是谁打翻前世柜，惹尘埃是非' },
+            { time: '01:29', progress: 51, text: '你发如雪，凄美了离别，我焚香感动了谁' },
+            { time: '01:37', progress: 60, text: '邀明月，让回忆皎洁，爱在月光下完美' },
+            { time: '01:45', progress: 68, text: '你发如雪，纷飞了眼泪，我等待苍老了谁' },
+          ],
+        },
+        {
+          badge: '当前配乐：《雨天》孙燕姿 · 雨夜思念',
+          fx: 'rain',
+          aura: '126, 168, 224',
+          coverGrad: 'linear-gradient(135deg, #4b698c 0%, #182334 100%)',
+          lyrics: [
+            { time: '01:28', progress: 38, text: '站在十字路的交点，该怎么走，我却只想回头' },
+            { time: '01:36', progress: 47, text: '你能体谅，我有雨天，偶尔胆怯你都了解' },
+            { time: '01:44', progress: 56, text: '过去那些，大雨落下的瞬间，我突然发现' },
+            { time: '01:52', progress: 65, text: '谁能体谅，我的雨天，所以情愿回你身边' },
+          ],
+        },
+        {
+          badge: '当前配乐：《阴天》莫文蔚 · 微醺酒吧',
+          fx: 'embers',
+          aura: '222, 162, 108',
+          coverGrad: 'linear-gradient(135deg, #b87948 0%, #2f1f19 100%)',
+          lyrics: [
+            { time: '00:54', progress: 26, text: '阴天，在不开灯的房间，当所有思绪都一点一点沉淀' },
+            { time: '01:03', progress: 35, text: '爱情究竟是精神鸦片，还是世纪末的无聊消遣' },
+            { time: '01:12', progress: 44, text: '香烟氲成一滩光圈，和他的照片就摆在手边' },
+            { time: '01:21', progress: 53, text: '傻傻两个人，笑得多甜' },
+          ],
+        },
+        {
+          badge: '当前配乐：《晴天》周杰伦 · 晚风落樱',
+          fx: 'petals',
+          aura: '226, 156, 178',
+          coverGrad: 'linear-gradient(135deg, #d993ab 0%, #414969 100%)',
+          lyrics: [
+            { time: '01:18', progress: 36, text: '故事的小黄花，从出生那年就飘着' },
+            { time: '01:26', progress: 45, text: '童年的荡秋千，随记忆一直晃到现在' },
+            { time: '01:35', progress: 55, text: '吹着前奏望着天空，我想起花瓣试着掉落' },
+            { time: '01:44', progress: 64, text: '从前从前，有个人爱你很久，但偏偏风渐渐把距离吹得好远' },
+          ],
+        },
+      ];
+
+      const FX_LABELS = {
+        snow: '初雪落絮',
+        rain: '细雨微澜',
+        petals: '落花微尘',
+        fireflies: '星尘萤火',
+        embers: '暖烬浮光',
+        mist: '声波雾霭',
+        off: '已关闭',
+      };
+
+      const SCHEME_LABELS = {
+        vision: '方案一 · 凝霜',
+        editorial: '方案二 · 书签',
+        acoustic: '方案三 · 弦线',
+        aura: '方案四 · 拾色',
+      };
+
+      const stageViewport = document.getElementById('stageViewport');
+      const playerAnchor = document.getElementById('playerAnchor');
+      const ambientBar = document.getElementById('ambientBar');
+      const barLyricText = document.getElementById('barLyricText');
+      const barProgressFill = document.getElementById('barProgressFill');
+      const microTimecode = document.getElementById('microTimecode');
+      const microCover = document.getElementById('microCover');
+      const activeSceneBadge = document.getElementById('activeSceneBadge');
+      const snapGuideX = document.getElementById('snapGuideX');
+      const fxCanvas = document.getElementById('fxCanvas');
+      const perfReadout = document.getElementById('perfReadout');
+
+      const mainOpacitySlider = document.getElementById('mainOpacitySlider');
+      const popOpacitySlider = document.getElementById('popOpacitySlider');
+      const opacityReadout = document.getElementById('opacityReadout');
+      const popOpacityVal = document.getElementById('popOpacityVal');
+      const fxNameReadout = document.getElementById('fxNameReadout');
+      const schemeCodeLabel = document.getElementById('schemeCodeLabel');
+
+      let currentScheme = 'vision';
+      let currentFx = 'snow';
+      let currentDensity = 'subtle'; // subtle | rich
+      let currentSceneIdx = 0;
+      let currentLyricIdx = 0;
+      let isPlaying = true;
+      let pos = { x: null, y: 50 };
+
+      // 定位与居中归位
+      function centerPlayerBar(yPos = 50) {
+        const stageRect = stageViewport.getBoundingClientRect();
+        const barRect = ambientBar.getBoundingClientRect();
+        const x = Math.max(8, (stageRect.width - barRect.width) / 2);
+        pos = { x, y: yPos };
+        playerAnchor.style.left = `${Math.round(pos.x)}px`;
+        playerAnchor.style.top = `${Math.round(pos.y)}px`;
+        playerAnchor.style.transform = 'none';
+      }
+
+      // 独立毛玻璃透明度算法：底壳可降至 8% 极薄空气态，边框与阴影按比例柔化，但文字依然清晰不发虚
+      function applyGlassOpacity(percent) {
+        const pct = Math.max(8, Math.min(92, Number(percent) || 46));
+        const alpha = (pct / 100).toFixed(2);
+        const blurPx = Math.round(4 + (pct / 100) * 20);
+        const borderAlpha = (0.05 + (pct / 100) * 0.24).toFixed(3);
+        const shadowAlpha = (0.04 + (pct / 100) * 0.34).toFixed(3);
+
+        playerAnchor.style.setProperty('--bar-alpha', alpha);
+        playerAnchor.style.setProperty('--bar-blur', `${blurPx}px`);
+        playerAnchor.style.setProperty('--bar-border-alpha', borderAlpha);
+        playerAnchor.style.setProperty('--bar-shadow-alpha', shadowAlpha);
+
+        mainOpacitySlider.value = String(pct);
+        popOpacitySlider.value = String(pct);
+        opacityReadout.textContent = `${pct}%`;
+        popOpacityVal.textContent = `${pct}%`;
+      }
+
+      function setScheme(scheme) {
+        currentScheme = scheme;
+        playerAnchor.dataset.scheme = scheme;
+        ambientBar.dataset.scheme = scheme;
+        schemeCodeLabel.textContent = SCHEME_LABELS[scheme] || scheme;
+
+        document.querySelectorAll('[data-scheme-btn]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.schemeBtn === scheme);
+        });
+        document.querySelectorAll('[data-gallery-pick]').forEach((card) => {
+          card.classList.toggle('is-selected', card.dataset.galleryPick === scheme);
+        });
+        requestAnimationFrame(() => {
+          clampPlayerWithinStage();
+          resizeFxCanvas();
+        });
+      }
+
+      function setFx(fx) {
+        currentFx = fx;
+        playerAnchor.dataset.fx = fx;
+        fxNameReadout.textContent = FX_LABELS[fx] || fx;
+
+        document.querySelectorAll('[data-fx-btn]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.fxBtn === fx);
+        });
+        document.querySelectorAll('[data-quick-fx]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.quickFx === fx);
+        });
+        rebuildParticles();
+      }
+
+      function applyScene(idx, { switchFx = true } = {}) {
+        currentSceneIdx = idx % SCENES.length;
+        currentLyricIdx = 0;
+        const scene = SCENES[currentSceneIdx];
+        activeSceneBadge.textContent = scene.badge;
+        playerAnchor.style.setProperty('--aura-rgb', scene.aura);
+        microCover.style.backgroundImage = scene.coverGrad;
+
+        document.querySelectorAll('[data-scene-idx]').forEach((btn) => {
+          btn.classList.toggle('is-active', Number(btn.dataset.sceneIdx) === currentSceneIdx);
+        });
+
+        if (switchFx) {
+          setFx(scene.fx);
+        }
+        renderCurrentLyric(false);
+      }
+
+      function renderCurrentLyric(animate = true) {
+        const scene = SCENES[currentSceneIdx];
+        const item = scene.lyrics[currentLyricIdx % scene.lyrics.length];
+        if (!item) return;
+
+        microTimecode.textContent = item.time;
+        barProgressFill.style.width = `${item.progress}%`;
+
+        if (!animate) {
+          barLyricText.textContent = item.text;
+          return;
+        }
+        barLyricText.classList.add('is-switching');
+        setTimeout(() => {
+          barLyricText.textContent = item.text;
+          barLyricText.classList.remove('is-switching');
+        }, 170);
+      }
+
+      // 歌词自动轮播模拟
+      setInterval(() => {
+        if (!isPlaying || document.hidden) return;
+        const scene = SCENES[currentSceneIdx];
+        currentLyricIdx = (currentLyricIdx + 1) % scene.lyrics.length;
+        renderCurrentLyric(true);
+      }, 3400);
+
+      // 自由拖拽 + 水平中线柔和磁吸
+      function clampPlayerWithinStage() {
+        const stageRect = stageViewport.getBoundingClientRect();
+        const barRect = ambientBar.getBoundingClientRect();
+        if (pos.x === null) {
+          centerPlayerBar(50);
+          return;
+        }
+        const maxX = Math.max(6, stageRect.width - barRect.width - 6);
+        const maxY = Math.max(6, stageRect.height - barRect.height - 20);
+        pos.x = Math.max(6, Math.min(maxX, pos.x));
+        pos.y = Math.max(6, Math.min(maxY, pos.y));
+        playerAnchor.style.left = `${Math.round(pos.x)}px`;
+        playerAnchor.style.top = `${Math.round(pos.y)}px`;
+      }
+
+      (() => {
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let originX = 0;
+        let originY = 0;
+
+        ambientBar.addEventListener('pointerdown', (e) => {
+          if (e.button !== undefined && e.button !== 0) return;
+          if (e.target.closest('button, input')) return;
+          dragging = true;
+          startX = e.clientX;
+          startY = e.clientY;
+          originX = pos.x ?? 0;
+          originY = pos.y ?? 50;
+          ambientBar.setPointerCapture?.(e.pointerId);
+        });
+
+        ambientBar.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const stageRect = stageViewport.getBoundingClientRect();
+          const barRect = ambientBar.getBoundingClientRect();
+          const maxX = Math.max(6, stageRect.width - barRect.width - 6);
+          const maxY = Math.max(6, stageRect.height - barRect.height - 20);
+
+          let nextX = Math.max(6, Math.min(maxX, originX + (e.clientX - startX)));
+          const nextY = Math.max(6, Math.min(maxY, originY + (e.clientY - startY)));
+
+          const centerX = (stageRect.width - barRect.width) / 2;
+          if (Math.abs(nextX - centerX) < 9) {
+            nextX = centerX;
+            snapGuideX.classList.add('is-visible');
+          } else {
+            snapGuideX.classList.remove('is-visible');
+          }
+
+          pos = { x: nextX, y: nextY };
+          playerAnchor.style.left = `${Math.round(nextX)}px`;
+          playerAnchor.style.top = `${Math.round(nextY)}px`;
+        });
+
+        const endDrag = (e) => {
+          if (!dragging) return;
+          dragging = false;
+          snapGuideX.classList.remove('is-visible');
+          ambientBar.releasePointerCapture?.(e.pointerId);
+        };
+
+        ambientBar.addEventListener('pointerup', endDrag);
+        ambientBar.addEventListener('pointercancel', endDrag);
+      })();
+
+      // =========================================================================
+      // 超轻量条下渐隐微粒子引擎（仅渲染 ~336×56 极小区域，固定对象池零 GC，30fps 帧率上限）
+      // =========================================================================
+      const ctx = fxCanvas.getContext('2d');
+      let cw = 336;
+      let ch = 56;
+      let particles = [];
+      let ripples = [];
+      let lastFrameTime = 0;
+
+      function resizeFxCanvas() {
+        const rect = fxCanvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cw = Math.max(180, Math.round(rect.width || 328));
+        ch = Math.max(44, Math.round(rect.height || 56));
+        fxCanvas.width = cw * dpr;
+        fxCanvas.height = ch * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        updatePerfLabel();
+      }
+
+      function getTargetParticleCount() {
+        if (currentFx === 'off' || currentFx === 'mist') return 0;
+        const mult = currentDensity === 'rich' ? 1.55 : 1;
+        if (currentFx === 'rain') return Math.round(18 * mult);
+        if (currentFx === 'snow') return Math.round(15 * mult);
+        if (currentFx === 'petals') return Math.round(11 * mult);
+        if (currentFx === 'fireflies') return Math.round(13 * mult);
+        if (currentFx === 'embers') return Math.round(14 * mult);
+        return 0;
+      }
+
+      function spawnParticle(p, randomY = false) {
+        p.x = 8 + Math.random() * Math.max(40, cw - 16);
+        p.y = randomY ? Math.random() * ch : -4 - Math.random() * 10;
+        p.phase = Math.random() * Math.PI * 2;
+        p.alpha = 0.42 + Math.random() * 0.5;
+
+        if (currentFx === 'snow') {
+          p.r = 1.15 + Math.random() * 1.9;
+          p.vy = 0.34 + Math.random() * 0.48;
+          p.vx = (Math.random() - 0.5) * 0.25;
+          p.sway = 0.22 + Math.random() * 0.32;
+        } else if (currentFx === 'rain') {
+          p.len = 7 + Math.random() * 8;
+          p.vy = 2.1 + Math.random() * 1.5;
+          p.vx = -0.38 - Math.random() * 0.22;
+          p.alpha = 0.24 + Math.random() * 0.34;
+        } else if (currentFx === 'petals') {
+          p.r = 2.1 + Math.random() * 1.8;
+          p.vy = 0.36 + Math.random() * 0.42;
+          p.vx = 0.2 + Math.random() * 0.32;
+          p.rot = Math.random() * Math.PI * 2;
+          p.vrot = (Math.random() - 0.5) * 0.045;
+        } else if (currentFx === 'fireflies') {
+          p.y = 4 + Math.random() * (ch - 14);
+          p.r = 1.1 + Math.random() * 1.4;
+          p.vx = (Math.random() - 0.5) * 0.22;
+          p.vy = (Math.random() - 0.45) * 0.18;
+        } else if (currentFx === 'embers') {
+          p.r = 1.0 + Math.random() * 1.5;
+          p.vy = 0.32 + Math.random() * 0.46;
+          p.vx = (Math.random() - 0.35) * 0.35;
+        }
+        return p;
+      }
+
+      function rebuildParticles() {
+        const count = getTargetParticleCount();
+        particles = Array.from({ length: count }, () => spawnParticle({}, true));
+        ripples = [];
+        ctx.clearRect(0, 0, cw, ch);
+        updatePerfLabel();
+      }
+
+      function updatePerfLabel() {
+        const count = getTargetParticleCount();
+        const modeNote = currentFx === 'off'
+          ? '微特效已关闭 · 0 开销'
+          : currentFx === 'mist'
+            ? `纯 CSS 合成层雾霭 · 0 粒子`
+            : `局部画布 ${cw}×${ch}px · ${count} 粒子 · 30fps 节流`;
+        perfReadout.textContent = modeNote;
+      }
+
+      function drawParticles(now) {
+        requestAnimationFrame(drawParticles);
+        if (document.hidden || !isPlaying || currentFx === 'off' || currentFx === 'mist') {
+          if (currentFx === 'off' || currentFx === 'mist') {
+            ctx.clearRect(0, 0, cw, ch);
+          }
+          return;
+        }
+        // 严格节流在 ~30fps（32ms 间隔），省电且丝滑不抢主线程
+        if (now - lastFrameTime < 32) return;
+        lastFrameTime = now;
+
+        ctx.clearRect(0, 0, cw, ch);
+        const isLightPaper = stageViewport.dataset.backdrop === 'paper';
+
+        if (currentFx === 'snow') {
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.phase += 0.035;
+            p.y += p.vy;
+            p.x += p.vx + Math.sin(p.phase) * p.sway;
+            if (p.y > ch || p.x < 2 || p.x > cw - 2) {
+              spawnParticle(p, false);
+            }
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.6);
+            const snowRgb = isLightPaper ? '125, 148, 182' : '236, 244, 255';
+            g.addColorStop(0, `rgba(${snowRgb}, ${p.alpha})`);
+            g.addColorStop(1, `rgba(${snowRgb}, 0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 1.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (currentFx === 'rain') {
+          const rainRgb = isLightPaper ? '96, 128, 172' : '186, 214, 255';
+          ctx.lineWidth = 1;
+          ctx.lineCap = 'round';
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            if (p.y < 3 && Math.random() < 0.08 && ripples.length < 4) {
+              ripples.push({ x: p.x, r: 1, alpha: 0.42 });
+            }
+            if (p.y > ch + 6 || p.x < 0) {
+              spawnParticle(p, false);
+            }
+            ctx.strokeStyle = `rgba(${rainRgb}, ${p.alpha})`;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x + p.vx * 2.1, p.y + p.len);
+            ctx.stroke();
+          }
+          // 横条下沿极细微水晕涟漪
+          for (let j = ripples.length - 1; j >= 0; j--) {
+            const rp = ripples[j];
+            rp.r += 0.42;
+            rp.alpha -= 0.028;
+            if (rp.alpha <= 0) {
+              ripples.splice(j, 1);
+              continue;
+            }
+            ctx.strokeStyle = `rgba(${rainRgb}, ${rp.alpha})`;
+            ctx.beginPath();
+            ctx.ellipse(rp.x, 1.5, rp.r * 1.9, rp.r * 0.55, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else if (currentFx === 'petals') {
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.phase += 0.04;
+            p.rot += p.vrot;
+            p.y += p.vy;
+            p.x += p.vx + Math.sin(p.phase) * 0.28;
+            if (p.y > ch || p.x > cw - 2) {
+              spawnParticle(p, false);
+            }
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            const petalColor = isLightPaper
+              ? `rgba(210, 122, 148, ${p.alpha * 0.85})`
+              : `rgba(246, 194, 210, ${p.alpha * 0.85})`;
+            ctx.fillStyle = petalColor;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, p.r * 1.25, p.r * 0.62, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        } else if (currentFx === 'fireflies') {
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.phase += 0.05;
+            p.x += p.vx + Math.cos(p.phase * 0.7) * 0.14;
+            p.y += p.vy + Math.sin(p.phase) * 0.12;
+            if (p.x < 6 || p.x > cw - 6 || p.y < 2 || p.y > ch - 4) {
+              spawnParticle(p, true);
+            }
+            const glowAlpha = (0.22 + (Math.sin(p.phase) * 0.5 + 0.5) * 0.68) * p.alpha;
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.8);
+            const fireRgb = isLightPaper ? '196, 138, 44' : '248, 220, 145';
+            g.addColorStop(0, `rgba(${fireRgb}, ${glowAlpha})`);
+            g.addColorStop(1, `rgba(${fireRgb}, 0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 2.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (currentFx === 'embers') {
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.phase += 0.045;
+            p.y += p.vy;
+            p.x += p.vx + Math.sin(p.phase) * 0.22;
+            if (p.y > ch || p.x < 4 || p.x > cw - 4) {
+              spawnParticle(p, false);
+            }
+            const flicker = (0.55 + Math.sin(p.phase * 1.7) * 0.35) * p.alpha;
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.3);
+            g.addColorStop(0, `rgba(255, 196, 128, ${flicker})`);
+            g.addColorStop(0.5, `rgba(226, 122, 64, ${flicker * 0.6})`);
+            g.addColorStop(1, 'rgba(226, 122, 64, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 2.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // 事件绑定
+      document.querySelectorAll('[data-scheme-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => setScheme(btn.dataset.schemeBtn));
+      });
+
+      document.querySelectorAll('[data-gallery-pick]').forEach((tile) => {
+        tile.addEventListener('click', () => {
+          setScheme(tile.dataset.galleryPick);
+          document.getElementById('workbench').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+
+      document.querySelectorAll('[data-fx-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => setFx(btn.dataset.fxBtn));
+      });
+
+      document.querySelectorAll('[data-quick-fx]').forEach((btn) => {
+        btn.addEventListener('click', () => setFx(btn.dataset.quickFx));
+      });
+
+      document.querySelectorAll('[data-density-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentDensity = btn.dataset.densityBtn;
+          document.querySelectorAll('[data-density-btn]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+          });
+          rebuildParticles();
+        });
+      });
+
+      document.querySelectorAll('[data-backdrop-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stageViewport.dataset.backdrop = btn.dataset.backdropBtn;
+          document.querySelectorAll('[data-backdrop-btn]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+          });
+        });
+      });
+
+      document.querySelectorAll('[data-viewport-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stageViewport.classList.toggle('is-mobile', btn.dataset.viewportBtn === 'mobile');
+          document.querySelectorAll('[data-viewport-btn]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+          });
+          setTimeout(() => {
+            centerPlayerBar(pos.y ?? 50);
+            resizeFxCanvas();
+          }, 270);
+        });
+      });
+
+      document.querySelectorAll('[data-scene-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyScene(Number(btn.dataset.sceneIdx), { switchFx: true });
+        });
+      });
+
+      mainOpacitySlider.addEventListener('input', (e) => applyGlassOpacity(e.target.value));
+      popOpacitySlider.addEventListener('input', (e) => applyGlassOpacity(e.target.value));
+
+      document.getElementById('chkAutoDim').addEventListener('change', (e) => {
+        playerAnchor.classList.toggle('is-auto-dim', e.target.checked);
+      });
+
+      document.getElementById('btnBarPlay').addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        playerAnchor.classList.toggle('is-playing', isPlaying);
+        document.getElementById('iconPlayPause').innerHTML = isPlaying
+          ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+          : '<path d="M8 5v14l11-7z"/>';
+      });
+
+      document.getElementById('btnBarNext').addEventListener('click', () => {
+        applyScene((currentSceneIdx + 1) % SCENES.length, { switchFx: true });
+      });
+
+      document.getElementById('btnBarTune').addEventListener('click', (e) => {
+        e.stopPropagation();
+        playerAnchor.classList.toggle('is-popover-open');
+      });
+
+      document.getElementById('btnPopClose').addEventListener('click', () => {
+        playerAnchor.classList.remove('is-popover-open');
+      });
+
+      document.addEventListener('pointerdown', (e) => {
+        if (!playerAnchor.contains(e.target)) {
+          playerAnchor.classList.remove('is-popover-open');
+        }
+      });
+
+      document.getElementById('btnResetCenter').addEventListener('click', () => {
+        centerPlayerBar(50);
+      });
+
+      window.addEventListener('resize', () => {
+        clampPlayerWithinStage();
+        resizeFxCanvas();
+      });
+
+      // 初始化
+      applyGlassOpacity(46);
+      applyScene(0, { switchFx: true });
+      requestAnimationFrame(() => {
+        centerPlayerBar(50);
+        resizeFxCanvas();
+        rebuildParticles();
+        requestAnimationFrame(drawParticles);
+      });
+    })();
+  </script>
 </body>
 </html>

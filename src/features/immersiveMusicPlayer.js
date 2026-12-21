@@ -1,19 +1,26 @@
-// 声临其境（沉浸听歌）— 4 形态悬浮播放器、音频引擎与歌词/搜歌/歌单抽屉
+// 声临其境（沉浸听歌）— 5 形态悬浮播放器、音频引擎与歌词/搜歌/歌单抽屉
 // 形态：
-// 1. pill   （迷你胶囊）：旋转小封面 + 歌名/当前句滚动 + 极简控键
-// 2. vinyl  （灵动唱片）：黑胶唱片圆盘 + SVG 进度环，轻点展开/控播，手机看文零遮挡
-// 3. lyrics （悬浮歌词）：网易云风双行同步歌词条，悬停/轻点显出极简控制条
-// 4. full   （完整面板）：封面、进度条、音量、循环模式、可点击跳转滚动歌词、融入档位快切、搜歌/剧情找歌/网易云歌单/我的歌单抽屉
+// 1. pill    （迷你胶囊）：旋转小封面 + 歌名/当前句滚动 + 极简控键
+// 2. vinyl   （灵动唱片）：黑胶唱片圆盘 + SVG 进度环，轻点展开/控播，手机看文零遮挡
+// 3. lyrics  （悬浮歌词）：网易云风双行同步歌词条，悬停/轻点显出极简控制条
+// 4. ambient （情景微条）：27~30px 极窄单行毛玻璃横条（4 款高级子风格 + 独立底壳调透 + 条下 56px 渐隐雨雪落花萤火微特效）
+// 5. full    （完整面板）：封面、进度条、音量、循环模式、可点击跳转滚动歌词、融入档位快切、搜歌/剧情找歌/网易云歌单/我的歌单抽屉
 //
-// 关闭总开关时调用 destroy()：立刻停播释放音频、移除全部 DOM/样式/事件监听，做到零残余。
+// 关闭总开关时调用 destroy()：立刻停播释放音频、停止动画帧并移除全部 DOM/样式/事件监听，做到零残余。
 import {
+    IMMERSIVE_MUSIC_AMBIENT_FX_META,
+    IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_LEVEL_META,
+    clampAmbientOpacity,
     clampVolume,
     findActiveLyricIndex,
     formatDurationSeconds,
     getLyricSnippetForPrompt,
     isLikelyInstrumentalTrack,
     mergeTracksDedupe,
+    normalizeAmbientDensity,
+    normalizeAmbientFxMode,
+    normalizeAmbientStyle,
     normalizeImmersionLevel,
     normalizeLyricMode,
     normalizePlayMode,
@@ -22,6 +29,7 @@ import {
     normalizeVocalPreference,
     parseLrcLyrics,
     rankStorySearchResults,
+    resolveAmbientEffect,
 } from './immersiveMusicCore.js';
 import {
     fetchNeteaseUserPlaylists,
@@ -284,7 +292,408 @@ function injectPlayerStyles() {
     white-space: nowrap;
 }
 
-/* 4. 完整音乐面板态 */
+/* 4. 情景微条态（Ambient Micro-Bar：4 款子风格 + 独立底壳调透 + 条下 56px 渐隐微特效） */
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap {
+    position: relative;
+    --bbt-amb-alpha: 0.46;
+    --bbt-amb-blur: 14px;
+    --bbt-amb-border-alpha: 0.16;
+    --bbt-amb-shadow-alpha: 0.22;
+    --bbt-amb-aura: 154, 192, 238;
+    --bbt-amb-glass-base: 18, 21, 29;
+    --bbt-amb-ink: rgba(244, 246, 252, 0.95);
+    --bbt-amb-sub: rgba(200, 208, 224, 0.7);
+    --bbt-amb-hairline: 255, 255, 255;
+    --bbt-amb-text-shadow: 0 1px 8px rgba(0, 0, 0, 0.52);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-light-host {
+    --bbt-amb-glass-base: 248, 244, 236;
+    --bbt-amb-ink: rgba(34, 30, 24, 0.94);
+    --bbt-amb-sub: rgba(78, 70, 58, 0.74);
+    --bbt-amb-hairline: 60, 50, 38;
+    --bbt-amb-text-shadow: 0 1px 6px rgba(255, 255, 255, 0.78);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 29px;
+    width: min(342px, calc(100vw - 22px));
+    padding: 0 8px 0 11px;
+    cursor: grab;
+    touch-action: none;
+    transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar:active {
+    cursor: grabbing;
+}
+/* 子风格 1：凝霜浮光 (vision) */
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] {
+    border-radius: 999px;
+    background: rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha));
+    backdrop-filter: blur(var(--bbt-amb-blur)) saturate(165%);
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur)) saturate(165%);
+    border: 1px solid rgba(var(--bbt-amb-hairline), var(--bbt-amb-border-alpha));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, calc(var(--bbt-amb-border-alpha) * 1.15)),
+        0 8px 24px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] .bbt-im-amb-prog-track {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: -0.5px;
+    height: 1.5px;
+    border-radius: 999px;
+    background: rgba(var(--bbt-amb-hairline), 0.08);
+    overflow: hidden;
+    pointer-events: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] .bbt-im-amb-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, transparent, rgba(var(--bbt-amb-aura), 0.95));
+    border-radius: 999px;
+    transition: width 0.28s linear;
+}
+/* 子风格 2：留白书签 (editorial 无界羽化) */
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] {
+    width: min(358px, calc(100vw - 20px));
+    height: 27px;
+    border-radius: 0;
+    padding: 0 20px;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 16%,
+        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 84%,
+        transparent 100%
+    );
+    backdrop-filter: blur(var(--bbt-amb-blur));
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur));
+    border-top: 1px solid transparent;
+    border-bottom: 1px solid transparent;
+    border-image: linear-gradient(
+        90deg,
+        transparent 2%,
+        rgba(var(--bbt-amb-hairline), var(--bbt-amb-border-alpha)) 24%,
+        rgba(var(--bbt-amb-hairline), var(--bbt-amb-border-alpha)) 76%,
+        transparent 98%
+    ) 1;
+    box-shadow: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-lyric {
+    font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+    letter-spacing: 0.035em;
+    text-align: center;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-prog-track {
+    position: absolute;
+    left: 18%;
+    right: 18%;
+    bottom: -1px;
+    height: 1px;
+    background: transparent;
+    overflow: hidden;
+    pointer-events: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, transparent, rgba(212, 163, 115, 0.88), transparent);
+    transition: width 0.28s linear;
+}
+/* 子风格 3：黑金弦线 (acoustic 声学标尺) */
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] {
+    height: 28px;
+    border-radius: 6px;
+    padding: 0 7px 0 10px;
+    background: rgba(var(--bbt-amb-glass-base), calc(var(--bbt-amb-alpha) * 1.08));
+    backdrop-filter: blur(var(--bbt-amb-blur)) contrast(104%);
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur)) contrast(104%);
+    border: 1px solid rgba(212, 163, 115, calc(var(--bbt-amb-border-alpha) * 1.38));
+    box-shadow:
+        inset 0 1px 0 rgba(238, 209, 175, calc(var(--bbt-amb-border-alpha) * 0.65)),
+        0 10px 26px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] .bbt-im-amb-prog-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 1.5px;
+    background: rgba(212, 163, 115, 0.1);
+    overflow: hidden;
+    border-radius: 6px 6px 0 0;
+    pointer-events: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] .bbt-im-amb-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, rgba(212, 163, 115, 0.35), #e5bc8a);
+    transition: width 0.28s linear;
+}
+/* 子风格 4：流光拾色 (aura 封面/情景晕染) */
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] {
+    height: 30px;
+    border-radius: 10px;
+    padding: 0 7px 0 6px;
+    background: linear-gradient(
+        105deg,
+        rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.44)) 0%,
+        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 48%,
+        rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.24)) 100%
+    );
+    backdrop-filter: blur(calc(var(--bbt-amb-blur) * 1.15)) saturate(180%);
+    -webkit-backdrop-filter: blur(calc(var(--bbt-amb-blur) * 1.15)) saturate(180%);
+    border: 1px solid rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-border-alpha) * 1.45));
+    box-shadow:
+        0 8px 26px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha)),
+        0 2px 14px rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.22));
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] .bbt-im-amb-prog-track {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 0;
+    height: 1.5px;
+    background: rgba(var(--bbt-amb-hairline), 0.08);
+    overflow: hidden;
+    pointer-events: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] .bbt-im-amb-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: rgba(var(--bbt-amb-aura), 0.92);
+    transition: width 0.28s linear;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 11px;
+    width: 11px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-eq span {
+    width: 2px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(var(--bbt-amb-aura), 0.92);
+    transition: height 0.18s ease;
+}
+#${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span:nth-child(1) {
+    animation: bbtImAmbEq 0.95s ease-in-out infinite;
+}
+#${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span:nth-child(2) {
+    animation: bbtImAmbEq 0.76s ease-in-out 0.18s infinite;
+}
+#${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span:nth-child(3) {
+    animation: bbtImAmbEq 1.05s ease-in-out 0.34s infinite;
+}
+@keyframes bbtImAmbEq {
+    0%, 100% { height: 3px; opacity: 0.55; }
+    50% { height: 11px; opacity: 1; }
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-time {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    color: var(--bbt-amb-sub);
+    padding-right: 6px;
+    border-right: 1px solid rgba(var(--bbt-amb-hairline), 0.15);
+    line-height: 1;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-cover {
+    width: 19px;
+    height: 19px;
+    border-radius: 5px;
+    object-fit: cover;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    flex-shrink: 0;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lyric-vp {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lyric {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--bbt-amb-ink);
+    text-shadow: var(--bbt-amb-text-shadow);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 27px;
+    padding: 0 4px;
+    transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lyric.is-switching {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    flex-shrink: 0;
+    opacity: 0.88;
+    transition: opacity 0.2s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-auto-dim:not(:hover):not(.is-popover-open) .bbt-im-amb-acts {
+    opacity: 0.25;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--bbt-amb-ink);
+    width: 21px;
+    height: 21px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    font-size: 10px;
+    opacity: 0.84;
+    transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-btn:hover {
+    opacity: 1;
+    background: rgba(var(--bbt-amb-hairline), 0.12);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-btn:active {
+    transform: scale(0.92);
+}
+/* 条下 56px 渐隐微特效裙摆：严格局部渲染且完全点击穿透 */
+#${PLAYER_ROOT_ID} .bbt-im-amb-curtain {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    top: 100%;
+    height: 56px;
+    pointer-events: none;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.96) 0%,
+        rgba(0, 0, 0, 0.62) 45%,
+        rgba(0, 0, 0, 0.16) 78%,
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.96) 0%,
+        rgba(0, 0, 0, 0.62) 45%,
+        rgba(0, 0, 0, 0.16) 78%,
+        transparent 100%
+    );
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-mist {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+    background:
+        radial-gradient(60% 90% at 32% 0%, rgba(var(--bbt-amb-aura), 0.35), transparent 72%),
+        radial-gradient(55% 85% at 70% 0%, rgba(255, 255, 255, 0.16), transparent 68%);
+    transform-origin: top center;
+}
+#${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-wrap[data-amb-fx="mist"] .bbt-im-amb-mist {
+    opacity: 1;
+    animation: bbtImAmbMist 4.6s ease-in-out infinite;
+}
+@keyframes bbtImAmbMist {
+    0%, 100% { transform: scaleY(0.78) translate3d(-2%, 0, 0); opacity: 0.62; }
+    50% { transform: scaleY(1.05) translate3d(2%, 0, 0); opacity: 0.95; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span,
+    #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-wrap[data-amb-fx="mist"] .bbt-im-amb-mist {
+        animation: none;
+    }
+}
+/* 微条内置迷你快调浮层（子风格 / 毛玻璃浓度 / 情景微特效一键调，近底边自动向上翻转） */
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    width: 244px;
+    padding: 10px 11px;
+    border-radius: 12px;
+    background: rgba(18, 20, 28, 0.92);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.44);
+    color: #eef0f6;
+    font-size: 11px;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 30;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop.is-flip-up {
+    top: auto;
+    bottom: calc(100% + 8px);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-popover-open .bbt-im-amb-pop {
+    display: flex;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-grid4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.05);
+    color: #cfd4e2;
+    font-size: 10.5px;
+    padding: 3px 4px;
+    border-radius: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    text-align: center;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip.is-active {
+    background: rgba(217, 154, 108, 0.28);
+    border-color: rgba(217, 154, 108, 0.72);
+    color: #fff;
+    font-weight: 600;
+}
+
+/* 5. 完整音乐面板态 */
 #${PLAYER_ROOT_ID} .bbt-im-full {
     width: min(354px, calc(100vw - 20px));
     max-height: min(560px, calc(100vh - 36px));
@@ -581,6 +990,7 @@ function createImmersiveMusicPlayer({
     getSettings,
     saveSettings,
     onStateChange,
+    onAmbientSettingsChange,
     onRequestStorySearch,
     onOpenImportPlaylist,
     onOpenExportPlaylist,
@@ -606,6 +1016,7 @@ function createImmersiveMusicPlayer({
     let activeMoodLabel = '';
     let dragCleanup = null;
     let resizeHandler = null;
+    let docPointerDownHandler = null;
     let lastPos = { x: null, y: null };
     let lastLyricRenderKey = '';
     let pendingPlayCandidates = [];
@@ -614,6 +1025,17 @@ function createImmersiveMusicPlayer({
     let recentPlayedTitles = [];
     let pendingLyricPromises = new Map();
     let manualLyricScrollPauseUntil = 0;
+    let ambientPopoverOpen = false;
+    let ambientFxRafId = 0;
+    let ambientFxLastFrameAt = 0;
+    let ambientParticles = [];
+    let ambientRipples = [];
+    let ambientCanvasSize = { w: 334, h: 56 };
+    let ambientActiveFx = 'off';
+    let ambientIsLightHost = false;
+    let coverAuraCache = new Map();
+    let activeCoverAuraRgb = '';
+    let lyricSwitchTimer = null;
 
     function recordRecentTrackTitle(track) {
         const title = String(track?.title || '').trim();
@@ -742,10 +1164,20 @@ function createImmersiveMusicPlayer({
             const rect = root.getBoundingClientRect();
             const maxX = Math.max(8, window.innerWidth - rect.width - 8);
             const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-            lastPos.x = Math.max(8, Math.min(maxX, originLeft + dx));
-            lastPos.y = Math.max(8, Math.min(maxY, originTop + dy));
+            let nextX = Math.max(8, Math.min(maxX, originLeft + dx));
+            const nextY = Math.max(8, Math.min(maxY, originTop + dy));
+            // 情景微条靠近视口水平中线（±9px）时提供柔和居中轻磁吸，方便对齐聊天阅读栏中轴
+            if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+                const centerX = (window.innerWidth - rect.width) / 2;
+                if (Math.abs(nextX - centerX) < 9) {
+                    nextX = Math.max(8, Math.min(maxX, centerX));
+                }
+            }
+            lastPos.x = nextX;
+            lastPos.y = nextY;
             root.style.left = `${Math.round(lastPos.x)}px`;
             root.style.top = `${Math.round(lastPos.y)}px`;
+            syncAmbientPopoverFlip();
         };
 
         const onPointerUp = (e) => {
@@ -1098,17 +1530,406 @@ function createImmersiveMusicPlayer({
     function setSkinMode(nextMode) {
         const s = getSettings();
         s.immersiveMusicSkinMode = normalizeSkinMode(nextMode);
+        if (s.immersiveMusicSkinMode !== 'ambient') {
+            ambientPopoverOpen = false;
+            stopAmbientFxLoop();
+        }
         manualLyricScrollPauseUntil = 0;
         saveSettings?.();
+        onAmbientSettingsChange?.();
         render();
         clampPositionToViewport();
     }
 
     function cycleSkinMode() {
-        const order = ['pill', 'vinyl', 'lyrics', 'full'];
+        const order = ['pill', 'vinyl', 'lyrics', 'ambient', 'full'];
         const cur = normalizeSkinMode(getSettings().immersiveMusicSkinMode);
         const next = order[(order.indexOf(cur) + 1) % order.length];
         setSkinMode(next);
+    }
+
+    function detectIsLightHostTheme() {
+        if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
+            return false;
+        }
+        try {
+            const style = window.getComputedStyle(document.body);
+            const parseRgb = (str) => {
+                const m = String(str || '').match(/rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)/i);
+                return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            };
+            const lum = ([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b);
+            const tint = parseRgb(style.getPropertyValue('--SmartThemeBlurTintColor'));
+            if (tint) {
+                return lum(tint) > 165;
+            }
+            const bg = parseRgb(style.backgroundColor);
+            if (bg && (bg[0] + bg[1] + bg[2] > 0)) {
+                return lum(bg) > 165;
+            }
+            const fg = parseRgb(style.color);
+            if (fg) {
+                return lum(fg) < 95;
+            }
+        } catch {
+            // ignore
+        }
+        return false;
+    }
+
+    function tryExtractCoverAuraRgb(coverUrl) {
+        if (!coverUrl || coverUrl.startsWith('data:image/svg+xml')) {
+            activeCoverAuraRgb = '';
+            return;
+        }
+        if (coverAuraCache.has(coverUrl)) {
+            activeCoverAuraRgb = coverAuraCache.get(coverUrl) || '';
+            return;
+        }
+        if (typeof Image === 'undefined' || typeof document === 'undefined') {
+            return;
+        }
+        const targetTrackId = currentTrack?.id || '';
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+        img.onload = () => {
+            try {
+                const c = document.createElement('canvas');
+                c.width = 12;
+                c.height = 12;
+                const cctx = c.getContext('2d');
+                if (!cctx) return;
+                cctx.drawImage(img, 0, 0, 12, 12);
+                const data = cctx.getImageData(0, 0, 12, 12).data;
+                let rSum = 0;
+                let gSum = 0;
+                let bSum = 0;
+                let count = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                    if (data[i + 3] < 128) continue;
+                    rSum += data[i];
+                    gSum += data[i + 1];
+                    bSum += data[i + 2];
+                    count += 1;
+                }
+                if (count > 0) {
+                    // 适度提亮并柔和化，防止极暗封面抽取出死黑灰
+                    let r = Math.round(rSum / count);
+                    let g = Math.round(gSum / count);
+                    let b = Math.round(bSum / count);
+                    const avg = (r + g + b) / 3;
+                    if (avg < 95) {
+                        const lift = 95 - avg;
+                        r = Math.min(240, Math.round(r + lift * 0.85));
+                        g = Math.min(240, Math.round(g + lift * 0.85));
+                        b = Math.min(245, Math.round(b + lift * 0.9));
+                    }
+                    const rgbStr = `${r}, ${g}, ${b}`;
+                    coverAuraCache.set(coverUrl, rgbStr);
+                    if (currentTrack?.id === targetTrackId) {
+                        activeCoverAuraRgb = rgbStr;
+                        applyAmbientCssVariables();
+                    }
+                }
+            } catch {
+                // 跨域无 CORS 头图片静默回退情景主题色，绝不报错
+                coverAuraCache.set(coverUrl, '');
+            }
+        };
+        img.onerror = () => {
+            coverAuraCache.set(coverUrl, '');
+        };
+        img.src = coverUrl;
+    }
+
+    function syncAmbientPopoverFlip() {
+        if (!root || typeof window === 'undefined') return;
+        const pop = root.querySelector('.bbt-im-amb-pop');
+        if (!pop) return;
+        const rect = root.getBoundingClientRect();
+        pop.classList.toggle('is-flip-up', rect.bottom > window.innerHeight - 235);
+    }
+
+    function computeCurrentAmbientResolved() {
+        const s = getSettings();
+        const activeLine = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex]?.text || '' : '';
+        return resolveAmbientEffect({
+            fxMode: s.immersiveMusicAmbientFx,
+            moodLabel: activeMoodLabel,
+            trackTitle: currentTrack?.title || '',
+            lyricText: activeLine,
+        });
+    }
+
+    function applyAmbientCssVariables() {
+        if (!root) return;
+        const wrap = root.querySelector('.bbt-im-amb-wrap');
+        if (!wrap) return;
+        const s = getSettings();
+        const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
+        const blurPx = Math.round(4 + opacity * 20);
+        const borderAlpha = (0.05 + opacity * 0.24).toFixed(3);
+        const shadowAlpha = (0.04 + opacity * 0.34).toFixed(3);
+        const resolved = computeCurrentAmbientResolved();
+        const auraRgb = activeCoverAuraRgb || resolved.auraRgb;
+
+        wrap.style.setProperty('--bbt-amb-alpha', opacity.toFixed(2));
+        wrap.style.setProperty('--bbt-amb-blur', `${blurPx}px`);
+        wrap.style.setProperty('--bbt-amb-border-alpha', borderAlpha);
+        wrap.style.setProperty('--bbt-amb-shadow-alpha', shadowAlpha);
+        wrap.style.setProperty('--bbt-amb-aura', auraRgb);
+        wrap.classList.toggle('is-auto-dim', s.immersiveMusicAmbientAutoDim !== false);
+
+        if (wrap.dataset.ambFx !== resolved.fx) {
+            wrap.dataset.ambFx = resolved.fx;
+        }
+        if (ambientActiveFx !== resolved.fx) {
+            ambientActiveFx = resolved.fx;
+            rebuildAmbientParticles();
+        }
+        syncAmbientFxLoopState();
+    }
+
+    function getAmbientTargetParticleCount(fxName) {
+        if (!fxName || fxName === 'off' || fxName === 'mist') return 0;
+        if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+            return 0;
+        }
+        const density = normalizeAmbientDensity(getSettings()?.immersiveMusicAmbientDensity);
+        const mult = density === 'rich' ? 1.5 : 1;
+        if (fxName === 'rain') return Math.round(18 * mult);
+        if (fxName === 'snow') return Math.round(14 * mult);
+        if (fxName === 'petals') return Math.round(11 * mult);
+        if (fxName === 'fireflies') return Math.round(12 * mult);
+        if (fxName === 'embers') return Math.round(13 * mult);
+        return 0;
+    }
+
+    function spawnAmbientParticle(p, randomY = false) {
+        const cw = ambientCanvasSize.w;
+        const ch = ambientCanvasSize.h;
+        p.x = 8 + Math.random() * Math.max(40, cw - 16);
+        p.y = randomY ? Math.random() * ch : -4 - Math.random() * 10;
+        p.phase = Math.random() * Math.PI * 2;
+        p.alpha = 0.4 + Math.random() * 0.5;
+
+        if (ambientActiveFx === 'snow') {
+            p.r = 1.1 + Math.random() * 1.85;
+            p.vy = 0.34 + Math.random() * 0.46;
+            p.vx = (Math.random() - 0.5) * 0.24;
+            p.sway = 0.2 + Math.random() * 0.32;
+        } else if (ambientActiveFx === 'rain') {
+            p.len = 7 + Math.random() * 8;
+            p.vy = 2.1 + Math.random() * 1.45;
+            p.vx = -0.36 - Math.random() * 0.22;
+            p.alpha = 0.24 + Math.random() * 0.32;
+        } else if (ambientActiveFx === 'petals') {
+            p.r = 2.0 + Math.random() * 1.75;
+            p.vy = 0.35 + Math.random() * 0.4;
+            p.vx = 0.18 + Math.random() * 0.3;
+            p.rot = Math.random() * Math.PI * 2;
+            p.vrot = (Math.random() - 0.5) * 0.045;
+        } else if (ambientActiveFx === 'fireflies') {
+            p.y = 4 + Math.random() * Math.max(20, ch - 14);
+            p.r = 1.1 + Math.random() * 1.35;
+            p.vx = (Math.random() - 0.5) * 0.2;
+            p.vy = (Math.random() - 0.45) * 0.16;
+        } else if (ambientActiveFx === 'embers') {
+            p.r = 1.0 + Math.random() * 1.45;
+            p.vy = 0.32 + Math.random() * 0.44;
+            p.vx = (Math.random() - 0.35) * 0.34;
+        }
+        return p;
+    }
+
+    function resizeAmbientCanvas() {
+        if (!root) return;
+        const canvas = root.querySelector('.bbt-im-amb-canvas');
+        if (!canvas || !canvas.parentElement) return;
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 2);
+        const w = Math.max(180, Math.round(rect.width || 330));
+        const h = Math.max(44, Math.round(rect.height || 56));
+        ambientCanvasSize = { w, h };
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function rebuildAmbientParticles() {
+        const count = getAmbientTargetParticleCount(ambientActiveFx);
+        ambientParticles = Array.from({ length: count }, () => spawnAmbientParticle({}, true));
+        ambientRipples = [];
+        const canvas = root?.querySelector('.bbt-im-amb-canvas');
+        const ctx = canvas?.getContext('2d');
+        ctx?.clearRect(0, 0, ambientCanvasSize.w, ambientCanvasSize.h);
+    }
+
+    function stopAmbientFxLoop() {
+        if (ambientFxRafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(ambientFxRafId);
+        }
+        ambientFxRafId = 0;
+    }
+
+    function tickAmbientFxFrame(now) {
+        ambientFxRafId = 0;
+        if (!mounted || !root || normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) !== 'ambient') {
+            return;
+        }
+        if (!isPlaying || ambientActiveFx === 'off' || ambientActiveFx === 'mist' || ambientParticles.length === 0) {
+            const canvas = root.querySelector('.bbt-im-amb-canvas');
+            canvas?.getContext('2d')?.clearRect(0, 0, ambientCanvasSize.w, ambientCanvasSize.h);
+            return;
+        }
+
+        ambientFxRafId = requestAnimationFrame(tickAmbientFxFrame);
+        if (typeof document !== 'undefined' && document.hidden) {
+            return;
+        }
+        // 严格节流至 ~30fps（32ms 间隔），省电零卡顿
+        if (now - ambientFxLastFrameAt < 32) {
+            return;
+        }
+        ambientFxLastFrameAt = now;
+
+        const canvas = root.querySelector('.bbt-im-amb-canvas');
+        const ctx = canvas?.getContext('2d');
+        if (!ctx) return;
+
+        const cw = ambientCanvasSize.w;
+        const ch = ambientCanvasSize.h;
+        ctx.clearRect(0, 0, cw, ch);
+
+        if (ambientActiveFx === 'snow') {
+            const snowRgb = ambientIsLightHost ? '122, 146, 182' : '236, 244, 255';
+            for (let i = 0; i < ambientParticles.length; i += 1) {
+                const p = ambientParticles[i];
+                p.phase += 0.035;
+                p.y += p.vy;
+                p.x += p.vx + Math.sin(p.phase) * p.sway;
+                if (p.y > ch || p.x < 2 || p.x > cw - 2) {
+                    spawnAmbientParticle(p, false);
+                }
+                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.6);
+                g.addColorStop(0, `rgba(${snowRgb}, ${p.alpha})`);
+                g.addColorStop(1, `rgba(${snowRgb}, 0)`);
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r * 1.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        } else if (ambientActiveFx === 'rain') {
+            const rainRgb = ambientIsLightHost ? '96, 128, 172' : '186, 214, 255';
+            ctx.lineWidth = 1;
+            ctx.lineCap = 'round';
+            for (let i = 0; i < ambientParticles.length; i += 1) {
+                const p = ambientParticles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                if (p.y < 3 && Math.random() < 0.08 && ambientRipples.length < 4) {
+                    ambientRipples.push({ x: p.x, r: 1, alpha: 0.4 });
+                }
+                if (p.y > ch + 6 || p.x < 0) {
+                    spawnAmbientParticle(p, false);
+                }
+                ctx.strokeStyle = `rgba(${rainRgb}, ${p.alpha})`;
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(p.x + p.vx * 2.1, p.y + p.len);
+                ctx.stroke();
+            }
+            for (let j = ambientRipples.length - 1; j >= 0; j -= 1) {
+                const rp = ambientRipples[j];
+                rp.r += 0.42;
+                rp.alpha -= 0.028;
+                if (rp.alpha <= 0) {
+                    ambientRipples.splice(j, 1);
+                    continue;
+                }
+                ctx.strokeStyle = `rgba(${rainRgb}, ${rp.alpha})`;
+                ctx.beginPath();
+                ctx.ellipse(rp.x, 1.5, rp.r * 1.9, rp.r * 0.55, 0, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+        } else if (ambientActiveFx === 'petals') {
+            for (let i = 0; i < ambientParticles.length; i += 1) {
+                const p = ambientParticles[i];
+                p.phase += 0.04;
+                p.rot += p.vrot;
+                p.y += p.vy;
+                p.x += p.vx + Math.sin(p.phase) * 0.28;
+                if (p.y > ch || p.x > cw - 2) {
+                    spawnAmbientParticle(p, false);
+                }
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.rot);
+                ctx.fillStyle = ambientIsLightHost
+                    ? `rgba(210, 122, 148, ${p.alpha * 0.85})`
+                    : `rgba(246, 194, 210, ${p.alpha * 0.85})`;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, p.r * 1.25, p.r * 0.62, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        } else if (ambientActiveFx === 'fireflies') {
+            const fireRgb = ambientIsLightHost ? '196, 138, 44' : '248, 220, 145';
+            for (let i = 0; i < ambientParticles.length; i += 1) {
+                const p = ambientParticles[i];
+                p.phase += 0.05;
+                p.x += p.vx + Math.cos(p.phase * 0.7) * 0.14;
+                p.y += p.vy + Math.sin(p.phase) * 0.12;
+                if (p.x < 6 || p.x > cw - 6 || p.y < 2 || p.y > ch - 4) {
+                    spawnAmbientParticle(p, true);
+                }
+                const glowAlpha = (0.22 + (Math.sin(p.phase) * 0.5 + 0.5) * 0.68) * p.alpha;
+                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.8);
+                g.addColorStop(0, `rgba(${fireRgb}, ${glowAlpha})`);
+                g.addColorStop(1, `rgba(${fireRgb}, 0)`);
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r * 2.8, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        } else if (ambientActiveFx === 'embers') {
+            for (let i = 0; i < ambientParticles.length; i += 1) {
+                const p = ambientParticles[i];
+                p.phase += 0.045;
+                p.y += p.vy;
+                p.x += p.vx + Math.sin(p.phase) * 0.22;
+                if (p.y > ch || p.x < 4 || p.x > cw - 4) {
+                    spawnAmbientParticle(p, false);
+                }
+                const flicker = (0.55 + Math.sin(p.phase * 1.7) * 0.35) * p.alpha;
+                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.3);
+                g.addColorStop(0, `rgba(255, 196, 128, ${flicker})`);
+                g.addColorStop(0.5, `rgba(226, 122, 64, ${flicker * 0.6})`);
+                g.addColorStop(1, 'rgba(226, 122, 64, 0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r * 2.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+    }
+
+    function syncAmbientFxLoopState() {
+        const shouldRun = mounted
+            && normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient'
+            && isPlaying
+            && ambientActiveFx !== 'off'
+            && ambientActiveFx !== 'mist'
+            && ambientParticles.length > 0
+            && typeof requestAnimationFrame === 'function';
+
+        if (shouldRun && !ambientFxRafId) {
+            ambientFxRafId = requestAnimationFrame(tickAmbientFxFrame);
+        } else if (!shouldRun && ambientFxRafId) {
+            stopAmbientFxLoop();
+        }
     }
 
     function setImmersionLevel(nextLevel) {
@@ -1429,6 +2250,16 @@ function createImmersiveMusicPlayer({
             ringEl.setAttribute('stroke-dashoffset', String(c * (1 - ratio)));
         }
 
+        // 情景微条进度细丝与等宽时间码
+        const ambProgEl = root.querySelector('.bbt-im-amb-prog-fill');
+        if (ambProgEl) {
+            ambProgEl.style.width = `${(ratio * 100).toFixed(1)}%`;
+        }
+        const ambTimeEl = root.querySelector('.bbt-im-amb-time');
+        if (ambTimeEl) {
+            ambTimeEl.textContent = formatDurationSeconds(currentTime);
+        }
+
         // 同步歌词高亮
         const nextIdx = findActiveLyricIndex(parsedLyrics, currentTime);
         if (nextIdx !== activeLyricIndex) {
@@ -1444,6 +2275,23 @@ function createImmersiveMusicPlayer({
             const lyrNext = root.querySelector('.bbt-im-lyrics-next');
             if (lyrMain) lyrMain.textContent = currentLine || (currentTrack ? `${currentTrack.title} - ${currentTrack.artist}` : '暂无歌词');
             if (lyrNext) lyrNext.textContent = nextLine || '';
+
+            const ambLyricEl = root.querySelector('.bbt-im-amb-lyric');
+            if (ambLyricEl) {
+                const nextAmbText = currentLine || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
+                if (ambLyricEl.textContent !== nextAmbText) {
+                    if (lyricSwitchTimer) clearTimeout(lyricSwitchTimer);
+                    ambLyricEl.classList.add('is-switching');
+                    lyricSwitchTimer = setTimeout(() => {
+                        ambLyricEl.textContent = nextAmbText;
+                        ambLyricEl.classList.remove('is-switching');
+                        lyricSwitchTimer = null;
+                    }, 150);
+                }
+                if (normalizeAmbientFxMode(getSettings()?.immersiveMusicAmbientFx) === 'auto') {
+                    applyAmbientCssVariables();
+                }
+            }
 
             const lyricBox = root.querySelector('.bbt-im-lyric-box');
             if (lyricBox) {
@@ -1912,6 +2760,9 @@ function createImmersiveMusicPlayer({
 
         const s = getSettings();
         const skin = normalizeSkinMode(s.immersiveMusicSkinMode);
+        if (skin !== 'ambient') {
+            stopAmbientFxLoop();
+        }
         const immersionLevel = normalizeImmersionLevel(s.immersiveMusicImmersionLevel);
         const playMode = normalizePlayMode(s.immersiveMusicPlayMode);
         const coverSrc = currentTrack?.cover || DEFAULT_COVER_SVG;
@@ -1969,7 +2820,7 @@ function createImmersiveMusicPlayer({
             const skinBtn = document.createElement('button');
             skinBtn.type = 'button';
             skinBtn.className = 'bbt-im-icon-btn';
-            skinBtn.title = '切换播放器形态（胶囊 / 唱片 / 歌词 / 完整）';
+            skinBtn.title = '切换播放器形态（胶囊 / 唱片 / 歌词 / 情景微条 / 完整）';
             skinBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i>';
             skinBtn.addEventListener('click', cycleSkinMode);
 
@@ -2066,9 +2917,9 @@ function createImmersiveMusicPlayer({
             const skinBtn = document.createElement('button');
             skinBtn.type = 'button';
             skinBtn.className = 'bbt-im-icon-btn';
-            skinBtn.title = '切到迷你胶囊';
-            skinBtn.innerHTML = '<i class="fa-solid fa-compress"></i>';
-            skinBtn.addEventListener('click', () => setSkinMode('pill'));
+            skinBtn.title = '切到情景微条';
+            skinBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i>';
+            skinBtn.addEventListener('click', () => setSkinMode('ambient'));
 
             tools.append(songTag, prevBtn, playBtn, nextBtn, expandBtn, skinBtn);
             bar.append(main, next, tools);
@@ -2079,7 +2930,235 @@ function createImmersiveMusicPlayer({
             return;
         }
 
-        // 4. 完整音乐面板态
+        // 4. 情景微条态（Ambient Micro-Bar：4 款子风格 + 独立底壳调透 + 条下 56px 渐隐微特效）
+        if (skin === 'ambient') {
+            ambientIsLightHost = detectIsLightHostTheme();
+            const ambStyle = normalizeAmbientStyle(s.immersiveMusicAmbientStyle);
+            const ambFxSetting = normalizeAmbientFxMode(s.immersiveMusicAmbientFx);
+            const ambDensity = normalizeAmbientDensity(s.immersiveMusicAmbientDensity);
+            const ambOpacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
+
+            if (currentTrack?.cover) {
+                tryExtractCoverAuraRgb(currentTrack.cover);
+            } else {
+                activeCoverAuraRgb = '';
+            }
+
+            const wrap = document.createElement('div');
+            wrap.className = `bbt-im-amb-wrap${ambientIsLightHost ? ' is-light-host' : ''}${s.immersiveMusicAmbientAutoDim !== false ? ' is-auto-dim' : ''}${ambientPopoverOpen ? ' is-popover-open' : ''}`;
+
+            const bar = document.createElement('div');
+            bar.className = 'bbt-im-amb-bar';
+            bar.dataset.ambStyle = ambStyle;
+            bar.title = '按住拖动（近中线自动轻磁吸）；右侧可调毛玻璃透明度、切换 4 款风格与渐隐微特效';
+
+            // 左侧前导微件：随 4 款子风格自适应切换
+            if (ambStyle !== 'editorial') {
+                const lead = document.createElement('div');
+                lead.className = 'bbt-im-amb-lead';
+
+                if (ambStyle === 'aura') {
+                    const miniCover = document.createElement('img');
+                    miniCover.className = 'bbt-im-amb-cover';
+                    miniCover.src = coverSrc;
+                    miniCover.alt = '';
+                    lead.append(miniCover);
+                } else if (ambStyle === 'acoustic') {
+                    const timeEl = document.createElement('span');
+                    timeEl.className = 'bbt-im-amb-time';
+                    timeEl.textContent = formatDurationSeconds(Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
+                    lead.append(timeEl);
+                }
+
+                if (ambStyle === 'vision' || ambStyle === 'aura') {
+                    const eq = document.createElement('span');
+                    eq.className = 'bbt-im-amb-eq';
+                    eq.setAttribute('aria-hidden', 'true');
+                    eq.innerHTML = '<span></span><span></span><span></span>';
+                    lead.append(eq);
+                }
+
+                bar.append(lead);
+            }
+
+            // 单行羽化歌词视窗
+            const lyricVp = document.createElement('div');
+            lyricVp.className = 'bbt-im-amb-lyric-vp';
+            const lyricLine = document.createElement('div');
+            lyricLine.className = 'bbt-im-amb-lyric';
+            lyricLine.textContent = activeLineText
+                || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
+            lyricVp.append(lyricLine);
+
+            // 右侧极微控制栏（平时半隐不抢正文，悬停/轻点清晰显现）
+            const acts = document.createElement('div');
+            acts.className = 'bbt-im-amb-acts';
+
+            const playBtn = document.createElement('button');
+            playBtn.type = 'button';
+            playBtn.className = 'bbt-im-amb-btn';
+            playBtn.title = isPlaying ? '暂停' : '播放';
+            playBtn.innerHTML = isLoadingTrack
+                ? '<i class="fa-solid fa-spinner fa-spin"></i>'
+                : (isPlaying ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>');
+            playBtn.addEventListener('click', () => { void togglePlayPause(); });
+
+            const nextBtn = document.createElement('button');
+            nextBtn.type = 'button';
+            nextBtn.className = 'bbt-im-amb-btn';
+            nextBtn.title = '下一首';
+            nextBtn.innerHTML = '<i class="fa-solid fa-forward-step"></i>';
+            nextBtn.addEventListener('click', () => playNext(1));
+
+            const tuneBtn = document.createElement('button');
+            tuneBtn.type = 'button';
+            tuneBtn.className = 'bbt-im-amb-btn';
+            tuneBtn.title = '调节毛玻璃透明度 / 切换 4 款微条风格与情景微特效';
+            tuneBtn.innerHTML = '<i class="fa-solid fa-sliders"></i>';
+            tuneBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                ambientPopoverOpen = !ambientPopoverOpen;
+                wrap.classList.toggle('is-popover-open', ambientPopoverOpen);
+                syncAmbientPopoverFlip();
+            });
+
+            const expandBtn = document.createElement('button');
+            expandBtn.type = 'button';
+            expandBtn.className = 'bbt-im-amb-btn';
+            expandBtn.title = '展开完整音乐面板（搜歌 / 歌单 / 剧情融入）';
+            expandBtn.innerHTML = '<i class="fa-solid fa-up-right-and-down-left-from-center"></i>';
+            expandBtn.addEventListener('click', () => setSkinMode('full'));
+
+            acts.append(playBtn, nextBtn, tuneBtn, expandBtn);
+
+            const progTrack = document.createElement('div');
+            progTrack.className = 'bbt-im-amb-prog-track';
+            const progFill = document.createElement('div');
+            progFill.className = 'bbt-im-amb-prog-fill';
+            progTrack.append(progFill);
+
+            bar.append(lyricVp, acts, progTrack);
+
+            // 条下 56px 渐隐情景特效裙摆（pointer-events: none 完全穿透）
+            const curtain = document.createElement('div');
+            curtain.className = 'bbt-im-amb-curtain';
+            curtain.setAttribute('aria-hidden', 'true');
+            const mistEl = document.createElement('div');
+            mistEl.className = 'bbt-im-amb-mist';
+            const canvasEl = document.createElement('canvas');
+            canvasEl.className = 'bbt-im-amb-canvas';
+            curtain.append(mistEl, canvasEl);
+
+            // 微条内置快调浮层
+            const pop = document.createElement('div');
+            pop.className = 'bbt-im-amb-pop';
+
+            // 1) 4 款高级子风格快切
+            const styleGrid = document.createElement('div');
+            styleGrid.className = 'bbt-im-amb-pop-grid4';
+            for (const stKey of ['vision', 'editorial', 'acoustic', 'aura']) {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = `bbt-im-amb-pop-chip${ambStyle === stKey ? ' is-active' : ''}`;
+                chip.textContent = IMMERSIVE_MUSIC_AMBIENT_STYLE_META[stKey].shortLabel;
+                chip.title = IMMERSIVE_MUSIC_AMBIENT_STYLE_META[stKey].label;
+                chip.addEventListener('click', () => {
+                    s.immersiveMusicAmbientStyle = stKey;
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                    render();
+                });
+                styleGrid.append(chip);
+            }
+
+            // 2) 毛玻璃底壳浓度滑杆（无重绘顺滑实时调节）
+            const opacityRow = document.createElement('div');
+            opacityRow.className = 'bbt-im-amb-pop-row';
+            const opLabel = document.createElement('span');
+            opLabel.textContent = '毛玻璃';
+            opLabel.style.opacity = '0.82';
+            const opRange = document.createElement('input');
+            opRange.type = 'range';
+            opRange.className = 'bbt-im-range';
+            opRange.min = '8';
+            opRange.max = '92';
+            opRange.value = String(Math.round(ambOpacity * 100));
+            const opVal = document.createElement('span');
+            opVal.style.fontFamily = 'ui-monospace, monospace';
+            opVal.style.width = '30px';
+            opVal.style.textAlign = 'right';
+            opVal.textContent = `${Math.round(ambOpacity * 100)}%`;
+            opRange.addEventListener('input', () => {
+                const nextOp = clampAmbientOpacity(Number(opRange.value) / 100);
+                s.immersiveMusicAmbientOpacity = nextOp;
+                opVal.textContent = `${Math.round(nextOp * 100)}%`;
+                applyAmbientCssVariables();
+                saveSettings?.();
+                onAmbientSettingsChange?.();
+            });
+            opacityRow.append(opLabel, opRange, opVal);
+
+            // 3) 8 档情景微特效快切
+            const fxGrid = document.createElement('div');
+            fxGrid.className = 'bbt-im-amb-pop-grid4';
+            for (const fxKey of ['auto', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist', 'off']) {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = `bbt-im-amb-pop-chip${ambFxSetting === fxKey ? ' is-active' : ''}`;
+                chip.textContent = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].shortLabel;
+                chip.title = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].label;
+                chip.addEventListener('click', () => {
+                    s.immersiveMusicAmbientFx = fxKey;
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                    render();
+                });
+                fxGrid.append(chip);
+            }
+
+            // 4) 特效浓度 + 闲置按钮半隐
+            const footRow = document.createElement('div');
+            footRow.className = 'bbt-im-amb-pop-row';
+            const densityBtn = document.createElement('button');
+            densityBtn.type = 'button';
+            densityBtn.className = 'bbt-im-amb-pop-chip';
+            densityBtn.style.flex = '1';
+            densityBtn.textContent = ambDensity === 'rich' ? '浓度：沉浸氛围' : '浓度：轻盈点缀';
+            densityBtn.addEventListener('click', () => {
+                s.immersiveMusicAmbientDensity = ambDensity === 'rich' ? 'subtle' : 'rich';
+                saveSettings?.();
+                onAmbientSettingsChange?.();
+                render();
+            });
+
+            const autoDimBtn = document.createElement('button');
+            autoDimBtn.type = 'button';
+            autoDimBtn.className = `bbt-im-amb-pop-chip${s.immersiveMusicAmbientAutoDim !== false ? ' is-active' : ''}`;
+            autoDimBtn.style.flex = '1';
+            autoDimBtn.textContent = '闲置半隐按钮';
+            autoDimBtn.addEventListener('click', () => {
+                s.immersiveMusicAmbientAutoDim = !(s.immersiveMusicAmbientAutoDim !== false);
+                saveSettings?.();
+                onAmbientSettingsChange?.();
+                render();
+            });
+            footRow.append(densityBtn, autoDimBtn);
+
+            pop.append(styleGrid, opacityRow, fxGrid, footRow);
+            wrap.append(bar, curtain, pop);
+            root.append(wrap);
+
+            attachDragBehavior(bar);
+            clampPositionToViewport();
+            resizeAmbientCanvas();
+            ambientActiveFx = '';
+            applyAmbientCssVariables();
+            updateLivePlaybackDom();
+            syncAmbientPopoverFlip();
+            return;
+        }
+
+        // 5. 完整音乐面板态
         const card = document.createElement('div');
         card.className = 'bbt-im-full bbt-im-surface';
 
@@ -2092,9 +3171,10 @@ function createImmersiveMusicPlayer({
         const headerActs = document.createElement('div');
         headerActs.className = 'bbt-im-header-acts';
         const skinButtons = [
+            { mode: 'ambient', icon: 'fa-wand-magic-sparkles', title: '情景微条态（极窄毛玻璃 · 渐隐微特效）' },
             { mode: 'pill', icon: 'fa-minus', title: '迷你胶囊态' },
             { mode: 'vinyl', icon: 'fa-record-vinyl', title: '灵动黑胶唱片态' },
-            { mode: 'lyrics', icon: 'fa-closed-captioning', title: '悬浮歌词态' },
+            { mode: 'lyrics', icon: 'fa-closed-captioning', title: '悬浮双行歌词态' },
         ];
         for (const def of skinButtons) {
             const btn = document.createElement('button');
@@ -2329,12 +3409,14 @@ function createImmersiveMusicPlayer({
     const onPlay = () => {
         isPlaying = true;
         root?.classList.add('is-playing');
+        syncAmbientFxLoopState();
         emitStateChange();
     };
     const onPause = () => {
         if (currentTrack?.source === 'companion') return;
         isPlaying = false;
         root?.classList.remove('is-playing');
+        syncAmbientFxLoopState();
         emitStateChange();
     };
     const onEnded = () => {
@@ -2368,8 +3450,23 @@ function createImmersiveMusicPlayer({
         audio.addEventListener('ended', onEnded);
         audio.addEventListener('error', onAudioError);
 
-        resizeHandler = () => clampPositionToViewport();
+        resizeHandler = () => {
+            clampPositionToViewport();
+            if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+                resizeAmbientCanvas();
+                syncAmbientPopoverFlip();
+            }
+        };
         window.addEventListener('resize', resizeHandler);
+
+        docPointerDownHandler = (e) => {
+            if (!ambientPopoverOpen || !root) return;
+            if (!root.contains(e.target)) {
+                ambientPopoverOpen = false;
+                root.querySelector('.bbt-im-amb-wrap')?.classList.remove('is-popover-open');
+            }
+        };
+        document.addEventListener('pointerdown', docPointerDownHandler);
 
         mounted = true;
         render();
@@ -2379,12 +3476,26 @@ function createImmersiveMusicPlayer({
         playbackSessionToken += 1;
         pendingPlayCandidates = [];
         fallbackAttemptedForTrackId = '';
+        stopAmbientFxLoop();
+        if (lyricSwitchTimer) {
+            clearTimeout(lyricSwitchTimer);
+            lyricSwitchTimer = null;
+        }
+        ambientParticles = [];
+        ambientRipples = [];
+        ambientPopoverOpen = false;
+        activeCoverAuraRgb = '';
+        coverAuraCache.clear();
         dragCleanup?.();
         dragCleanup = null;
 
         if (resizeHandler) {
             window.removeEventListener('resize', resizeHandler);
             resizeHandler = null;
+        }
+        if (docPointerDownHandler) {
+            document.removeEventListener('pointerdown', docPointerDownHandler);
+            docPointerDownHandler = null;
         }
 
         audio.removeEventListener('timeupdate', onTimeUpdate);
@@ -2425,6 +3536,12 @@ function createImmersiveMusicPlayer({
         mount,
         destroy,
         render,
+        refreshAmbientVisuals: () => {
+            if (!mounted || !root) return;
+            if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+                applyAmbientCssVariables();
+            }
+        },
         setSkinMode,
         setImmersionLevel,
         runSearch,

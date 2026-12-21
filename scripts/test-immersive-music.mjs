@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
     buildImmersiveMusicPrompt,
     buildSubApiSongPickerMessages,
+    clampAmbientOpacity,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
     extractExplicitSongFromStory,
@@ -15,8 +16,12 @@ import {
     isInstrumentalOnlyLyrics,
     isMetadataLyricLine,
     mergeTracksDedupe,
+    normalizeAmbientDensity,
+    normalizeAmbientFxMode,
+    normalizeAmbientStyle,
     normalizeApiMode,
     normalizeNeteaseCookie,
+    normalizeSkinMode,
     normalizeSubApiTiming,
     normalizeTrack,
     parseCustomStoryMoodRules,
@@ -26,6 +31,7 @@ import {
     parsePlainTextPlaylist,
     parseSubApiSongPickerResponse,
     rankStorySearchResults,
+    resolveAmbientEffect,
     stripNonStoryMarkup,
 } from '../src/features/immersiveMusicCore.js';
 
@@ -483,3 +489,43 @@ test('exportPlaylistToJson / exportPlaylistToPlainText roundtrip with parseImpor
     assert.equal(merged.addedCount, 1);
     assert.equal(merged.tracks.length, 3);
 });
+
+test('Ambient Micro-Bar skin, 4 luxury sub-styles, opacity bounds and story-linked micro-effects resolve accurately', () => {
+    assert.equal(normalizeSkinMode('ambient'), 'ambient');
+    assert.equal(normalizeSkinMode('AMBIENT'), 'ambient');
+    assert.equal(normalizeSkinMode('invalid_skin'), 'pill');
+
+    for (const st of ['vision', 'editorial', 'acoustic', 'aura']) {
+        assert.equal(normalizeAmbientStyle(st), st);
+    }
+    assert.equal(normalizeAmbientStyle('unknown'), 'vision');
+
+    for (const fx of ['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist']) {
+        assert.equal(normalizeAmbientFxMode(fx), fx);
+    }
+    assert.equal(normalizeAmbientFxMode('invalid'), 'auto');
+
+    assert.equal(normalizeAmbientDensity('subtle'), 'subtle');
+    assert.equal(normalizeAmbientDensity('rich'), 'rich');
+    assert.equal(normalizeAmbientDensity('other'), 'subtle');
+
+    assert.equal(clampAmbientOpacity(undefined), 0.46);
+    assert.equal(clampAmbientOpacity(0.01), 0.08);
+    assert.equal(clampAmbientOpacity(0.99), 0.92);
+    assert.equal(clampAmbientOpacity(0.35), 0.35);
+
+    // 自动随剧情/曲名/歌词切换渐隐微特效
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '雨夜思念 · 伤感离别' }).fx, 'rain');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', trackTitle: '发如雪' }).fx, 'snow');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '微醺酒吧 · 夜色暧昧' }).fx, 'embers');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '古风江湖 · 侠客剑影' }).fx, 'petals');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '深夜兜风 · 星空海边' }).fx, 'fireflies');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto' }).fx, 'snow');
+
+    // 手动固定或关闭微特效优先于自动推导
+    const manualRain = resolveAmbientEffect({ fxMode: 'rain', moodLabel: '古风初雪' });
+    assert.equal(manualRain.fx, 'rain');
+    assert.equal(manualRain.isAuto, false);
+    assert.equal(resolveAmbientEffect({ fxMode: 'off', moodLabel: '雨夜思念' }).fx, 'off');
+});
+

@@ -9,7 +9,10 @@
 // 4. 4 档剧情融入提示词构建与「严格零残留」守卫。
 
 const IMMERSIVE_MUSIC_PROMPT_KEY = 'bai_bai_toolkit_immersive_music';
-const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'full']);
+const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'ambient', 'full']);
+const IMMERSIVE_MUSIC_AMBIENT_STYLES = new Set(['vision', 'editorial', 'acoustic', 'aura']);
+const IMMERSIVE_MUSIC_AMBIENT_FX_MODES = new Set(['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist']);
+const IMMERSIVE_MUSIC_AMBIENT_DENSITIES = new Set(['subtle', 'rich']);
 const IMMERSIVE_MUSIC_PLAY_MODES = new Set(['list', 'single', 'shuffle']);
 const IMMERSIVE_MUSIC_API_MODES = new Set(['builtin', 'netease', 'meting', 'local']);
 const IMMERSIVE_MUSIC_QUALITIES = new Set(['standard', 'higher', 'exhigh', 'lossless']);
@@ -19,6 +22,24 @@ const IMMERSIVE_MUSIC_STORY_SEARCH_MODES = new Set(['local', 'sub_api', 'main_ap
 const IMMERSIVE_MUSIC_VOCAL_PREFERENCES = new Set(['vocal', 'any', 'instrumental']);
 const IMMERSIVE_MUSIC_SUB_API_SOURCES = new Set(['custom', 'shared', 'st_main']);
 const IMMERSIVE_MUSIC_SUB_API_TIMINGS = new Set(['async_zero_delay', 'blocking_pre_inject']);
+
+const IMMERSIVE_MUSIC_AMBIENT_STYLE_META = {
+    vision: { label: '凝霜浮光（光学胶囊）', shortLabel: '凝霜' },
+    editorial: { label: '留白书签（无界羽化）', shortLabel: '书签' },
+    acoustic: { label: '黑金弦线（声学标尺）', shortLabel: '弦线' },
+    aura: { label: '流光拾色（氛围晕染）', shortLabel: '拾色' },
+};
+
+const IMMERSIVE_MUSIC_AMBIENT_FX_META = {
+    auto: { label: '随情景自动联动', shortLabel: '自动' },
+    snow: { label: '初雪落絮', shortLabel: '初雪' },
+    rain: { label: '细雨微澜', shortLabel: '细雨' },
+    petals: { label: '落花微尘', shortLabel: '落花' },
+    fireflies: { label: '星尘萤火', shortLabel: '萤火' },
+    embers: { label: '暖烬浮光', shortLabel: '暖烬' },
+    mist: { label: '声波雾霭', shortLabel: '雾霭' },
+    off: { label: '关闭特效', shortLabel: '无' },
+};
 
 const IMMERSIVE_MUSIC_LEVEL_META = {
     off: {
@@ -317,6 +338,106 @@ const INSTRUMENTAL_TRACK_MARKER_RE = /(?:纯音乐|純音樂|轻音乐|輕音樂
 function normalizeSkinMode(mode) {
     const val = String(mode || 'pill').trim().toLowerCase();
     return IMMERSIVE_MUSIC_SKIN_MODES.has(val) ? val : 'pill';
+}
+
+function normalizeAmbientStyle(style) {
+    const val = String(style || 'vision').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_AMBIENT_STYLES.has(val) ? val : 'vision';
+}
+
+function normalizeAmbientFxMode(fx) {
+    const val = String(fx || 'auto').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_AMBIENT_FX_MODES.has(val) ? val : 'auto';
+}
+
+function normalizeAmbientDensity(density) {
+    const val = String(density || 'subtle').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_AMBIENT_DENSITIES.has(val) ? val : 'subtle';
+}
+
+function clampAmbientOpacity(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 0.46;
+    return Math.max(0.08, Math.min(0.92, Math.round(num * 100) / 100));
+}
+
+const AMBIENT_SCENE_FX_RULES = [
+    {
+        fx: 'rain',
+        auraRgb: '126, 168, 224',
+        re: /(?:雨|暴雨|细雨|骤雨|雷雨|潮湿|伞|水洼|泪|哭泣|哽咽|湿透)/i,
+    },
+    {
+        fx: 'snow',
+        auraRgb: '154, 192, 238',
+        re: /(?:雪|初雪|暴风雪|冰|寒冬|霜|冬夜|银装|白头|富士山)/i,
+    },
+    {
+        fx: 'embers',
+        auraRgb: '222, 162, 108',
+        re: /(?:酒吧|酒馆|吧台|微醺|威士忌|红酒|炉火|壁炉|篝火|咖啡|午后|拿铁|燃|战斗|决战|刀光|硝烟|烬)/i,
+    },
+    {
+        fx: 'petals',
+        auraRgb: '226, 156, 178',
+        re: /(?:古风|江湖|宫闱|长安|亭台|画舫|落花|花瓣|樱|桃|春风|校园|青春|晴天|七里香|暧昧|心动|脸红|吻|告白|热恋)/i,
+    },
+    {
+        fx: 'fireflies',
+        auraRgb: '164, 196, 236',
+        re: /(?:星|夜空|月光|海边|海浪|晚风|夏夜|萤火|兜风|公路|霓虹|赛博|太空|星际|光年|梦境|治愈)/i,
+    },
+];
+
+const DEFAULT_FX_AURA_MAP = {
+    snow: '154, 192, 238',
+    rain: '126, 168, 224',
+    petals: '226, 156, 178',
+    fireflies: '172, 202, 238',
+    embers: '222, 162, 108',
+    mist: '158, 184, 224',
+    off: '164, 182, 214',
+};
+
+/**
+ * 解析情景微条当前应呈现的渐隐微特效与氛围主题色（RGB 逗号串）。
+ * - 当 `fxMode === 'auto'` 时，根据当前剧情情景标签、曲名与当前歌词智能联动贴合的微特效；
+ * - 当指定了具体特效或 `'off'` 时，直接采用用户指定特效，并仍按情景或特效默认色提供柔和氛围色。
+ */
+function resolveAmbientEffect({
+    fxMode = 'auto',
+    moodLabel = '',
+    trackTitle = '',
+    lyricText = '',
+} = {}) {
+    const normalizedMode = normalizeAmbientFxMode(fxMode);
+    const corpus = `${String(moodLabel || '')} ${String(trackTitle || '')} ${String(lyricText || '')}`.trim();
+
+    let matchedRule = null;
+    if (corpus) {
+        for (const rule of AMBIENT_SCENE_FX_RULES) {
+            if (rule.re.test(corpus)) {
+                matchedRule = rule;
+                break;
+            }
+        }
+    }
+
+    if (normalizedMode === 'auto') {
+        const resolvedFx = matchedRule ? matchedRule.fx : 'snow';
+        const auraRgb = matchedRule ? matchedRule.auraRgb : DEFAULT_FX_AURA_MAP[resolvedFx];
+        return {
+            fx: resolvedFx,
+            auraRgb,
+            isAuto: true,
+        };
+    }
+
+    return {
+        fx: normalizedMode,
+        auraRgb: matchedRule ? matchedRule.auraRgb : (DEFAULT_FX_AURA_MAP[normalizedMode] || DEFAULT_FX_AURA_MAP.snow),
+        isAuto: false,
+    };
 }
 
 function normalizePlayMode(mode) {
@@ -1574,6 +1695,11 @@ export {
     DEFAULT_IMMERSIVE_MUSIC_PROMPT_TEMPLATE,
     DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE,
     DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE,
+    IMMERSIVE_MUSIC_AMBIENT_DENSITIES,
+    IMMERSIVE_MUSIC_AMBIENT_FX_META,
+    IMMERSIVE_MUSIC_AMBIENT_FX_MODES,
+    IMMERSIVE_MUSIC_AMBIENT_STYLES,
+    IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_API_MODES,
     IMMERSIVE_MUSIC_IMMERSION_LEVELS,
     IMMERSIVE_MUSIC_LEVEL_META,
@@ -1589,6 +1715,7 @@ export {
     buildImmersiveMusicPrompt,
     buildMainApiMusicDirectorInstruction,
     buildSubApiSongPickerMessages,
+    clampAmbientOpacity,
     clampVolume,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
@@ -1603,6 +1730,9 @@ export {
     isLikelyInstrumentalTrack,
     isMetadataLyricLine,
     mergeTracksDedupe,
+    normalizeAmbientDensity,
+    normalizeAmbientFxMode,
+    normalizeAmbientStyle,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
@@ -1623,5 +1753,6 @@ export {
     parsePlainTextPlaylist,
     parseSubApiSongPickerResponse,
     rankStorySearchResults,
+    resolveAmbientEffect,
     stripNonStoryMarkup,
 };

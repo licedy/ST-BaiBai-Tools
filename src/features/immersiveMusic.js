@@ -21,12 +21,16 @@ import {
     IMMERSIVE_MUSIC_PROMPT_KEY,
     buildImmersiveMusicPrompt,
     buildSubApiSongPickerMessages,
+    clampAmbientOpacity,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
     extractExplicitSongFromStory,
     extractMainApiBgmDirective,
     extractStoryMusicQuery,
     mergeTracksDedupe,
+    normalizeAmbientDensity,
+    normalizeAmbientFxMode,
+    normalizeAmbientStyle,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
@@ -670,6 +674,9 @@ function ensurePlayerInstance() {
             onStateChange: () => {
                 syncImmersiveMusicPrompt();
             },
+            onAmbientSettingsChange: () => {
+                refreshPromptPreview();
+            },
             onRequestStorySearch: () => handleManualDrawerStorySearch(),
             onOpenImportPlaylist: () => {
                 void openPlaylistImportPopup();
@@ -1103,6 +1110,10 @@ async function openPlaylistExportPopup() {
 
 function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {}) {
     settings.immersiveMusicSkinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
+    settings.immersiveMusicAmbientStyle = normalizeAmbientStyle(settings.immersiveMusicAmbientStyle);
+    settings.immersiveMusicAmbientOpacity = clampAmbientOpacity(settings.immersiveMusicAmbientOpacity);
+    settings.immersiveMusicAmbientFx = normalizeAmbientFxMode(settings.immersiveMusicAmbientFx);
+    settings.immersiveMusicAmbientDensity = normalizeAmbientDensity(settings.immersiveMusicAmbientDensity);
     settings.immersiveMusicImmersionLevel = normalizeImmersionLevel(settings.immersiveMusicImmersionLevel);
     settings.immersiveMusicLyricMode = normalizeLyricMode(settings.immersiveMusicLyricMode);
     settings.immersiveMusicStorySearchMode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
@@ -1120,6 +1131,13 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const bodyPanel = $('#bai_bai_toolkit_immersive_music_options');
     const skinEl = $('#bai_bai_toolkit_immersive_music_skin_mode');
     const focusBtn = $('#bai_bai_toolkit_immersive_music_focus_player');
+    const ambientBox = $('#bai_bai_toolkit_immersive_music_ambient_box');
+    const ambientStyleEl = $('#bai_bai_toolkit_immersive_music_ambient_style');
+    const ambientFxEl = $('#bai_bai_toolkit_immersive_music_ambient_fx');
+    const ambientDensityEl = $('#bai_bai_toolkit_immersive_music_ambient_density');
+    const ambientOpacityEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity');
+    const ambientOpacityValEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity_val');
+    const ambientAutoDimEl = $('#bai_bai_toolkit_immersive_music_ambient_autodim');
     const levelEl = $('#bai_bai_toolkit_immersive_music_immersion_level');
     const lyricModeEl = $('#bai_bai_toolkit_immersive_music_lyric_mode');
     const injectPausedEl = $('#bai_bai_toolkit_immersive_music_inject_paused');
@@ -1205,7 +1223,11 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         const subSource = normalizeSubApiSource(settings.immersiveMusicSubApiSource);
         const state = getImmersiveMusicState();
 
+        const skinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
+        const ambOpacityPct = Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100);
+
         bodyPanel.toggle(enabled);
+        ambientBox.toggle(skinMode === 'ambient');
         apiUrlRow.toggle(apiMode === 'netease' || apiMode === 'meting');
         neteaseOnlyBox.toggle(apiMode === 'netease');
         mainApiBox.toggle(storyMode === 'main_api');
@@ -1214,7 +1236,25 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         subApiCustomBox.toggle(subSource === 'custom');
 
         if (skinEl.length) {
-            skinEl.val(normalizeSkinMode(settings.immersiveMusicSkinMode));
+            skinEl.val(skinMode);
+        }
+        if (ambientStyleEl.length) {
+            ambientStyleEl.val(normalizeAmbientStyle(settings.immersiveMusicAmbientStyle));
+        }
+        if (ambientFxEl.length) {
+            ambientFxEl.val(normalizeAmbientFxMode(settings.immersiveMusicAmbientFx));
+        }
+        if (ambientDensityEl.length) {
+            ambientDensityEl.val(normalizeAmbientDensity(settings.immersiveMusicAmbientDensity));
+        }
+        if (ambientOpacityEl.length) {
+            ambientOpacityEl.val(String(ambOpacityPct));
+        }
+        if (ambientOpacityValEl.length) {
+            ambientOpacityValEl.text(`${ambOpacityPct}%`);
+        }
+        if (ambientAutoDimEl.length) {
+            ambientAutoDimEl.prop('checked', settings.immersiveMusicAmbientAutoDim !== false);
         }
         if (levelEl.length) {
             levelEl.val(normalizeImmersionLevel(settings.immersiveMusicImmersionLevel));
@@ -1283,7 +1323,55 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         .on('change.baiBaiToolkitImmersiveMusic', function () {
             settings.immersiveMusicSkinMode = normalizeSkinMode($(this).val());
             persist();
+            renderPanelDynamic();
             getImmersiveMusicState().player?.setSkinMode(settings.immersiveMusicSkinMode);
+        });
+
+    ambientStyleEl
+        .val(normalizeAmbientStyle(settings.immersiveMusicAmbientStyle))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientStyle = normalizeAmbientStyle($(this).val());
+            persist();
+            getImmersiveMusicState().player?.render();
+        });
+
+    ambientFxEl
+        .val(normalizeAmbientFxMode(settings.immersiveMusicAmbientFx))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientFx = normalizeAmbientFxMode($(this).val());
+            persist();
+            getImmersiveMusicState().player?.render();
+        });
+
+    ambientDensityEl
+        .val(normalizeAmbientDensity(settings.immersiveMusicAmbientDensity))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientDensity = normalizeAmbientDensity($(this).val());
+            persist();
+            getImmersiveMusicState().player?.render();
+        });
+
+    ambientOpacityEl
+        .val(String(Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100)))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            const nextOpacity = clampAmbientOpacity(Number($(this).val()) / 100);
+            settings.immersiveMusicAmbientOpacity = nextOpacity;
+            ambientOpacityValEl.text(`${Math.round(nextOpacity * 100)}%`);
+            persist();
+            getImmersiveMusicState().player?.refreshAmbientVisuals?.();
+        });
+
+    ambientAutoDimEl
+        .prop('checked', settings.immersiveMusicAmbientAutoDim !== false)
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientAutoDim = Boolean($(this).prop('checked'));
+            persist();
+            getImmersiveMusicState().player?.refreshAmbientVisuals?.();
         });
 
     focusBtn
