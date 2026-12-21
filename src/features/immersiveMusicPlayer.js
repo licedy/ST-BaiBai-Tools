@@ -3,11 +3,12 @@
 // 1. pill    （迷你胶囊）：旋转小封面 + 歌名/当前句滚动 + 极简控键
 // 2. vinyl   （灵动唱片）：黑胶唱片圆盘 + SVG 进度环，轻点展开/控播，手机看文零遮挡
 // 3. lyrics  （悬浮歌词）：网易云风双行同步歌词条，悬停/轻点显出极简控制条
-// 4. ambient （情景微条）：27~30px 极窄单行毛玻璃横条（4 款高级子风格 + 独立底壳调透 + 条下 56px 渐隐雨雪落花萤火微特效）
+// 4. ambient （情景微条）：22px 极窄单行（支持实色满宽贴顶融顶栏 & 自由悬浮双态 + 100% 跟随酒馆当前美化配色 + 4 款排版子风格 + 条下 36px 渐隐微特效）
 // 5. full    （完整面板）：封面、进度条、音量、循环模式、可点击跳转滚动歌词、融入档位快切、搜歌/剧情找歌/网易云歌单/我的歌单抽屉
 //
 // 关闭总开关时调用 destroy()：立刻停播释放音频、停止动画帧并移除全部 DOM/样式/事件监听，做到零残余。
 import {
+    IMMERSIVE_MUSIC_AMBIENT_DOCK_META,
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
     IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_LEVEL_META,
@@ -19,6 +20,7 @@ import {
     isLikelyInstrumentalTrack,
     mergeTracksDedupe,
     normalizeAmbientDensity,
+    normalizeAmbientDockMode,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeImmersionLevel,
@@ -47,7 +49,9 @@ import {
 } from './immersiveMusicStore.js';
 
 const PLAYER_STYLE_ID = 'bai_bai_toolkit_immersive_music_style';
+const PLAYER_DOCK_PUSH_STYLE_ID = 'bai_bai_toolkit_immersive_music_dock_push_style';
 const PLAYER_ROOT_ID = 'bai_bai_toolkit_immersive_music_root';
+const AMBIENT_DOCK_BAR_HEIGHT = 22;
 
 const DEFAULT_COVER_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">'
@@ -78,6 +82,12 @@ function injectPlayerStyles() {
     -webkit-user-select: none;
     box-sizing: border-box;
     pointer-events: auto;
+}
+#${PLAYER_ROOT_ID}.is-amb-docked {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    z-index: 9010;
 }
 #${PLAYER_ROOT_ID} * {
     box-sizing: border-box;
@@ -292,59 +302,56 @@ function injectPlayerStyles() {
     white-space: nowrap;
 }
 
-/* 4. 情景微条态（Ambient Micro-Bar：4 款子风格 + 独立底壳调透 + 条下 56px 渐隐微特效） */
+/* 4. 情景微条态（Ambient Micro-Bar：实色满宽贴顶融顶栏 & 极窄悬浮双态 + 100% 跟随当前酒馆美化配色） */
 #${PLAYER_ROOT_ID} .bbt-im-amb-wrap {
     position: relative;
-    --bbt-amb-alpha: 0.46;
-    --bbt-amb-blur: 14px;
+    --bbt-amb-alpha: 0.72;
+    --bbt-amb-blur: 10px;
     --bbt-amb-border-alpha: 0.16;
-    --bbt-amb-shadow-alpha: 0.22;
-    --bbt-amb-aura: 154, 192, 238;
-    --bbt-amb-glass-base: 18, 21, 29;
-    --bbt-amb-ink: rgba(244, 246, 252, 0.95);
-    --bbt-amb-sub: rgba(200, 208, 224, 0.7);
-    --bbt-amb-hairline: 255, 255, 255;
-    --bbt-amb-text-shadow: 0 1px 8px rgba(0, 0, 0, 0.52);
+    --bbt-amb-shadow-alpha: 0.18;
+    --bbt-amb-chrome-bg: 33, 32, 31;
+    --bbt-amb-ink-rgb: 226, 224, 219;
+    --bbt-amb-ink: rgba(226, 224, 219, 0.92);
+    --bbt-amb-sub: rgba(226, 224, 219, 0.62);
+    --bbt-amb-border: rgba(226, 224, 219, 0.14);
+    --bbt-amb-accent-rgb: 186, 178, 166;
+    --bbt-amb-aura: 186, 178, 166;
+    --bbt-amb-hairline: 226, 224, 219;
+    --bbt-amb-text-shadow: none;
 }
-#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-light-host {
-    --bbt-amb-glass-base: 248, 244, 236;
-    --bbt-amb-ink: rgba(34, 30, 24, 0.94);
-    --bbt-amb-sub: rgba(78, 70, 58, 0.74);
-    --bbt-amb-hairline: 60, 50, 38;
-    --bbt-amb-text-shadow: 0 1px 6px rgba(255, 255, 255, 0.78);
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked {
+    width: 100%;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 7px;
-    height: 29px;
-    width: min(342px, calc(100vw - 22px));
-    padding: 0 8px 0 11px;
+    gap: 6px;
+    height: 23px;
+    width: min(326px, calc(100vw - 16px));
+    padding: 0 6px 0 9px;
     cursor: grab;
     touch-action: none;
-    transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar:active {
     cursor: grabbing;
 }
-/* 子风格 1：凝霜浮光 (vision) */
+/* 自由悬浮态：4 款子风格均由宿主当前美化色动态派生（不再硬编码配色） */
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] {
     border-radius: 999px;
-    background: rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha));
-    backdrop-filter: blur(var(--bbt-amb-blur)) saturate(165%);
-    -webkit-backdrop-filter: blur(var(--bbt-amb-blur)) saturate(165%);
-    border: 1px solid rgba(var(--bbt-amb-hairline), var(--bbt-amb-border-alpha));
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, calc(var(--bbt-amb-border-alpha) * 1.15)),
-        0 8px 24px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
+    background: rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha));
+    backdrop-filter: blur(var(--bbt-amb-blur));
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur));
+    border: 1px solid var(--bbt-amb-border);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] .bbt-im-amb-prog-track {
     position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: -0.5px;
-    height: 1.5px;
+    left: 12px;
+    right: 12px;
+    bottom: 0;
+    height: 1px;
     border-radius: 999px;
     background: rgba(var(--bbt-amb-hairline), 0.08);
     overflow: hidden;
@@ -353,21 +360,20 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="vision"] .bbt-im-amb-prog-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, transparent, rgba(var(--bbt-amb-aura), 0.95));
+    background: rgba(var(--bbt-amb-accent-rgb), 0.78);
     border-radius: 999px;
     transition: width 0.28s linear;
 }
-/* 子风格 2：留白书签 (editorial 无界羽化) */
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] {
-    width: min(358px, calc(100vw - 20px));
-    height: 27px;
+    width: min(340px, calc(100vw - 12px));
+    height: 22px;
     border-radius: 0;
-    padding: 0 20px;
+    padding: 0 14px;
     background: linear-gradient(
         90deg,
         transparent 0%,
-        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 16%,
-        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 84%,
+        rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha)) 14%,
+        rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha)) 86%,
         transparent 100%
     );
     backdrop-filter: blur(var(--bbt-amb-blur));
@@ -385,14 +391,14 @@ function injectPlayerStyles() {
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-lyric {
     font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-    letter-spacing: 0.035em;
+    letter-spacing: 0.03em;
     text-align: center;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-prog-track {
     position: absolute;
-    left: 18%;
-    right: 18%;
-    bottom: -1px;
+    left: 20%;
+    right: 20%;
+    bottom: 0;
     height: 1px;
     background: transparent;
     overflow: hidden;
@@ -401,63 +407,56 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="editorial"] .bbt-im-amb-prog-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, transparent, rgba(212, 163, 115, 0.88), transparent);
+    background: linear-gradient(90deg, transparent, rgba(var(--bbt-amb-accent-rgb), 0.78), transparent);
     transition: width 0.28s linear;
 }
-/* 子风格 3：黑金弦线 (acoustic 声学标尺) */
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] {
-    height: 28px;
-    border-radius: 6px;
-    padding: 0 7px 0 10px;
-    background: rgba(var(--bbt-amb-glass-base), calc(var(--bbt-amb-alpha) * 1.08));
-    backdrop-filter: blur(var(--bbt-amb-blur)) contrast(104%);
-    -webkit-backdrop-filter: blur(var(--bbt-amb-blur)) contrast(104%);
-    border: 1px solid rgba(212, 163, 115, calc(var(--bbt-amb-border-alpha) * 1.38));
-    box-shadow:
-        inset 0 1px 0 rgba(238, 209, 175, calc(var(--bbt-amb-border-alpha) * 0.65)),
-        0 10px 26px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
+    height: 22px;
+    border-radius: 4px;
+    padding: 0 6px 0 8px;
+    background: rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha));
+    backdrop-filter: blur(var(--bbt-amb-blur));
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur));
+    border: 1px solid var(--bbt-amb-border);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] .bbt-im-amb-prog-track {
     position: absolute;
     left: 0;
     right: 0;
     top: 0;
-    height: 1.5px;
-    background: rgba(212, 163, 115, 0.1);
+    height: 1px;
+    background: rgba(var(--bbt-amb-hairline), 0.08);
     overflow: hidden;
-    border-radius: 6px 6px 0 0;
     pointer-events: none;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="acoustic"] .bbt-im-amb-prog-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, rgba(212, 163, 115, 0.35), #e5bc8a);
+    background: rgba(var(--bbt-amb-accent-rgb), 0.85);
     transition: width 0.28s linear;
 }
-/* 子风格 4：流光拾色 (aura 封面/情景晕染) */
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] {
-    height: 30px;
-    border-radius: 10px;
-    padding: 0 7px 0 6px;
+    height: 24px;
+    border-radius: 7px;
+    padding: 0 6px 0 5px;
     background: linear-gradient(
         105deg,
-        rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.44)) 0%,
-        rgba(var(--bbt-amb-glass-base), var(--bbt-amb-alpha)) 48%,
-        rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.24)) 100%
+        rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.24)) 0%,
+        rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha)) 42%,
+        rgba(var(--bbt-amb-chrome-bg), var(--bbt-amb-alpha)) 100%
     );
-    backdrop-filter: blur(calc(var(--bbt-amb-blur) * 1.15)) saturate(180%);
-    -webkit-backdrop-filter: blur(calc(var(--bbt-amb-blur) * 1.15)) saturate(180%);
-    border: 1px solid rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-border-alpha) * 1.45));
-    box-shadow:
-        0 8px 26px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha)),
-        0 2px 14px rgba(var(--bbt-amb-aura), calc(var(--bbt-amb-alpha) * 0.22));
+    backdrop-filter: blur(var(--bbt-amb-blur));
+    -webkit-backdrop-filter: blur(var(--bbt-amb-blur));
+    border: 1px solid var(--bbt-amb-border);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, var(--bbt-amb-shadow-alpha));
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] .bbt-im-amb-prog-track {
     position: absolute;
-    left: 8px;
-    right: 8px;
+    left: 6px;
+    right: 6px;
     bottom: 0;
-    height: 1.5px;
+    height: 1px;
     background: rgba(var(--bbt-amb-hairline), 0.08);
     overflow: hidden;
     pointer-events: none;
@@ -465,8 +464,36 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-bar[data-amb-style="aura"] .bbt-im-amb-prog-fill {
     height: 100%;
     width: 0%;
-    background: rgba(var(--bbt-amb-aura), 0.92);
+    background: rgba(var(--bbt-amb-aura), 0.86);
     transition: width 0.28s linear;
+}
+/* 独立贴顶通栏态（Docked）：100% 满宽、左右上下 0px 贴边、纯实色无毛玻璃、彻底融入非阅读 UI 顶栏 */
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-bar {
+    width: 100% !important;
+    height: ${AMBIENT_DOCK_BAR_HEIGHT}px !important;
+    border-radius: 0 !important;
+    padding: 0 10px !important;
+    background: rgb(var(--bbt-amb-chrome-bg)) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 0 !important;
+    border-image: none !important;
+    border-bottom: 1px solid var(--bbt-amb-border) !important;
+    box-shadow: none !important;
+    cursor: ns-resize;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-bar[data-amb-style="aura"] {
+    background: linear-gradient(
+        90deg,
+        rgba(var(--bbt-amb-aura), 0.14) 0%,
+        rgb(var(--bbt-amb-chrome-bg)) 22%,
+        rgb(var(--bbt-amb-chrome-bg)) 100%
+    ), rgb(var(--bbt-amb-chrome-bg)) !important;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-bar .bbt-im-amb-prog-track {
+    left: 0 !important;
+    right: 0 !important;
+    border-radius: 0 !important;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-lead {
     display: inline-flex;
@@ -477,15 +504,16 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-eq {
     display: inline-flex;
     align-items: flex-end;
-    gap: 2px;
-    height: 11px;
-    width: 11px;
+    gap: 1.5px;
+    height: 8px;
+    width: 9px;
+    opacity: 0.78;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-eq span {
-    width: 2px;
-    height: 4px;
-    border-radius: 2px;
-    background: rgba(var(--bbt-amb-aura), 0.92);
+    width: 1.5px;
+    height: 3px;
+    border-radius: 1px;
+    background: rgba(var(--bbt-amb-accent-rgb), 0.88);
     transition: height 0.18s ease;
 }
 #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span:nth-child(1) {
@@ -498,75 +526,75 @@ function injectPlayerStyles() {
     animation: bbtImAmbEq 1.05s ease-in-out 0.34s infinite;
 }
 @keyframes bbtImAmbEq {
-    0%, 100% { height: 3px; opacity: 0.55; }
-    50% { height: 11px; opacity: 1; }
+    0%, 100% { height: 2px; opacity: 0.48; }
+    50% { height: 8px; opacity: 0.95; }
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-time {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-    font-size: 10.5px;
+    font-size: 9.5px;
     color: var(--bbt-amb-sub);
-    padding-right: 6px;
-    border-right: 1px solid rgba(var(--bbt-amb-hairline), 0.15);
+    padding-right: 5px;
+    border-right: 1px solid var(--bbt-amb-border);
     line-height: 1;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-cover {
-    width: 19px;
-    height: 19px;
-    border-radius: 5px;
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
     object-fit: cover;
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    border: 1px solid var(--bbt-amb-border);
     flex-shrink: 0;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-lyric-vp {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 93%, transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 95%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 95%, transparent 100%);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-lyric {
-    font-size: 12.5px;
-    font-weight: 500;
+    font-size: 11px;
+    font-weight: 400;
     color: var(--bbt-amb-ink);
     text-shadow: var(--bbt-amb-text-shadow);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    line-height: 27px;
-    padding: 0 4px;
+    line-height: ${AMBIENT_DOCK_BAR_HEIGHT}px;
+    padding: 0 2px;
     transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-lyric.is-switching {
     opacity: 0;
-    transform: translate3d(0, 3px, 0);
+    transform: translate3d(0, 2px, 0);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-acts {
     display: inline-flex;
     align-items: center;
     gap: 1px;
     flex-shrink: 0;
-    opacity: 0.88;
+    opacity: 0.85;
     transition: opacity 0.2s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-auto-dim:not(:hover):not(.is-popover-open) .bbt-im-amb-acts {
-    opacity: 0.25;
+    opacity: 0.34;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-btn {
     appearance: none;
     border: 0;
     background: transparent;
     color: var(--bbt-amb-ink);
-    width: 21px;
-    height: 21px;
-    border-radius: 5px;
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     cursor: pointer;
-    font-size: 10px;
-    opacity: 0.84;
+    font-size: 9px;
+    opacity: 0.82;
     transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-btn:hover {
@@ -576,29 +604,33 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-btn:active {
     transform: scale(0.92);
 }
-/* 条下 56px 渐隐微特效裙摆：严格局部渲染且完全点击穿透 */
+/* 条下 36px 纤细渐隐微特效裙摆：严格局部渲染且完全点击穿透 */
 #${PLAYER_ROOT_ID} .bbt-im-amb-curtain {
     position: absolute;
-    left: 4px;
-    right: 4px;
+    left: 2px;
+    right: 2px;
     top: 100%;
-    height: 56px;
+    height: 36px;
     pointer-events: none;
     overflow: hidden;
     -webkit-mask-image: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.96) 0%,
-        rgba(0, 0, 0, 0.62) 45%,
-        rgba(0, 0, 0, 0.16) 78%,
+        rgba(0, 0, 0, 0.94) 0%,
+        rgba(0, 0, 0, 0.56) 46%,
+        rgba(0, 0, 0, 0.14) 78%,
         transparent 100%
     );
     mask-image: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.96) 0%,
-        rgba(0, 0, 0, 0.62) 45%,
-        rgba(0, 0, 0, 0.16) 78%,
+        rgba(0, 0, 0, 0.94) 0%,
+        rgba(0, 0, 0, 0.56) 46%,
+        rgba(0, 0, 0, 0.14) 78%,
         transparent 100%
     );
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-curtain {
+    left: 0;
+    right: 0;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-canvas {
     width: 100%;
@@ -613,8 +645,8 @@ function injectPlayerStyles() {
     pointer-events: none;
     transition: opacity 0.35s ease;
     background:
-        radial-gradient(60% 90% at 32% 0%, rgba(var(--bbt-amb-aura), 0.35), transparent 72%),
-        radial-gradient(55% 85% at 70% 0%, rgba(255, 255, 255, 0.16), transparent 68%);
+        radial-gradient(60% 90% at 32% 0%, rgba(var(--bbt-amb-aura), 0.28), transparent 72%),
+        radial-gradient(55% 85% at 70% 0%, rgba(var(--bbt-amb-accent-rgb), 0.14), transparent 68%);
     transform-origin: top center;
 }
 #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-wrap[data-amb-fx="mist"] .bbt-im-amb-mist {
@@ -622,8 +654,8 @@ function injectPlayerStyles() {
     animation: bbtImAmbMist 4.6s ease-in-out infinite;
 }
 @keyframes bbtImAmbMist {
-    0%, 100% { transform: scaleY(0.78) translate3d(-2%, 0, 0); opacity: 0.62; }
-    50% { transform: scaleY(1.05) translate3d(2%, 0, 0); opacity: 0.95; }
+    0%, 100% { transform: scaleY(0.78) translate3d(-2%, 0, 0); opacity: 0.58; }
+    50% { transform: scaleY(1.04) translate3d(2%, 0, 0); opacity: 0.92; }
 }
 @media (prefers-reduced-motion: reduce) {
     #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span,
@@ -631,29 +663,27 @@ function injectPlayerStyles() {
         animation: none;
     }
 }
-/* 微条内置迷你快调浮层（子风格 / 毛玻璃浓度 / 情景微特效一键调，近底边自动向上翻转） */
+/* 微条内置快调浮层（同样 100% 跟随宿主当前美化配色） */
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop {
     position: absolute;
-    right: 0;
-    top: calc(100% + 8px);
-    width: 244px;
-    padding: 10px 11px;
-    border-radius: 12px;
-    background: rgba(18, 20, 28, 0.92);
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.44);
-    color: #eef0f6;
+    right: 8px;
+    top: calc(100% + 6px);
+    width: 248px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: rgba(var(--bbt-amb-chrome-bg), 0.97);
+    border: 1px solid var(--bbt-amb-border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    color: var(--bbt-amb-ink);
     font-size: 11px;
     display: none;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     z-index: 30;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop.is-flip-up {
     top: auto;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% + 6px);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-popover-open .bbt-im-amb-pop {
     display: flex;
@@ -664,6 +694,11 @@ function injectPlayerStyles() {
     justify-content: space-between;
     gap: 6px;
 }
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-grid3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+}
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-grid4 {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -671,9 +706,9 @@ function injectPlayerStyles() {
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip {
     appearance: none;
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    background: rgba(255, 255, 255, 0.05);
-    color: #cfd4e2;
+    border: 1px solid var(--bbt-amb-border);
+    background: rgba(var(--bbt-amb-hairline), 0.05);
+    color: var(--bbt-amb-sub);
     font-size: 10.5px;
     padding: 3px 4px;
     border-radius: 5px;
@@ -683,13 +718,13 @@ function injectPlayerStyles() {
     transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    background: rgba(var(--bbt-amb-hairline), 0.12);
+    color: var(--bbt-amb-ink);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-chip.is-active {
-    background: rgba(217, 154, 108, 0.28);
-    border-color: rgba(217, 154, 108, 0.72);
-    color: #fff;
+    background: rgba(var(--bbt-amb-accent-rgb), 0.22);
+    border-color: rgba(var(--bbt-amb-accent-rgb), 0.65);
+    color: var(--bbt-amb-ink);
     font-weight: 600;
 }
 
@@ -984,6 +1019,7 @@ function injectPlayerStyles() {
 
 function removePlayerStyles() {
     document.getElementById(PLAYER_STYLE_ID)?.remove();
+    document.getElementById(PLAYER_DOCK_PUSH_STYLE_ID)?.remove();
 }
 
 function createImmersiveMusicPlayer({
@@ -1030,9 +1066,11 @@ function createImmersiveMusicPlayer({
     let ambientFxLastFrameAt = 0;
     let ambientParticles = [];
     let ambientRipples = [];
-    let ambientCanvasSize = { w: 334, h: 56 };
+    let ambientCanvasSize = { w: 334, h: 36 };
     let ambientActiveFx = 'off';
     let ambientIsLightHost = false;
+    let ambientThemeObserver = null;
+    let ambientThemeRefreshTimer = null;
     let coverAuraCache = new Map();
     let activeCoverAuraRgb = '';
     let lyricSwitchTimer = null;
@@ -1102,15 +1140,93 @@ function createImmersiveMusicPlayer({
         render();
     }
 
+    function isAmbientDockedMode() {
+        const s = getSettings();
+        if (normalizeSkinMode(s?.immersiveMusicSkinMode) !== 'ambient') return false;
+        return normalizeAmbientDockMode(s?.immersiveMusicAmbientDock) !== 'float';
+    }
+
+    function detectHostTopBar() {
+        if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+        const vw = window.innerWidth || 0;
+        if (vw <= 0) return null;
+
+        const isValidTopBar = (el) => {
+            if (!el || el === root || root?.contains(el)) return false;
+            try {
+                const cs = window.getComputedStyle(el);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
+                if (parseFloat(cs.opacity || '1') < 0.05) return false;
+                const rect = el.getBoundingClientRect();
+                if (rect.width < vw * 0.65) return false;
+                if (rect.height < 18 || rect.height > 76) return false;
+                if (rect.top > 6 || rect.bottom < 18 || rect.bottom > 82) return false;
+                return { el, top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) };
+            } catch {
+                return null;
+            }
+        };
+
+        // 优先检测 SillyTavern 原生顶栏容器
+        const prioritySelectors = ['#top-bar', '#top-settings-holder'];
+        for (const sel of prioritySelectors) {
+            const found = isValidTopBar(document.querySelector(sel));
+            if (found) return found;
+        }
+
+        // 兜底检测自定义美化主题的固定/粘性顶栏（如独立 header / topbar）
+        const candidates = document.querySelectorAll('header, [id*="top-bar"], [id*="topbar"], [class*="top-bar"], [class*="topbar"], [class*="header-bar"]');
+        for (const el of candidates) {
+            const cs = window.getComputedStyle(el);
+            if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+            const found = isValidTopBar(el);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    function computeAmbientDockTopPx() {
+        const dockMode = normalizeAmbientDockMode(getSettings()?.immersiveMusicAmbientDock);
+        if (dockMode === 'dock_top') {
+            return { top: 0, hostTopBar: null };
+        }
+        const hostTopBar = detectHostTopBar();
+        if (hostTopBar) {
+            return { top: Math.max(0, hostTopBar.bottom), hostTopBar };
+        }
+        return { top: 0, hostTopBar: null };
+    }
+
     function clampPositionToViewport() {
         if (!root || typeof window === 'undefined') return;
+        const s = getSettings();
+        const skin = normalizeSkinMode(s?.immersiveMusicSkinMode);
+
+        // 贴顶通栏模式：100% 满宽贴死顶边或紧贴宿主顶栏底边，零左右缝隙、零顶边留白
+        if (skin === 'ambient' && isAmbientDockedMode()) {
+            const { top } = computeAmbientDockTopPx();
+            root.classList.add('is-amb-docked');
+            root.style.left = '0px';
+            root.style.top = `${top}px`;
+            syncAmbientDockPush(top);
+            return;
+        }
+
+        root.classList.remove('is-amb-docked');
+        clearAmbientDockPush();
+
         const rect = root.getBoundingClientRect();
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         const w = rect.width || 220;
         const h = rect.height || 56;
+        const isAmbient = skin === 'ambient';
+        const minX = isAmbient ? 0 : 8;
+        const minY = isAmbient ? 0 : 8;
+        const maxX = Math.max(minX, vw - w - (isAmbient ? 0 : 8));
+        const maxY = Math.max(minY, vh - h - (isAmbient ? 4 : 8));
+
         if (lastPos.x === null || lastPos.y === null) {
-            const s = getSettings();
             if (
                 Number.isFinite(s.immersiveMusicPlayerX)
                 && Number.isFinite(s.immersiveMusicPlayerY)
@@ -1120,15 +1236,71 @@ function createImmersiveMusicPlayer({
                 lastPos.x = s.immersiveMusicPlayerX;
                 lastPos.y = s.immersiveMusicPlayerY;
             } else {
-                lastPos.x = Math.max(12, vw - w - 18);
-                lastPos.y = Math.max(56, vh - h - 84);
+                lastPos.x = isAmbient ? Math.round((vw - w) / 2) : Math.max(12, vw - w - 18);
+                lastPos.y = isAmbient ? 0 : Math.max(56, vh - h - 84);
             }
         }
-        const x = Math.max(8, Math.min(vw - w - 8, lastPos.x));
-        const y = Math.max(8, Math.min(vh - h - 8, lastPos.y));
+        const x = Math.max(minX, Math.min(maxX, lastPos.x));
+        const y = Math.max(minY, Math.min(maxY, lastPos.y));
         lastPos = { x, y };
         root.style.left = `${Math.round(x)}px`;
         root.style.top = `${Math.round(y)}px`;
+    }
+
+    function attachDockedBarDragToDetach(handleEl) {
+        if (!handleEl || !root) return;
+        let dragging = false;
+        let startY = 0;
+
+        const onPointerDown = (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            if (e.target.closest('button, input, select, textarea, a')) return;
+            dragging = true;
+            startY = e.clientY;
+            handleEl.setPointerCapture?.(e.pointerId);
+        };
+
+        const onPointerMove = (e) => {
+            if (!dragging || !root) return;
+            const dy = e.clientY - startY;
+            // 向下拖拽超过 24px 时顺滑脱离顶边切换为自由悬浮微条
+            if (dy > 24) {
+                dragging = false;
+                handleEl.releasePointerCapture?.(e.pointerId);
+                const s = getSettings();
+                s.immersiveMusicAmbientDock = 'float';
+                const vw = window.innerWidth || 360;
+                lastPos = {
+                    x: Math.max(0, Math.round((vw - Math.min(326, vw - 16)) / 2)),
+                    y: Math.max(0, Math.round(e.clientY - 12)),
+                };
+                s.immersiveMusicPlayerX = lastPos.x;
+                s.immersiveMusicPlayerY = lastPos.y;
+                saveSettings?.();
+                onAmbientSettingsChange?.();
+                render();
+            }
+        };
+
+        const onPointerUp = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            handleEl.releasePointerCapture?.(e.pointerId);
+        };
+
+        handleEl.addEventListener('pointerdown', onPointerDown);
+        handleEl.addEventListener('pointermove', onPointerMove);
+        handleEl.addEventListener('pointerup', onPointerUp);
+        handleEl.addEventListener('pointercancel', onPointerUp);
+
+        const prevCleanup = dragCleanup;
+        dragCleanup = () => {
+            prevCleanup?.();
+            handleEl.removeEventListener('pointerdown', onPointerDown);
+            handleEl.removeEventListener('pointermove', onPointerMove);
+            handleEl.removeEventListener('pointerup', onPointerUp);
+            handleEl.removeEventListener('pointercancel', onPointerUp);
+        };
     }
 
     function attachDragBehavior(handleEl, { onTap = null } = {}) {
@@ -1162,15 +1334,18 @@ function createImmersiveMusicPlayer({
             }
             if (!moved) return;
             const rect = root.getBoundingClientRect();
-            const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-            const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-            let nextX = Math.max(8, Math.min(maxX, originLeft + dx));
-            const nextY = Math.max(8, Math.min(maxY, originTop + dy));
+            const isAmbient = normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient';
+            const minX = isAmbient ? 0 : 8;
+            const minY = isAmbient ? 0 : 8;
+            const maxX = Math.max(minX, window.innerWidth - rect.width - (isAmbient ? 0 : 8));
+            const maxY = Math.max(minY, window.innerHeight - rect.height - (isAmbient ? 4 : 8));
+            let nextX = Math.max(minX, Math.min(maxX, originLeft + dx));
+            const nextY = Math.max(minY, Math.min(maxY, originTop + dy));
             // 情景微条靠近视口水平中线（±9px）时提供柔和居中轻磁吸，方便对齐聊天阅读栏中轴
-            if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+            if (isAmbient) {
                 const centerX = (window.innerWidth - rect.width) / 2;
                 if (Math.abs(nextX - centerX) < 9) {
-                    nextX = Math.max(8, Math.min(maxX, centerX));
+                    nextX = Math.max(minX, Math.min(maxX, centerX));
                 }
             }
             lastPos.x = nextX;
@@ -1186,6 +1361,19 @@ function createImmersiveMusicPlayer({
             handleEl.releasePointerCapture?.(e.pointerId);
             if (moved) {
                 const s = getSettings();
+                const isAmbient = normalizeSkinMode(s?.immersiveMusicSkinMode) === 'ambient';
+                if (isAmbient) {
+                    const hostTopBar = detectHostTopBar();
+                    const snapAnchorY = hostTopBar ? hostTopBar.bottom : 0;
+                    // 拖至屏幕顶边或宿主顶栏底边 14px 内松手：自动磁吸切换为实色满宽贴顶通栏态
+                    if (lastPos.y <= 14 || (hostTopBar && Math.abs(lastPos.y - snapAnchorY) <= 14)) {
+                        s.immersiveMusicAmbientDock = 'dock_auto';
+                        saveSettings?.();
+                        onAmbientSettingsChange?.();
+                        render();
+                        return;
+                    }
+                }
                 s.immersiveMusicPlayerX = Math.round(lastPos.x);
                 s.immersiveMusicPlayerY = Math.round(lastPos.y);
                 saveSettings?.();
@@ -1533,6 +1721,8 @@ function createImmersiveMusicPlayer({
         if (s.immersiveMusicSkinMode !== 'ambient') {
             ambientPopoverOpen = false;
             stopAmbientFxLoop();
+            clearAmbientDockPush();
+            teardownAmbientThemeObserver();
         }
         manualLyricScrollPauseUntil = 0;
         saveSettings?.();
@@ -1548,33 +1738,284 @@ function createImmersiveMusicPlayer({
         setSkinMode(next);
     }
 
-    function detectIsLightHostTheme() {
+    function clearAmbientDockPush() {
+        if (typeof document === 'undefined') return;
+        document.getElementById(PLAYER_DOCK_PUSH_STYLE_ID)?.remove();
+    }
+
+    function syncAmbientDockPush(dockTop = 0) {
+        if (typeof document === 'undefined' || typeof window === 'undefined') return;
+        const s = getSettings();
+        if (!isAmbientDockedMode() || s?.immersiveMusicAmbientPushChat === false) {
+            clearAmbientDockPush();
+            return;
+        }
+        // 先移除旧样式以读取宿主原始布局位置，避免累加偏移
+        clearAmbientDockPush();
+        const chatEl = document.getElementById('chat');
+        const sheldEl = document.getElementById('sheld');
+        if (!chatEl) return;
+
+        const barBottom = dockTop + AMBIENT_DOCK_BAR_HEIGHT;
+        const chatRect = chatEl.getBoundingClientRect();
+        const delta = Math.max(0, Math.min(40, Math.ceil(barBottom - chatRect.top)));
+        if (delta <= 0) return;
+
+        const style = document.createElement('style');
+        style.id = PLAYER_DOCK_PUSH_STYLE_ID;
+
+        const chatCs = window.getComputedStyle(chatEl);
+        const canPushSheld = Boolean(
+            sheldEl
+            && sheldEl.contains(chatEl)
+            && chatCs.position !== 'fixed'
+            && chatCs.position !== 'absolute',
+        );
+
+        if (canPushSheld) {
+            const sheldCs = window.getComputedStyle(sheldEl);
+            const origPadTop = parseFloat(sheldCs.paddingTop || '0') || 0;
+            style.textContent = `#sheld { padding-top: ${Math.round(origPadTop + delta)}px !important; box-sizing: border-box !important; }`;
+        } else {
+            const origMarginTop = parseFloat(chatCs.marginTop || '0') || 0;
+            style.textContent = `#chat { margin-top: ${Math.round(origMarginTop + delta)}px !important; }`;
+        }
+        document.head.appendChild(style);
+    }
+
+    function parseCssRgba(str) {
+        const raw = String(str || '').trim();
+        if (!raw || raw === 'transparent' || raw === 'none') return null;
+        const rgbMatch = raw.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i);
+        if (rgbMatch) {
+            let a = 1;
+            if (rgbMatch[4] !== undefined) {
+                a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
+            }
+            return [
+                Math.max(0, Math.min(255, Math.round(Number(rgbMatch[1])))),
+                Math.max(0, Math.min(255, Math.round(Number(rgbMatch[2])))),
+                Math.max(0, Math.min(255, Math.round(Number(rgbMatch[3])))),
+                Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1,
+            ];
+        }
+        const hexMatch = raw.match(/^#([0-9a-f]{3,8})$/i);
+        if (hexMatch) {
+            const h = hexMatch[1];
+            if (h.length === 3 || h.length === 4) {
+                const r = parseInt(h[0] + h[0], 16);
+                const g = parseInt(h[1] + h[1], 16);
+                const b = parseInt(h[2] + h[2], 16);
+                const a = h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1;
+                return [r, g, b, a];
+            }
+            if (h.length === 6 || h.length === 8) {
+                const r = parseInt(h.slice(0, 2), 16);
+                const g = parseInt(h.slice(2, 4), 16);
+                const b = parseInt(h.slice(4, 6), 16);
+                const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+                return [r, g, b, a];
+            }
+        }
+        return null;
+    }
+
+    function compositeRgbaOverRgb(fg, bgRgb) {
+        if (!fg) return bgRgb;
+        const a = fg[3] ?? 1;
+        if (a >= 0.99) return [fg[0], fg[1], fg[2]];
+        return [
+            Math.round(fg[0] * a + bgRgb[0] * (1 - a)),
+            Math.round(fg[1] * a + bgRgb[1] * (1 - a)),
+            Math.round(fg[2] * a + bgRgb[2] * (1 - a)),
+        ];
+    }
+
+    function getRgbLuminance([r, g, b]) {
+        return 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+
+    function shiftRgbTone([r, g, b], delta) {
+        return [
+            Math.max(0, Math.min(255, Math.round(r + delta))),
+            Math.max(0, Math.min(255, Math.round(g + delta))),
+            Math.max(0, Math.min(255, Math.round(b + delta))),
+        ];
+    }
+
+    /**
+     * 100% 跟随当前酒馆美化采样真实配色（非阅读 UI 实底 / 文字 / 细分隔线 / 点缀色）。
+     * 通过逐层合成半透明背景到真实底层，杜绝深色主题被半透明白蒙层误判为浅色导致黑底黑字。
+     */
+    function sampleHostThemePalette(hostTopBar = null) {
+        const fallbackDark = {
+            chromeRgb: [33, 32, 31],
+            inkRgb: [226, 224, 219],
+            borderCss: 'rgba(226, 224, 219, 0.14)',
+            accentRgb: [194, 186, 174],
+            isLight: false,
+        };
         if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
-            return false;
+            return fallbackDark;
         }
         try {
-            const style = window.getComputedStyle(document.body);
-            const parseRgb = (str) => {
-                const m = String(str || '').match(/rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)/i);
-                return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            const rootStyle = window.getComputedStyle(document.documentElement);
+            const bodyStyle = window.getComputedStyle(document.body);
+            const chatEl = document.getElementById('chat');
+            const sheldEl = document.getElementById('sheld');
+            const chatStyle = chatEl ? window.getComputedStyle(chatEl) : null;
+            const sheldStyle = sheldEl ? window.getComputedStyle(sheldEl) : null;
+            const topBarStyle = hostTopBar?.el ? window.getComputedStyle(hostTopBar.el) : null;
+
+            const bodyTextRgba = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeBodyColor'))
+                || parseCssRgba(chatStyle?.color)
+                || parseCssRgba(bodyStyle.color);
+            const guessedDarkFromText = bodyTextRgba ? getRgbLuminance(bodyTextRgba) > 135 : true;
+            let pageBaseRgb = guessedDarkFromText ? [24, 24, 26] : [248, 247, 244];
+
+            // 逐层从底层向上合成出真实可见的阅读区实底色
+            const bgLayers = [
+                parseCssRgba(rootStyle.backgroundColor),
+                parseCssRgba(bodyStyle.backgroundColor),
+                parseCssRgba(sheldStyle?.backgroundColor),
+                parseCssRgba(chatStyle?.backgroundColor),
+            ];
+            for (const layer of bgLayers) {
+                if (layer && layer[3] > 0.04) {
+                    pageBaseRgb = compositeRgbaOverRgb(layer, pageBaseRgb);
+                }
+            }
+
+            // 优先直接吸取宿主非阅读 UI 顶栏/输入栏的真实底色，让贴顶条与顶栏像素级融为一体
+            let chromeRgb = null;
+            let matchedHostTopBarSurface = false;
+            if (topBarStyle) {
+                const tbBg = parseCssRgba(topBarStyle.backgroundColor);
+                if (tbBg && tbBg[3] > 0.08) {
+                    chromeRgb = compositeRgbaOverRgb(tbBg, pageBaseRgb);
+                    matchedHostTopBarSurface = true;
+                }
+            }
+            if (!chromeRgb) {
+                const uiSelectors = ['#top-bar', '#top-settings-holder', '#form_sheld', '#send_form'];
+                for (const sel of uiSelectors) {
+                    const el = document.querySelector(sel);
+                    if (!el) continue;
+                    const bg = parseCssRgba(window.getComputedStyle(el).backgroundColor);
+                    if (bg && bg[3] > 0.15) {
+                        chromeRgb = compositeRgbaOverRgb(bg, pageBaseRgb);
+                        break;
+                    }
+                }
+            }
+            if (!chromeRgb) {
+                const smartTint = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeBlurTintColor'))
+                    || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeBlurTintColor'))
+                    || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeChatTintColor'));
+                if (smartTint && smartTint[3] > 0.12) {
+                    chromeRgb = compositeRgbaOverRgb(smartTint, pageBaseRgb);
+                }
+            }
+            if (!chromeRgb) {
+                chromeRgb = [...pageBaseRgb];
+            }
+
+            const pageLum = getRgbLuminance(pageBaseRgb);
+            const chromeLum = getRgbLuminance(chromeRgb);
+            const isLight = chromeLum > 142;
+
+            // 无可见宿主顶栏且采到的颜色与正文底几乎无差时，微调 6~7 阶明度做出精致的“独立非阅读顶栏”质感
+            if (!matchedHostTopBarSurface && Math.abs(chromeLum - pageLum) < 4) {
+                chromeRgb = shiftRgbTone(chromeRgb, isLight ? -7 : 8);
+            }
+
+            const finalChromeLum = getRgbLuminance(chromeRgb);
+            const finalIsLight = finalChromeLum > 142;
+
+            // 文字色优先跟随顶栏文字色 / --SmartThemeBodyColor，并做强对比度兜底防止黑底黑字或白底白字
+            let inkRgba = (topBarStyle && parseCssRgba(topBarStyle.color))
+                || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeBodyColor'))
+                || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeBodyColor'))
+                || parseCssRgba(chatStyle?.color)
+                || parseCssRgba(bodyStyle.color);
+            let inkRgb = inkRgba ? [inkRgba[0], inkRgba[1], inkRgba[2]] : (finalIsLight ? [44, 44, 46] : [224, 222, 218]);
+            if (Math.abs(getRgbLuminance(inkRgb) - finalChromeLum) < 62) {
+                inkRgb = finalIsLight ? [44, 44, 46] : [224, 222, 218];
+            }
+
+            // 分隔线优先跟随宿主顶栏底边线或 --SmartThemeBorderColor
+            const borderRgba = (topBarStyle && parseCssRgba(topBarStyle.borderBottomColor))
+                || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeBorderColor'))
+                || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeBorderColor'));
+            let borderCss = `rgba(${inkRgb.join(', ')}, ${finalIsLight ? '0.13' : '0.12'})`;
+            if (borderRgba && borderRgba[3] > 0.04) {
+                const clampedBorderAlpha = Math.max(0.08, Math.min(0.28, borderRgba[3]));
+                borderCss = `rgba(${borderRgba[0]}, ${borderRgba[1]}, ${borderRgba[2]}, ${clampedBorderAlpha.toFixed(2)})`;
+            }
+
+            // 进度丝与活跃点缀色跟随美化强调色（Quote / Em），保证可见对比度
+            const accentRgba = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeQuoteColor'))
+                || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeEmColor'))
+                || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeQuoteColor'));
+            let accentRgb = accentRgba ? [accentRgba[0], accentRgba[1], accentRgba[2]] : inkRgb;
+            if (Math.abs(getRgbLuminance(accentRgb) - finalChromeLum) < 38) {
+                accentRgb = inkRgb;
+            }
+
+            return {
+                chromeRgb,
+                inkRgb,
+                borderCss,
+                accentRgb,
+                isLight: finalIsLight,
             };
-            const lum = ([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b);
-            const tint = parseRgb(style.getPropertyValue('--SmartThemeBlurTintColor'));
-            if (tint) {
-                return lum(tint) > 165;
+        } catch {
+            return fallbackDark;
+        }
+    }
+
+    function teardownAmbientThemeObserver() {
+        if (ambientThemeRefreshTimer) {
+            clearTimeout(ambientThemeRefreshTimer);
+            ambientThemeRefreshTimer = null;
+        }
+        if (ambientThemeObserver) {
+            try {
+                ambientThemeObserver.disconnect();
+            } catch {
+                // ignore
             }
-            const bg = parseRgb(style.backgroundColor);
-            if (bg && (bg[0] + bg[1] + bg[2] > 0)) {
-                return lum(bg) > 165;
-            }
-            const fg = parseRgb(style.color);
-            if (fg) {
-                return lum(fg) < 95;
+            ambientThemeObserver = null;
+        }
+    }
+
+    function setupAmbientThemeObserver() {
+        if (ambientThemeObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+            return;
+        }
+        const scheduleRefresh = () => {
+            if (ambientThemeRefreshTimer) clearTimeout(ambientThemeRefreshTimer);
+            ambientThemeRefreshTimer = setTimeout(() => {
+                ambientThemeRefreshTimer = null;
+                if (!mounted || !root || normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) !== 'ambient') return;
+                clampPositionToViewport();
+                applyAmbientCssVariables();
+                resizeAmbientCanvas();
+            }, 120);
+        };
+        ambientThemeObserver = new MutationObserver(scheduleRefresh);
+        try {
+            ambientThemeObserver.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ['style', 'class'],
+            });
+            const customStyleEl = document.getElementById('custom-style');
+            if (customStyleEl) {
+                ambientThemeObserver.observe(customStyleEl, { childList: true, characterData: true, subtree: true });
             }
         } catch {
             // ignore
         }
-        return false;
     }
 
     function tryExtractCoverAuraRgb(coverUrl) {
@@ -1614,7 +2055,6 @@ function createImmersiveMusicPlayer({
                     count += 1;
                 }
                 if (count > 0) {
-                    // 适度提亮并柔和化，防止极暗封面抽取出死黑灰
                     let r = Math.round(rSum / count);
                     let g = Math.round(gSum / count);
                     let b = Math.round(bSum / count);
@@ -1633,7 +2073,6 @@ function createImmersiveMusicPlayer({
                     }
                 }
             } catch {
-                // 跨域无 CORS 头图片静默回退情景主题色，绝不报错
                 coverAuraCache.set(coverUrl, '');
             }
         };
@@ -1648,7 +2087,7 @@ function createImmersiveMusicPlayer({
         const pop = root.querySelector('.bbt-im-amb-pop');
         if (!pop) return;
         const rect = root.getBoundingClientRect();
-        pop.classList.toggle('is-flip-up', rect.bottom > window.innerHeight - 235);
+        pop.classList.toggle('is-flip-up', rect.bottom > window.innerHeight - 255);
     }
 
     function computeCurrentAmbientResolved() {
@@ -1667,18 +2106,37 @@ function createImmersiveMusicPlayer({
         const wrap = root.querySelector('.bbt-im-amb-wrap');
         if (!wrap) return;
         const s = getSettings();
-        const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
-        const blurPx = Math.round(4 + opacity * 20);
-        const borderAlpha = (0.05 + opacity * 0.24).toFixed(3);
-        const shadowAlpha = (0.04 + opacity * 0.34).toFixed(3);
-        const resolved = computeCurrentAmbientResolved();
-        const auraRgb = activeCoverAuraRgb || resolved.auraRgb;
+        const docked = isAmbientDockedMode();
+        const { hostTopBar } = docked ? computeAmbientDockTopPx() : { hostTopBar: detectHostTopBar() };
+        const palette = sampleHostThemePalette(hostTopBar);
+        ambientIsLightHost = palette.isLight;
 
-        wrap.style.setProperty('--bbt-amb-alpha', opacity.toFixed(2));
+        const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
+        const blurPx = docked ? 0 : Math.round(opacity * 14);
+        const borderAlpha = (0.08 + opacity * 0.16).toFixed(3);
+        const shadowAlpha = (0.04 + opacity * 0.22).toFixed(3);
+        const resolved = computeCurrentAmbientResolved();
+        const auraRgb = activeCoverAuraRgb || palette.accentRgb.join(', ');
+
+        wrap.style.setProperty('--bbt-amb-chrome-bg', palette.chromeRgb.join(', '));
+        wrap.style.setProperty('--bbt-amb-ink-rgb', palette.inkRgb.join(', '));
+        wrap.style.setProperty('--bbt-amb-ink', `rgba(${palette.inkRgb.join(', ')}, 0.88)`);
+        wrap.style.setProperty('--bbt-amb-sub', `rgba(${palette.inkRgb.join(', ')}, 0.58)`);
+        wrap.style.setProperty('--bbt-amb-hairline', palette.inkRgb.join(', '));
+        wrap.style.setProperty('--bbt-amb-border', palette.borderCss);
+        wrap.style.setProperty('--bbt-amb-accent-rgb', palette.accentRgb.join(', '));
+        wrap.style.setProperty('--bbt-amb-aura', auraRgb);
+        wrap.style.setProperty('--bbt-amb-alpha', (docked ? 1 : opacity).toFixed(2));
         wrap.style.setProperty('--bbt-amb-blur', `${blurPx}px`);
         wrap.style.setProperty('--bbt-amb-border-alpha', borderAlpha);
         wrap.style.setProperty('--bbt-amb-shadow-alpha', shadowAlpha);
-        wrap.style.setProperty('--bbt-amb-aura', auraRgb);
+        wrap.style.setProperty(
+            '--bbt-amb-text-shadow',
+            docked || opacity >= 0.72
+                ? 'none'
+                : (palette.isLight ? '0 1px 4px rgba(255, 255, 255, 0.75)' : '0 1px 5px rgba(0, 0, 0, 0.5)'),
+        );
+        wrap.classList.toggle('is-docked', docked);
         wrap.classList.toggle('is-auto-dim', s.immersiveMusicAmbientAutoDim !== false);
 
         if (wrap.dataset.ambFx !== resolved.fx) {
@@ -1750,7 +2208,7 @@ function createImmersiveMusicPlayer({
         const rect = canvas.parentElement.getBoundingClientRect();
         const dpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 2);
         const w = Math.max(180, Math.round(rect.width || 330));
-        const h = Math.max(44, Math.round(rect.height || 56));
+        const h = Math.max(30, Math.round(rect.height || 36));
         ambientCanvasSize = { w, h };
         canvas.width = w * dpr;
         canvas.height = h * dpr;
@@ -2762,6 +3220,9 @@ function createImmersiveMusicPlayer({
         const skin = normalizeSkinMode(s.immersiveMusicSkinMode);
         if (skin !== 'ambient') {
             stopAmbientFxLoop();
+            clearAmbientDockPush();
+            teardownAmbientThemeObserver();
+            root.classList.remove('is-amb-docked');
         }
         const immersionLevel = normalizeImmersionLevel(s.immersiveMusicImmersionLevel);
         const playMode = normalizePlayMode(s.immersiveMusicPlayMode);
@@ -2930,10 +3391,11 @@ function createImmersiveMusicPlayer({
             return;
         }
 
-        // 4. 情景微条态（Ambient Micro-Bar：4 款子风格 + 独立底壳调透 + 条下 56px 渐隐微特效）
+        // 4. 情景微条态（独立贴顶通栏融顶栏 & 自由悬浮双态 + 100% 跟随酒馆当前美化配色）
         if (skin === 'ambient') {
-            ambientIsLightHost = detectIsLightHostTheme();
             const ambStyle = normalizeAmbientStyle(s.immersiveMusicAmbientStyle);
+            const ambDock = normalizeAmbientDockMode(s.immersiveMusicAmbientDock);
+            const isDocked = ambDock !== 'float';
             const ambFxSetting = normalizeAmbientFxMode(s.immersiveMusicAmbientFx);
             const ambDensity = normalizeAmbientDensity(s.immersiveMusicAmbientDensity);
             const ambOpacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
@@ -2945,14 +3407,16 @@ function createImmersiveMusicPlayer({
             }
 
             const wrap = document.createElement('div');
-            wrap.className = `bbt-im-amb-wrap${ambientIsLightHost ? ' is-light-host' : ''}${s.immersiveMusicAmbientAutoDim !== false ? ' is-auto-dim' : ''}${ambientPopoverOpen ? ' is-popover-open' : ''}`;
+            wrap.className = `bbt-im-amb-wrap${isDocked ? ' is-docked' : ''}${s.immersiveMusicAmbientAutoDim !== false ? ' is-auto-dim' : ''}${ambientPopoverOpen ? ' is-popover-open' : ''}`;
 
             const bar = document.createElement('div');
             bar.className = 'bbt-im-amb-bar';
             bar.dataset.ambStyle = ambStyle;
-            bar.title = '按住拖动（近中线自动轻磁吸）；右侧可调毛玻璃透明度、切换 4 款风格与渐隐微特效';
+            bar.title = isDocked
+                ? '已实色融入顶边栏；向下拖动可脱离为悬浮微条，点右侧调节按钮可切换排版与微特效'
+                : '按住拖动（拉至屏幕顶边自动实色贴顶融合）；右侧可切贴顶/悬浮、实度与微特效';
 
-            // 左侧前导微件：随 4 款子风格自适应切换
+            // 左侧前导微件：随 4 款排版子风格自适应切换
             if (ambStyle !== 'editorial') {
                 const lead = document.createElement('div');
                 lead.className = 'bbt-im-amb-lead';
@@ -2981,7 +3445,7 @@ function createImmersiveMusicPlayer({
                 bar.append(lead);
             }
 
-            // 单行羽化歌词视窗
+            // 单行纤细歌词视窗
             const lyricVp = document.createElement('div');
             lyricVp.className = 'bbt-im-amb-lyric-vp';
             const lyricLine = document.createElement('div');
@@ -2990,7 +3454,7 @@ function createImmersiveMusicPlayer({
                 || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
             lyricVp.append(lyricLine);
 
-            // 右侧极微控制栏（平时半隐不抢正文，悬停/轻点清晰显现）
+            // 右侧极微控制栏
             const acts = document.createElement('div');
             acts.className = 'bbt-im-amb-acts';
 
@@ -3013,7 +3477,7 @@ function createImmersiveMusicPlayer({
             const tuneBtn = document.createElement('button');
             tuneBtn.type = 'button';
             tuneBtn.className = 'bbt-im-amb-btn';
-            tuneBtn.title = '调节毛玻璃透明度 / 切换 4 款微条风格与情景微特效';
+            tuneBtn.title = '切换融顶栏/悬浮、排版风格与条下渐隐微特效';
             tuneBtn.innerHTML = '<i class="fa-solid fa-sliders"></i>';
             tuneBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -3039,7 +3503,7 @@ function createImmersiveMusicPlayer({
 
             bar.append(lyricVp, acts, progTrack);
 
-            // 条下 56px 渐隐情景特效裙摆（pointer-events: none 完全穿透）
+            // 条下 36px 纤细渐隐情景特效裙摆（pointer-events: none 完全穿透）
             const curtain = document.createElement('div');
             curtain.className = 'bbt-im-amb-curtain';
             curtain.setAttribute('aria-hidden', 'true');
@@ -3049,11 +3513,29 @@ function createImmersiveMusicPlayer({
             canvasEl.className = 'bbt-im-amb-canvas';
             curtain.append(mistEl, canvasEl);
 
-            // 微条内置快调浮层
+            // 微条内置快调浮层（100% 跟随当前美化配色）
             const pop = document.createElement('div');
             pop.className = 'bbt-im-amb-pop';
 
-            // 1) 4 款高级子风格快切
+            // 1) 贴顶形态快切：融顶栏（实色满宽） / 贴屏顶（0px实色） / 自由悬浮
+            const dockGrid = document.createElement('div');
+            dockGrid.className = 'bbt-im-amb-pop-grid3';
+            for (const dkKey of ['dock_auto', 'dock_top', 'float']) {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = `bbt-im-amb-pop-chip${ambDock === dkKey ? ' is-active' : ''}`;
+                chip.textContent = IMMERSIVE_MUSIC_AMBIENT_DOCK_META[dkKey].shortLabel;
+                chip.title = IMMERSIVE_MUSIC_AMBIENT_DOCK_META[dkKey].label;
+                chip.addEventListener('click', () => {
+                    s.immersiveMusicAmbientDock = dkKey;
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                    render();
+                });
+                dockGrid.append(chip);
+            }
+
+            // 2) 4 款排版子风格快切
             const styleGrid = document.createElement('div');
             styleGrid.className = 'bbt-im-amb-pop-grid4';
             for (const stKey of ['vision', 'editorial', 'acoustic', 'aura']) {
@@ -3071,34 +3553,53 @@ function createImmersiveMusicPlayer({
                 styleGrid.append(chip);
             }
 
-            // 2) 毛玻璃底壳浓度滑杆（无重绘顺滑实时调节）
-            const opacityRow = document.createElement('div');
-            opacityRow.className = 'bbt-im-amb-pop-row';
-            const opLabel = document.createElement('span');
-            opLabel.textContent = '毛玻璃';
-            opLabel.style.opacity = '0.82';
-            const opRange = document.createElement('input');
-            opRange.type = 'range';
-            opRange.className = 'bbt-im-range';
-            opRange.min = '8';
-            opRange.max = '92';
-            opRange.value = String(Math.round(ambOpacity * 100));
-            const opVal = document.createElement('span');
-            opVal.style.fontFamily = 'ui-monospace, monospace';
-            opVal.style.width = '30px';
-            opVal.style.textAlign = 'right';
-            opVal.textContent = `${Math.round(ambOpacity * 100)}%`;
-            opRange.addEventListener('input', () => {
-                const nextOp = clampAmbientOpacity(Number(opRange.value) / 100);
-                s.immersiveMusicAmbientOpacity = nextOp;
-                opVal.textContent = `${Math.round(nextOp * 100)}%`;
-                applyAmbientCssVariables();
-                saveSettings?.();
-                onAmbientSettingsChange?.();
-            });
-            opacityRow.append(opLabel, opRange, opVal);
+            // 3) 贴顶态：阅读区让位开关；悬浮态：底板实度滑杆（0%~100%）
+            let midControlRow = null;
+            if (isDocked) {
+                midControlRow = document.createElement('div');
+                midControlRow.className = 'bbt-im-amb-pop-row';
+                const pushBtn = document.createElement('button');
+                pushBtn.type = 'button';
+                pushBtn.className = `bbt-im-amb-pop-chip${s.immersiveMusicAmbientPushChat !== false ? ' is-active' : ''}`;
+                pushBtn.style.flex = '1';
+                pushBtn.textContent = s.immersiveMusicAmbientPushChat !== false ? '阅读区自动让位：开' : '阅读区自动让位：关';
+                pushBtn.title = '贴顶时为聊天区自动下移 22px，彻底避免正文顶部被遮挡';
+                pushBtn.addEventListener('click', () => {
+                    s.immersiveMusicAmbientPushChat = !(s.immersiveMusicAmbientPushChat !== false);
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                    render();
+                });
+                midControlRow.append(pushBtn);
+            } else {
+                midControlRow = document.createElement('div');
+                midControlRow.className = 'bbt-im-amb-pop-row';
+                const opLabel = document.createElement('span');
+                opLabel.textContent = '实度';
+                opLabel.style.opacity = '0.82';
+                const opRange = document.createElement('input');
+                opRange.type = 'range';
+                opRange.className = 'bbt-im-range';
+                opRange.min = '0';
+                opRange.max = '100';
+                opRange.value = String(Math.round(ambOpacity * 100));
+                const opVal = document.createElement('span');
+                opVal.style.fontFamily = 'ui-monospace, monospace';
+                opVal.style.width = '34px';
+                opVal.style.textAlign = 'right';
+                opVal.textContent = `${Math.round(ambOpacity * 100)}%`;
+                opRange.addEventListener('input', () => {
+                    const nextOp = clampAmbientOpacity(Number(opRange.value) / 100);
+                    s.immersiveMusicAmbientOpacity = nextOp;
+                    opVal.textContent = `${Math.round(nextOp * 100)}%`;
+                    applyAmbientCssVariables();
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                });
+                midControlRow.append(opLabel, opRange, opVal);
+            }
 
-            // 3) 8 档情景微特效快切
+            // 4) 8 档情景微特效快切
             const fxGrid = document.createElement('div');
             fxGrid.className = 'bbt-im-amb-pop-grid4';
             for (const fxKey of ['auto', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist', 'off']) {
@@ -3116,7 +3617,7 @@ function createImmersiveMusicPlayer({
                 fxGrid.append(chip);
             }
 
-            // 4) 特效浓度 + 闲置按钮半隐
+            // 5) 特效浓度 + 闲置半隐按钮
             const footRow = document.createElement('div');
             footRow.className = 'bbt-im-amb-pop-row';
             const densityBtn = document.createElement('button');
@@ -3144,12 +3645,17 @@ function createImmersiveMusicPlayer({
             });
             footRow.append(densityBtn, autoDimBtn);
 
-            pop.append(styleGrid, opacityRow, fxGrid, footRow);
+            pop.append(dockGrid, styleGrid, midControlRow, fxGrid, footRow);
             wrap.append(bar, curtain, pop);
             root.append(wrap);
 
-            attachDragBehavior(bar);
+            if (isDocked) {
+                attachDockedBarDragToDetach(bar);
+            } else {
+                attachDragBehavior(bar);
+            }
             clampPositionToViewport();
+            setupAmbientThemeObserver();
             resizeAmbientCanvas();
             ambientActiveFx = '';
             applyAmbientCssVariables();
@@ -3453,6 +3959,7 @@ function createImmersiveMusicPlayer({
         resizeHandler = () => {
             clampPositionToViewport();
             if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+                applyAmbientCssVariables();
                 resizeAmbientCanvas();
                 syncAmbientPopoverFlip();
             }
@@ -3477,6 +3984,8 @@ function createImmersiveMusicPlayer({
         pendingPlayCandidates = [];
         fallbackAttemptedForTrackId = '';
         stopAmbientFxLoop();
+        clearAmbientDockPush();
+        teardownAmbientThemeObserver();
         if (lyricSwitchTimer) {
             clearTimeout(lyricSwitchTimer);
             lyricSwitchTimer = null;
@@ -3539,7 +4048,9 @@ function createImmersiveMusicPlayer({
         refreshAmbientVisuals: () => {
             if (!mounted || !root) return;
             if (normalizeSkinMode(getSettings()?.immersiveMusicSkinMode) === 'ambient') {
+                clampPositionToViewport();
                 applyAmbientCssVariables();
+                resizeAmbientCanvas();
             }
         },
         setSkinMode,

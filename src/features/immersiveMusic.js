@@ -29,6 +29,7 @@ import {
     extractStoryMusicQuery,
     mergeTracksDedupe,
     normalizeAmbientDensity,
+    normalizeAmbientDockMode,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeApiBaseUrl,
@@ -1132,9 +1133,13 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const skinEl = $('#bai_bai_toolkit_immersive_music_skin_mode');
     const focusBtn = $('#bai_bai_toolkit_immersive_music_focus_player');
     const ambientBox = $('#bai_bai_toolkit_immersive_music_ambient_box');
+    const ambientDockEl = $('#bai_bai_toolkit_immersive_music_ambient_dock');
     const ambientStyleEl = $('#bai_bai_toolkit_immersive_music_ambient_style');
     const ambientFxEl = $('#bai_bai_toolkit_immersive_music_ambient_fx');
     const ambientDensityEl = $('#bai_bai_toolkit_immersive_music_ambient_density');
+    const ambientPushRow = $('#bai_bai_toolkit_immersive_music_ambient_push_row');
+    const ambientPushChatEl = $('#bai_bai_toolkit_immersive_music_ambient_push_chat');
+    const ambientOpacityRow = $('#bai_bai_toolkit_immersive_music_ambient_opacity_row');
     const ambientOpacityEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity');
     const ambientOpacityValEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity_val');
     const ambientAutoDimEl = $('#bai_bai_toolkit_immersive_music_ambient_autodim');
@@ -1224,10 +1229,14 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         const state = getImmersiveMusicState();
 
         const skinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
+        const ambDockMode = normalizeAmbientDockMode(settings.immersiveMusicAmbientDock);
+        const ambIsDocked = ambDockMode !== 'float';
         const ambOpacityPct = Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100);
 
         bodyPanel.toggle(enabled);
         ambientBox.toggle(skinMode === 'ambient');
+        ambientPushRow.toggle(ambIsDocked);
+        ambientOpacityRow.toggle(!ambIsDocked);
         apiUrlRow.toggle(apiMode === 'netease' || apiMode === 'meting');
         neteaseOnlyBox.toggle(apiMode === 'netease');
         mainApiBox.toggle(storyMode === 'main_api');
@@ -1238,6 +1247,9 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         if (skinEl.length) {
             skinEl.val(skinMode);
         }
+        if (ambientDockEl.length) {
+            ambientDockEl.val(ambDockMode);
+        }
         if (ambientStyleEl.length) {
             ambientStyleEl.val(normalizeAmbientStyle(settings.immersiveMusicAmbientStyle));
         }
@@ -1246,6 +1258,9 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         }
         if (ambientDensityEl.length) {
             ambientDensityEl.val(normalizeAmbientDensity(settings.immersiveMusicAmbientDensity));
+        }
+        if (ambientPushChatEl.length) {
+            ambientPushChatEl.prop('checked', settings.immersiveMusicAmbientPushChat !== false);
         }
         if (ambientOpacityEl.length) {
             ambientOpacityEl.val(String(ambOpacityPct));
@@ -1327,6 +1342,16 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             getImmersiveMusicState().player?.setSkinMode(settings.immersiveMusicSkinMode);
         });
 
+    ambientDockEl
+        .val(normalizeAmbientDockMode(settings.immersiveMusicAmbientDock))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientDock = normalizeAmbientDockMode($(this).val());
+            persist();
+            renderPanelDynamic();
+            getImmersiveMusicState().player?.render();
+        });
+
     ambientStyleEl
         .val(normalizeAmbientStyle(settings.immersiveMusicAmbientStyle))
         .off('change.baiBaiToolkitImmersiveMusic')
@@ -1352,6 +1377,15 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             settings.immersiveMusicAmbientDensity = normalizeAmbientDensity($(this).val());
             persist();
             getImmersiveMusicState().player?.render();
+        });
+
+    ambientPushChatEl
+        .prop('checked', settings.immersiveMusicAmbientPushChat !== false)
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientPushChat = Boolean($(this).prop('checked'));
+            persist();
+            getImmersiveMusicState().player?.refreshAmbientVisuals?.();
         });
 
     ambientOpacityEl

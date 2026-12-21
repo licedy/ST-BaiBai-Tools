@@ -763,7 +763,7 @@
                                             <span style="min-width: 78px;">播放器形态</span>
                                             <select id="bai_bai_toolkit_immersive_music_skin_mode" class="text_pole" style="flex: 1;">
                                                 <option value="pill">迷你胶囊（简约小条）</option>
-                                                <option value="ambient">情景微条（极窄透明 · 渐隐氛围特效）</option>
+                                                <option value="ambient">情景微条（22px 极窄 · 实色融顶栏 / 悬浮双态）</option>
                                                 <option value="vinyl">灵动唱片（旋转黑胶）</option>
                                                 <option value="lyrics">悬浮歌词（双行同步）</option>
                                                 <option value="full">完整音乐面板</option>
@@ -777,23 +777,33 @@
                                             </div>
                                         </div>
 
-                                        <!-- 情景微条专属配置（选中「情景微条」时自动展开；也可直接在微条右侧调音键实时快调） -->
+                                        <!-- 情景微条专属配置（选中「情景微条」时自动展开；配色 100% 跟随当前美化） -->
                                         <div id="bai_bai_toolkit_immersive_music_ambient_box"
                                             class="flex-container flexFlowColumn"
                                             style="display: none; gap: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(128, 128, 145, 0.08); border: 1px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.22));">
                                             <label class="flex-container alignItemCenter flexGap5"
+                                                for="bai_bai_toolkit_immersive_music_ambient_dock"
+                                                title="「融入顶栏」与「紧贴屏顶」均为 100% 满宽实色顶边条（无毛玻璃透字、左右 0px 贴边），直接跟随当前酒馆美化配色；向下拖拽可脱附为悬浮微条。">
+                                                <span style="min-width: 72px; font-size: 0.92em;">贴附形态</span>
+                                                <select id="bai_bai_toolkit_immersive_music_ambient_dock" class="text_pole" style="flex: 1;">
+                                                    <option value="dock_auto">融入顶栏（实色满宽 · 有顶栏自动接在正下方）</option>
+                                                    <option value="dock_top">紧贴屏顶（实色满宽 · 始终 0px 贴屏幕最顶边）</option>
+                                                    <option value="float">自由悬浮（可拖拽 · 拖至顶边自动磁吸融顶栏）</option>
+                                                </select>
+                                            </label>
+                                            <label class="flex-container alignItemCenter flexGap5"
                                                 for="bai_bai_toolkit_immersive_music_ambient_style"
-                                                title="四款极窄单行视觉方案（高 27~30px），均不遮挡正文阅读；也可直接在微条右侧调音浮层一键快切。">
-                                                <span style="min-width: 72px; font-size: 0.92em;">微条风格</span>
+                                                title="配色全部实时跟随酒馆当前美化，四款仅切换左侧元素与排版风格。">
+                                                <span style="min-width: 72px; font-size: 0.92em;">排版风格</span>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_style" class="text_pole" style="flex: 1;">
-                                                    <option value="vision">凝霜浮光（光学毛玻璃胶囊 · 底部呼吸光丝）</option>
-                                                    <option value="editorial">留白书签（左右无界羽化 · 电影字幕衬线感）</option>
-                                                    <option value="acoustic">黑金弦线（声学精密标尺 · 左侧等宽时间码）</option>
-                                                    <option value="aura">流光拾色（19px 微封面 · 封面/情景色彩晕染）</option>
+                                                    <option value="vision">原生极简（极细脉冲点 · 底部细进度丝）</option>
+                                                    <option value="editorial">留白书签（衬线居中 · 电影字幕感）</option>
+                                                    <option value="acoustic">声学时间码（左侧等宽时间码 · 顶部进度弦）</option>
+                                                    <option value="aura">微封面拾色（15px 微缩专辑 · 轻晕染点缀）</option>
                                                 </select>
                                             </label>
                                             <div class="flex-container alignItemCenter flexGap5"
-                                                title="特效严格限制在窄条正下方 56px 渐隐遮罩内，面积不足全屏 1%、30fps 省电节流且完全穿透点击，绝不遮挡或卡顿正文。">
+                                                title="特效严格限制在窄条正下方 36px 渐隐遮罩内，30fps 省电节流且完全穿透点击，绝不遮挡或卡顿正文。">
                                                 <span style="min-width: 72px; font-size: 0.92em;">渐隐特效</span>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_fx" class="text_pole" style="flex: 1;">
                                                     <option value="auto">随剧情情景自动联动（雨夜细雨 / 冬夜初雪 / 酒吧暖烬）</option>
@@ -803,22 +813,31 @@
                                                     <option value="fireflies">星尘萤火</option>
                                                     <option value="embers">暖烬浮光</option>
                                                     <option value="mist">声波雾霭（纯 CSS 零粒子轻雾）</option>
-                                                    <option value="off">关闭微特效（仅极窄毛玻璃条）</option>
+                                                    <option value="off">关闭微特效（纯极细顶边歌词条）</option>
                                                 </select>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_density" class="text_pole" style="width: 96px; flex-shrink: 0;" title="微特效粒子克制度">
                                                     <option value="subtle">轻盈点缀</option>
                                                     <option value="rich">沉浸氛围</option>
                                                 </select>
                                             </div>
-                                            <div class="flex-container alignItemCenter flexGap5"
-                                                title="独立调节毛玻璃底壳浓度（8% 空气隐形 ~ 92% 凝霜深底），底壳化薄时歌词文字依旧清晰可读。">
-                                                <span style="min-width: 72px; font-size: 0.92em;">毛玻璃度</span>
-                                                <input id="bai_bai_toolkit_immersive_music_ambient_opacity" type="range" min="8" max="92" step="1" value="46" style="flex: 1;">
-                                                <span id="bai_bai_toolkit_immersive_music_ambient_opacity_val" style="min-width: 36px; text-align: right; font-size: 0.88em; opacity: 0.85;">46%</span>
+                                            <label class="checkbox_label"
+                                                id="bai_bai_toolkit_immersive_music_ambient_push_row"
+                                                for="bai_bai_toolkit_immersive_music_ambient_push_chat"
+                                                style="align-items: center; font-size: 0.92em;"
+                                                title="贴顶通栏态下自动为聊天阅读区增加 22px 顶部安全让位，正文从微条底边线下方干净起行，零遮挡、关闭即无痕恢复。">
+                                                <input id="bai_bai_toolkit_immersive_music_ambient_push_chat" type="checkbox" class="checkbox">
+                                                <span>贴顶时聊天阅读区自动让位（彻底不遮正文）</span>
+                                            </label>
+                                            <div id="bai_bai_toolkit_immersive_music_ambient_opacity_row"
+                                                class="flex-container alignItemCenter flexGap5"
+                                                title="仅自由悬浮态生效：调节底板不透明度（0% 纯浮字 ~ 100% 实色不透字）；贴顶态始终为 100% 纯实色融顶栏。">
+                                                <span style="min-width: 72px; font-size: 0.92em;">悬浮实度</span>
+                                                <input id="bai_bai_toolkit_immersive_music_ambient_opacity" type="range" min="0" max="100" step="1" value="72" style="flex: 1;">
+                                                <span id="bai_bai_toolkit_immersive_music_ambient_opacity_val" style="min-width: 38px; text-align: right; font-size: 0.88em; opacity: 0.85;">72%</span>
                                             </div>
                                             <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_ambient_autodim"
                                                 style="align-items: center; font-size: 0.92em;"
-                                                title="开启后平时微条右侧小控键会自动退隐至 25% 透明度，仅留纯净歌词浮于字间；鼠标悬停或手指轻触时立即清晰显现。">
+                                                title="开启后平时微条右侧小控键会自动淡隐，悬停或轻触时清晰显现。">
                                                 <input id="bai_bai_toolkit_immersive_music_ambient_autodim" type="checkbox" class="checkbox">
                                                 <span>闲置时自动半隐微条右侧控制小按钮（阅读更纯粹）</span>
                                             </label>

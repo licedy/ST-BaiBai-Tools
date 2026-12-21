@@ -17,6 +17,7 @@ import {
     isMetadataLyricLine,
     mergeTracksDedupe,
     normalizeAmbientDensity,
+    normalizeAmbientDockMode,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeApiMode,
@@ -505,13 +506,18 @@ test('Ambient Micro-Bar skin, 4 luxury sub-styles, opacity bounds and story-link
     }
     assert.equal(normalizeAmbientFxMode('invalid'), 'auto');
 
+    for (const dk of ['dock_auto', 'dock_top', 'float']) {
+        assert.equal(normalizeAmbientDockMode(dk), dk);
+    }
+    assert.equal(normalizeAmbientDockMode('invalid_dock'), 'dock_auto');
+
     assert.equal(normalizeAmbientDensity('subtle'), 'subtle');
     assert.equal(normalizeAmbientDensity('rich'), 'rich');
     assert.equal(normalizeAmbientDensity('other'), 'subtle');
 
-    assert.equal(clampAmbientOpacity(undefined), 0.46);
-    assert.equal(clampAmbientOpacity(0.01), 0.08);
-    assert.equal(clampAmbientOpacity(0.99), 0.92);
+    assert.equal(clampAmbientOpacity(undefined), 0.72);
+    assert.equal(clampAmbientOpacity(-0.2), 0);
+    assert.equal(clampAmbientOpacity(1.4), 1);
     assert.equal(clampAmbientOpacity(0.35), 0.35);
 
     // 自动随剧情/曲名/歌词切换渐隐微特效

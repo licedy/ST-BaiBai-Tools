@@ -87,6 +87,8 @@ const defaultSettings = {
     immersiveMusicSkinMode: 'pill',
     immersiveMusicAmbientStyle: 'vision',
     immersiveMusicAmbientOpacity: 0.46,
+    immersiveMusicAmbientDock: 'dock_auto',
+    immersiveMusicAmbientPushChat: true,
     immersiveMusicAmbientFx: 'auto',
     immersiveMusicAmbientDensity: 'subtle',
     immersiveMusicAmbientAutoDim: true,

@@ -11,6 +11,7 @@
 const IMMERSIVE_MUSIC_PROMPT_KEY = 'bai_bai_toolkit_immersive_music';
 const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'ambient', 'full']);
 const IMMERSIVE_MUSIC_AMBIENT_STYLES = new Set(['vision', 'editorial', 'acoustic', 'aura']);
+const IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES = new Set(['dock_auto', 'dock_top', 'float']);
 const IMMERSIVE_MUSIC_AMBIENT_FX_MODES = new Set(['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist']);
 const IMMERSIVE_MUSIC_AMBIENT_DENSITIES = new Set(['subtle', 'rich']);
 const IMMERSIVE_MUSIC_PLAY_MODES = new Set(['list', 'single', 'shuffle']);
@@ -24,10 +25,16 @@ const IMMERSIVE_MUSIC_SUB_API_SOURCES = new Set(['custom', 'shared', 'st_main'])
 const IMMERSIVE_MUSIC_SUB_API_TIMINGS = new Set(['async_zero_delay', 'blocking_pre_inject']);
 
 const IMMERSIVE_MUSIC_AMBIENT_STYLE_META = {
-    vision: { label: '凝霜浮光（光学胶囊）', shortLabel: '凝霜' },
-    editorial: { label: '留白书签（无界羽化）', shortLabel: '书签' },
-    acoustic: { label: '黑金弦线（声学标尺）', shortLabel: '弦线' },
-    aura: { label: '流光拾色（氛围晕染）', shortLabel: '拾色' },
+    vision: { label: '原生极简（脉冲微光）', shortLabel: '极简' },
+    editorial: { label: '留白书签（衬线居中）', shortLabel: '书签' },
+    acoustic: { label: '声学时间码（顶弦进度）', shortLabel: '时间码' },
+    aura: { label: '微封面拾色（微缩专辑）', shortLabel: '微封面' },
+};
+
+const IMMERSIVE_MUSIC_AMBIENT_DOCK_META = {
+    dock_auto: { label: '融入顶栏（实色满宽 · 自动接顶栏）', shortLabel: '融顶栏' },
+    dock_top: { label: '紧贴屏顶（实色满宽 · 0px 贴顶）', shortLabel: '贴屏顶' },
+    float: { label: '自由悬浮（可拖拽 · 可调透明）', shortLabel: '悬浮' },
 };
 
 const IMMERSIVE_MUSIC_AMBIENT_FX_META = {
@@ -345,6 +352,11 @@ function normalizeAmbientStyle(style) {
     return IMMERSIVE_MUSIC_AMBIENT_STYLES.has(val) ? val : 'vision';
 }
 
+function normalizeAmbientDockMode(dock) {
+    const val = String(dock || 'dock_auto').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES.has(val) ? val : 'dock_auto';
+}
+
 function normalizeAmbientFxMode(fx) {
     const val = String(fx || 'auto').trim().toLowerCase();
     return IMMERSIVE_MUSIC_AMBIENT_FX_MODES.has(val) ? val : 'auto';
@@ -357,8 +369,8 @@ function normalizeAmbientDensity(density) {
 
 function clampAmbientOpacity(value) {
     const num = Number(value);
-    if (!Number.isFinite(num)) return 0.46;
-    return Math.max(0.08, Math.min(0.92, Math.round(num * 100) / 100));
+    if (!Number.isFinite(num)) return 0.72;
+    return Math.max(0, Math.min(1, Math.round(num * 100) / 100));
 }
 
 const AMBIENT_SCENE_FX_RULES = [
@@ -1696,6 +1708,8 @@ export {
     DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE,
     DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE,
     IMMERSIVE_MUSIC_AMBIENT_DENSITIES,
+    IMMERSIVE_MUSIC_AMBIENT_DOCK_META,
+    IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES,
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
     IMMERSIVE_MUSIC_AMBIENT_FX_MODES,
     IMMERSIVE_MUSIC_AMBIENT_STYLES,
@@ -1731,6 +1745,7 @@ export {
     isMetadataLyricLine,
     mergeTracksDedupe,
     normalizeAmbientDensity,
+    normalizeAmbientDockMode,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeApiBaseUrl,
