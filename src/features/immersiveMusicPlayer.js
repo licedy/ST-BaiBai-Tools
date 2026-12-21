@@ -415,6 +415,8 @@ function injectPlayerStyles() {
     width: 82px;
 }
 #${PLAYER_ROOT_ID} .bbt-im-lyric-box {
+    position: relative;
+    flex-shrink: 0;
     max-height: 92px;
     overflow-y: auto;
     padding: 6px 12px;
@@ -611,6 +613,7 @@ function createImmersiveMusicPlayer({
     let playbackSessionToken = 0;
     let recentPlayedTitles = [];
     let pendingLyricPromises = new Map();
+    let manualLyricScrollPauseUntil = 0;
 
     function recordRecentTrackTitle(track) {
         const title = String(track?.title || '').trim();
@@ -941,6 +944,7 @@ function createImmersiveMusicPlayer({
         parsedLyrics = parseLrcLyrics(track.lrc || '');
         activeLyricIndex = -1;
         lastLyricRenderKey = '';
+        manualLyricScrollPauseUntil = 0;
         isLoadingTrack = true;
         render();
 
@@ -1094,6 +1098,7 @@ function createImmersiveMusicPlayer({
     function setSkinMode(nextMode) {
         const s = getSettings();
         s.immersiveMusicSkinMode = normalizeSkinMode(nextMode);
+        manualLyricScrollPauseUntil = 0;
         saveSettings?.();
         render();
         clampPositionToViewport();
@@ -1360,6 +1365,45 @@ function createImmersiveMusicPlayer({
         }
     }
 
+    function scrollActiveLyricIntoView({ smooth = true, force = false } = {}) {
+        if (!root || !mounted || activeLyricIndex < 0) return;
+        if (!force && Date.now() < manualLyricScrollPauseUntil) return;
+        const lyricBox = root.querySelector('.bbt-im-lyric-box');
+        if (!lyricBox) return;
+        const lines = lyricBox.querySelectorAll('.bbt-im-lyric-line');
+        const activeEl = lines[activeLyricIndex];
+        if (!activeEl) return;
+
+        const computeAndScroll = () => {
+            if (!lyricBox.isConnected || !activeEl.isConnected) return;
+            const boxHeight = lyricBox.clientHeight;
+            if (boxHeight <= 0) return;
+            const boxRect = lyricBox.getBoundingClientRect();
+            const lineRect = activeEl.getBoundingClientRect();
+            let lineTopInContent;
+            if (boxRect.height > 0 && lineRect.height > 0) {
+                const innerBoxTop = boxRect.top + (lyricBox.clientTop || 0);
+                lineTopInContent = (lineRect.top - innerBoxTop) + lyricBox.scrollTop;
+            } else {
+                lineTopInContent = activeEl.offsetParent === lyricBox
+                    ? activeEl.offsetTop
+                    : (activeEl.offsetTop - lyricBox.offsetTop);
+            }
+            const lineHeight = lineRect.height || activeEl.clientHeight || 20;
+            const targetTop = Math.max(0, lineTopInContent - (boxHeight / 2) + (lineHeight / 2));
+            if (smooth) {
+                lyricBox.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+                lyricBox.scrollTop = targetTop;
+            }
+        };
+
+        computeAndScroll();
+        if (!smooth && lyricBox.clientHeight <= 0 && typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(computeAndScroll);
+        }
+    }
+
     function updateLivePlaybackDom() {
         if (!root || !mounted) return;
         const duration = Number.isFinite(audio.duration) && audio.duration > 0
@@ -1407,11 +1451,7 @@ function createImmersiveMusicPlayer({
                 lines.forEach((el, i) => {
                     el.classList.toggle('is-active', i === activeLyricIndex);
                 });
-                const activeEl = lines[activeLyricIndex];
-                if (activeEl) {
-                    const top = activeEl.offsetTop - lyricBox.clientHeight / 2 + activeEl.clientHeight / 2;
-                    lyricBox.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-                }
+                scrollActiveLyricIntoView({ smooth: true, force: false });
             }
 
             const renderKey = `${currentTrack?.id || ''}:${activeLyricIndex}`;
@@ -2131,8 +2171,10 @@ function createImmersiveMusicPlayer({
         range.className = 'bbt-im-range bbt-im-progress-input';
         range.addEventListener('change', () => {
             if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                manualLyricScrollPauseUntil = 0;
                 audio.currentTime = (Number(range.value) / 1000) * audio.duration;
                 updateLivePlaybackDom();
+                scrollActiveLyricIntoView({ smooth: true, force: true });
             }
         });
         const totSpan = document.createElement('span');
@@ -2217,6 +2259,11 @@ function createImmersiveMusicPlayer({
         // 同步歌词区
         const lyricBox = document.createElement('div');
         lyricBox.className = 'bbt-im-lyric-box';
+        const markManualLyricScroll = () => {
+            manualLyricScrollPauseUntil = Date.now() + 3500;
+        };
+        lyricBox.addEventListener('wheel', markManualLyricScroll, { passive: true });
+        lyricBox.addEventListener('touchmove', markManualLyricScroll, { passive: true });
         if (parsedLyrics.length > 0) {
             parsedLyrics.forEach((entry, i) => {
                 const line = document.createElement('div');
@@ -2224,8 +2271,10 @@ function createImmersiveMusicPlayer({
                 line.textContent = entry.text;
                 line.addEventListener('click', () => {
                     if (currentTrack?.source !== 'companion' && Number.isFinite(entry.time)) {
+                        manualLyricScrollPauseUntil = 0;
                         audio.currentTime = entry.time;
                         updateLivePlaybackDom();
+                        scrollActiveLyricIntoView({ smooth: true, force: true });
                     }
                 });
                 lyricBox.append(line);
@@ -2272,6 +2321,7 @@ function createImmersiveMusicPlayer({
 
         attachDragBehavior(header);
         updateLivePlaybackDom();
+        scrollActiveLyricIntoView({ smooth: false, force: true });
         clampPositionToViewport();
     }
 
