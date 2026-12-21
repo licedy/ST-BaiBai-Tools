@@ -3,21 +3,29 @@ import assert from 'node:assert/strict';
 
 import {
     buildImmersiveMusicPrompt,
+    buildSubApiSongPickerMessages,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
+    extractExplicitSongFromStory,
+    extractMainApiBgmDirective,
     extractStoryMusicQuery,
     findActiveLyricIndex,
     formatDurationSeconds,
     getLyricSnippetForPrompt,
+    isInstrumentalOnlyLyrics,
+    isMetadataLyricLine,
     mergeTracksDedupe,
     normalizeApiMode,
     normalizeNeteaseCookie,
+    normalizeSubApiTiming,
     normalizeTrack,
     parseCustomStoryMoodRules,
     parseImportedPlaylistPayload,
     parseLrcLyrics,
     parseNeteasePlaylistId,
     parsePlainTextPlaylist,
+    parseSubApiSongPickerResponse,
+    rankStorySearchResults,
     stripNonStoryMarkup,
 } from '../src/features/immersiveMusicCore.js';
 
@@ -50,9 +58,62 @@ test('parseLrcLyrics handles multi-timestamp lines, ms precision and chronologic
     assert.equal(snippet, '为你弹奏萧邦的夜曲 / 纪念我死去的爱情 / 为你弹奏萧邦的夜曲');
 });
 
-test('getLyricSnippetForPrompt falls back to plain lyrics when no LRC timestamps exist', () => {
-    const snippet = getLyricSnippetForPrompt([], -1, '晚风吹过旧街口\n灯火映在你眼眸\n无需言语也温柔\n第四行应截断');
-    assert.equal(snippet, '晚风吹过旧街口 / 灯火映在你眼眸 / 无需言语也温柔');
+test('getLyricSnippetForPrompt strips credit metadata, handles prelude smart segment, full_summary and current_line', () => {
+    const richLrc = [
+        '[00:00.00]作词 : 方文山',
+        '[00:01.00]作曲 : 周杰伦',
+        '[00:02.00]编曲 : 洪敬尧',
+        '[00:03.00]制作人 : 周杰伦',
+        '[00:15.00]故事的小黄花',
+        '[00:18.00]从出生那年就飘着',
+        '[00:22.00]童年的荡秋千',
+        '[00:25.00]随记忆一直晃到现在',
+        '[00:30.00]吹着前奏望着天空',
+        '[00:34.00]我想起花瓣试着掉落',
+        '[00:39.00]为你翘课的那一天',
+        '[00:42.00]花落的那一天',
+        '[00:45.00]教室的那一间',
+        '[00:48.00]我怎么看不见',
+        '[00:52.00]消失的下雨天',
+        '[00:55.00]我好想再淋一遍',
+    ].join('\n');
+
+    const parsed = parseLrcLyrics(richLrc);
+    assert.equal(isMetadataLyricLine('作词 : 方文山'), true);
+    assert.equal(isMetadataLyricLine('故事的小黄花'), false);
+
+    // 1. 刚切歌还在前奏或作词名单（activeIndex = 1）时，segment 模式必须跳过作词作曲并提取 7 句核心段落！
+    const preludeSegment = getLyricSnippetForPrompt(parsed, 1, '', { lyricMode: 'segment' });
+    assert.equal(preludeSegment.includes('作词'), false);
+    assert.equal(preludeSegment.includes('编曲'), false);
+    assert.equal(preludeSegment.split(' / ').length, 7);
+    assert.ok(preludeSegment.includes('为你翘课的那一天'));
+
+    // 2. 正在唱到第 8 行（吹着前奏望着天空）时，segment 取前 1 句 + 当前句 + 后 5 句连贯段落
+    const playingSegment = getLyricSnippetForPrompt(parsed, 8, '', { lyricMode: 'segment' });
+    const playingLines = playingSegment.split(' / ');
+    assert.equal(playingLines.length, 7);
+    assert.equal(playingLines[0], '随记忆一直晃到现在');
+    assert.equal(playingLines[1], '吹着前奏望着天空');
+
+    // 3. full_summary 提取全曲去重核心句
+    const summary = getLyricSnippetForPrompt(parsed, -1, '', { lyricMode: 'full_summary' });
+    assert.equal(summary.includes('作曲'), false);
+    assert.equal(summary.split(' / ').length, 12);
+
+    // 4. current_line 兼容 3 句极简实时模式与无时间戳回退
+    const plainCurrent = getLyricSnippetForPrompt(
+        [],
+        -1,
+        '作词：某某\n晚风吹过旧街口\n灯火映在你眼眸\n无需言语也温柔\n第四行应截断',
+        { lyricMode: 'current_line' },
+    );
+    assert.equal(plainCurrent, '晚风吹过旧街口 / 灯火映在你眼眸 / 无需言语也温柔');
+
+    // 5. 纯音乐占位歌词不注入伪台词
+    const instLrc = '[00:00.00]纯音乐，请欣赏';
+    assert.equal(isInstrumentalOnlyLyrics(instLrc), true);
+    assert.equal(getLyricSnippetForPrompt(parseLrcLyrics(instLrc), 0), '');
 });
 
 test('parseNeteasePlaylistId and normalizeNeteaseCookie parse all common user inputs', () => {
@@ -67,26 +128,123 @@ test('parseNeteasePlaylistId and normalizeNeteaseCookie parse all common user in
     assert.equal(normalizeNeteaseCookie('MUSIC_U=abc123; __csrf=xyz'), 'MUSIC_U=abc123; __csrf=xyz');
 });
 
-test('extractStoryMusicQuery strips hidden reasoning tags and supports custom user rules', () => {
-    // <think> 中的“战斗爆炸”不应干扰可见正文里的雨夜离别情绪
+test('extractExplicitSongFromStory recognizes in-story songs while ignoring books/manuals/contracts', () => {
+    const nonMusic = '他翻开了桌上的古籍《九阴真经》，随后又签下了那份《保密协议》。';
+    assert.equal(extractExplicitSongFromStory(nonMusic), null);
+
+    const withArtist = '耳机里正单曲循环着周杰伦的《晴天》，窗外的蝉鸣忽远忽近。';
+    const m1 = extractExplicitSongFromStory(withArtist);
+    assert.ok(m1);
+    assert.equal(m1.title, '晴天');
+    assert.equal(m1.artist, '周杰伦');
+    assert.equal(m1.query, '晴天 周杰伦');
+    assert.equal(m1.explicitSong, true);
+
+    const colonPlay = '车载屏幕亮着——正在播放：平凡之路 - 朴树';
+    const m2 = extractExplicitSongFromStory(colonPlay);
+    assert.ok(m2);
+    assert.equal(m2.title, '平凡之路');
+    assert.equal(m2.artist, '朴树');
+});
+
+test('extractStoryMusicQuery matches scenario+mood vocal pools, explicit songs, rotation and custom rules', () => {
+    // <think> 中的“战斗爆炸”不应干扰可见正文里的雨夜离别情景
     const story = '<think>分析一下是不是要写战斗和爆炸，先不写。</think>\n```html\n<div>战斗</div>\n```\n窗外正下着暴雨，她在雨夜里轻轻擦去眼泪，独自告别。';
     const clean = stripNonStoryMarkup(story);
     assert.equal(clean.includes('爆炸'), false);
 
-    const extracted = extractStoryMusicQuery(story);
-    assert.equal(extracted.moodLabel, '雨夜忧伤');
+    const extracted = extractStoryMusicQuery(story, '', { rotationSeed: 0 });
+    assert.equal(extracted.moodLabel, '雨夜思念 · 伤感离别');
     assert.ok(extracted.matchedKeywords.includes('暴雨'));
+    assert.equal(extracted.query, '雨天 孙燕姿');
+    assert.equal(extracted.candidates.length, 3);
 
-    // 自定义规则优先于内置规则
-    const customRulesText = '雨夜,告别 => 日系钢琴 坂本龙一\n海边,落日 -> CityPop';
+    // 近期已播防重复轮换
+    const rotated = extractStoryMusicQuery(story, '', {
+        rotationSeed: 0,
+        excludeTitles: ['雨天'],
+    });
+    assert.notEqual(rotated.candidates[0].title, '雨天');
+
+    // 正文写到在听具体歌曲时直接最高优先（仅次于用户自定义规则）
+    const explicitStory = '两人在酒吧吧台微醺碰杯，驻唱歌手正低声唱着伍佰的《Last Dance》。';
+    const expExtracted = extractStoryMusicQuery(explicitStory);
+    assert.equal(expExtracted.explicitSong, true);
+    assert.equal(expExtracted.query, 'Last Dance 伍佰');
+
+    // 自定义规则优先于内置规则，支持 | 多候选
+    const customRulesText = '雨夜,告别 => 日系钢琴 坂本龙一 | 晴天 周杰伦\n海边,落日 -> CityPop';
     const parsedRules = parseCustomStoryMoodRules(customRulesText);
     assert.equal(parsedRules.length, 2);
 
-    const customExtracted = extractStoryMusicQuery(story, customRulesText);
+    const customExtracted = extractStoryMusicQuery(story, customRulesText, { rotationSeed: 0 });
     assert.equal(customExtracted.query, '日系钢琴 坂本龙一');
 });
 
-test('buildImmersiveMusicPrompt enforces strict zero-residue guards', () => {
+test('rankStorySearchResults penalizes instrumental/BGM/karaoke tracks when vocalPreference is vocal', () => {
+    const rawTracks = [
+        normalizeTrack({ id: '1', source: 'netease', title: '雨夜伤感（纯音乐）', artist: '轻音乐馆' }),
+        normalizeTrack({ id: '2', source: 'netease', title: '雨天 (伴奏)', artist: '孙燕姿' }),
+        normalizeTrack({ id: '3', source: 'tencent', title: '雨天', artist: '孙燕姿' }),
+    ];
+
+    const vocalRanked = rankStorySearchResults(rawTracks, {
+        targetTitle: '雨天',
+        targetArtist: '孙燕姿',
+        vocalPreference: 'vocal',
+    });
+    assert.equal(vocalRanked[0].id, '3');
+
+    const instRanked = rankStorySearchResults(rawTracks, {
+        vocalPreference: 'instrumental',
+    });
+    assert.equal(instRanked[0].id, '1');
+});
+
+test('Sub-API prompt builder & response parser handle JSON, <think> reasoning, keep and plain fallback', () => {
+    const msgs = buildSubApiSongPickerMessages({
+        storyText: '【角色】\n推开酒馆木门，吧台边放着一杯威士忌。',
+        latestUserText: '我坐到她身边点了一杯金汤力。',
+        currentTrack: { title: '孤勇者', artist: '陈奕迅' },
+        vocalPreference: 'vocal',
+        recentTrackTitles: ['孤勇者'],
+    });
+    assert.equal(msgs.length, 2);
+    assert.ok(msgs[0].content.includes('正文点歌最高优先'));
+    assert.ok(msgs[1].content.includes('《孤勇者》'));
+
+    const parsedJson = parseSubApiSongPickerResponse(
+        '<think>酒吧微醺暧昧场景，孤勇者太燃了不搭，换莫文蔚的阴天。</think>\n```json\n{"action":"switch","scene":"微醺酒吧夜谈","candidates":[{"title":"阴天","artist":"莫文蔚"},{"title":"迷宫","artist":"王若琳"}]}\n```',
+    );
+    assert.equal(parsedJson.action, 'switch');
+    assert.equal(parsedJson.scene, '微醺酒吧夜谈');
+    assert.equal(parsedJson.candidates.length, 2);
+    assert.equal(parsedJson.candidates[0].query, '阴天 莫文蔚');
+
+    const parsedKeep = parseSubApiSongPickerResponse('{"action":"keep","scene":"氛围依旧契合","candidates":[]}');
+    assert.equal(parsedKeep.action, 'keep');
+
+    const parsedPlain = parseSubApiSongPickerResponse('1. 晴天 - 周杰伦\n2. 七里香 - 周杰伦');
+    assert.equal(parsedPlain.action, 'switch');
+    assert.equal(parsedPlain.candidates[0].title, '晴天');
+});
+
+test('extractMainApiBgmDirective parses hidden HTML comment tags while ignoring unclosed <think> drafts', () => {
+    // 流式生成还在 <think> 里打草稿时绝不能误触发搜歌
+    const streamingThink = '<think>等会儿结尾可以配 <!--bgm: 孤勇者 - 陈奕迅 | 战斗--> 先构思正文...';
+    assert.equal(extractMainApiBgmDirective(streamingThink), null);
+
+    // 正文末尾输出隐藏 HTML 注释配乐标记
+    const completedMsg = '<think>写完了。</think>\n雨停之后，阳光洒在教室窗台。\n<!--bgm: 晴天 - 周杰伦 | 校园雨后初晴-->';
+    const dir = extractMainApiBgmDirective(completedMsg);
+    assert.ok(dir);
+    assert.equal(dir.title, '晴天');
+    assert.equal(dir.artist, '周杰伦');
+    assert.equal(dir.query, '晴天 周杰伦');
+    assert.equal(dir.scene, '校园雨后初晴');
+});
+
+test('buildImmersiveMusicPrompt enforces strict zero-residue guards and supports main_api director mode', () => {
     const sampleTrack = normalizeTrack({
         id: '1001',
         source: 'netease',
@@ -95,25 +253,41 @@ test('buildImmersiveMusicPrompt enforces strict zero-residue guards', () => {
         album: '叶惠美',
     });
 
-    // 1. 总开关关闭 -> 必须为空
+    // 1. 总开关关闭 -> 即使开启了 main_api 也必须严格为空（零残留）
     assert.equal(buildImmersiveMusicPrompt({
         enabled: false,
         immersionLevel: 'deep',
         track: sampleTrack,
         isPlaying: true,
         lyricSnippet: '刮风这天我试过握着你手',
+        storyAutoSwitch: true,
+        storySearchMode: 'main_api',
     }), '');
 
-    // 2. 融入程度为 off（纯听歌）-> 必须为空
+    // 2. 融入程度为 off（纯听歌）且未开启 main_api 选歌 -> 必须为空
     assert.equal(buildImmersiveMusicPrompt({
         enabled: true,
         immersionLevel: 'off',
         track: sampleTrack,
         isPlaying: true,
         lyricSnippet: '刮风这天我试过握着你手',
+        storyAutoSwitch: true,
+        storySearchMode: 'sub_api',
     }), '');
 
-    // 3. 无曲目 -> 必须为空
+    // 3. 融入程度为 off（纯听歌），但开启了 main_api 跟随正文选歌 -> 仅注入配乐联动指令，不注入歌词融入要求
+    const directorOnly = buildImmersiveMusicPrompt({
+        enabled: true,
+        immersionLevel: 'off',
+        track: sampleTrack,
+        isPlaying: true,
+        storyAutoSwitch: true,
+        storySearchMode: 'main_api',
+    });
+    assert.ok(directorOnly.includes('[剧情配乐实时联动指令]'));
+    assert.equal(directorOnly.includes('[当前伴随剧情播放的背景音乐]'), false);
+
+    // 4. 无曲目且非 main_api -> 必须为空
     assert.equal(buildImmersiveMusicPrompt({
         enabled: true,
         immersionLevel: 'medium',
@@ -121,7 +295,7 @@ test('buildImmersiveMusicPrompt enforces strict zero-residue guards', () => {
         isPlaying: true,
     }), '');
 
-    // 4. 暂停且未开启暂停保持 -> 必须为空
+    // 5. 暂停且未开启暂停保持 -> 必须为空
     assert.equal(buildImmersiveMusicPrompt({
         enabled: true,
         immersionLevel: 'subtle',
@@ -130,7 +304,7 @@ test('buildImmersiveMusicPrompt enforces strict zero-residue guards', () => {
         injectWhenPaused: false,
     }), '');
 
-    // 5. 暂停但开启了暂停保持 -> 正常注入
+    // 6. 暂停但开启了暂停保持 -> 正常注入
     const pausedPrompt = buildImmersiveMusicPrompt({
         enabled: true,
         immersionLevel: 'subtle',
@@ -141,7 +315,7 @@ test('buildImmersiveMusicPrompt enforces strict zero-residue guards', () => {
     assert.ok(pausedPrompt.includes('《晴天》'));
     assert.ok(pausedPrompt.includes('轻度（氛围点缀）'));
 
-    // 6. 外置伴侣模式无需浏览内 isPlaying 也应注入
+    // 7. 外置伴侣模式无需浏览器内 isPlaying 也应注入
     const companionTrack = normalizeTrack({
         source: 'companion',
         title: '富士山下',
@@ -179,12 +353,81 @@ test('buildImmersiveMusicPrompt supports custom prompt templates and duration fo
     assert.equal(formatDurationSeconds(125.9), '02:05');
 });
 
-test('normalizeApiMode defaults to builtin and supports all modes', () => {
+test('normalizeApiMode and normalizeSubApiTiming default safely and support all modes', () => {
     assert.equal(normalizeApiMode(''), 'builtin');
     assert.equal(normalizeApiMode('unknown'), 'builtin');
     assert.equal(normalizeApiMode('builtin'), 'builtin');
     assert.equal(normalizeApiMode('netease'), 'netease');
     assert.equal(normalizeApiMode('local'), 'local');
+
+    assert.equal(normalizeSubApiTiming(''), 'async_zero_delay');
+    assert.equal(normalizeSubApiTiming('invalid'), 'async_zero_delay');
+    assert.equal(normalizeSubApiTiming('async_zero_delay'), 'async_zero_delay');
+    assert.equal(normalizeSubApiTiming('blocking_pre_inject'), 'blocking_pre_inject');
+});
+
+test('custom Main-API and Sub-API prompt templates render user edits and clear to zero residue when toggled off', () => {
+    const sampleTrack = normalizeTrack({
+        id: '2002',
+        source: 'netease',
+        title: '阴天',
+        artist: '莫文蔚',
+    });
+
+    const customMainTpl = '[自定义主API配乐条目]\n当前={{current_title}}({{current_artist}})\n偏好={{vocal_guide}}\n请在末尾输出 <!--bgm: 歌名 - 歌手 | 场景-->';
+    const activeMain = buildImmersiveMusicPrompt({
+        enabled: true,
+        immersionLevel: 'off',
+        track: sampleTrack,
+        isPlaying: true,
+        storyAutoSwitch: true,
+        storySearchMode: 'main_api',
+        vocalPreference: 'vocal',
+        customMainApiTemplate: customMainTpl,
+    });
+    assert.ok(activeMain.includes('[自定义主API配乐条目]'));
+    assert.ok(activeMain.includes('当前=阴天(莫文蔚)'));
+    assert.ok(activeMain.includes('带有人声歌词的知名歌曲'));
+
+    // 一旦关闭“根据剧情自动搜歌”、切换走 main_api 或关闭总开关，自定义主 API 注入词也必须立即 100% 清零
+    assert.equal(buildImmersiveMusicPrompt({
+        enabled: true,
+        immersionLevel: 'off',
+        track: sampleTrack,
+        isPlaying: true,
+        storyAutoSwitch: false,
+        storySearchMode: 'main_api',
+        customMainApiTemplate: customMainTpl,
+    }), '');
+    assert.equal(buildImmersiveMusicPrompt({
+        enabled: true,
+        immersionLevel: 'off',
+        track: sampleTrack,
+        isPlaying: true,
+        storyAutoSwitch: true,
+        storySearchMode: 'sub_api',
+        customMainApiTemplate: customMainTpl,
+    }), '');
+    assert.equal(buildImmersiveMusicPrompt({
+        enabled: false,
+        immersionLevel: 'deep',
+        track: sampleTrack,
+        isPlaying: true,
+        storyAutoSwitch: true,
+        storySearchMode: 'main_api',
+        customTemplate: '自定义融入={{title}}',
+        customMainApiTemplate: customMainTpl,
+    }), '');
+
+    // 副 API 自定义系统提示词模板编辑与 {{vocal_rule}} 渲染
+    const customSubMsgs = buildSubApiSongPickerMessages({
+        storyText: '夜晚的海风吹过甲板。',
+        vocalPreference: 'instrumental',
+        customSystemTemplate: '你是我的专属配乐师。\n{{vocal_rule}}\n请输出 JSON。',
+    });
+    assert.ok(customSubMsgs[0].content.startsWith('你是我的专属配乐师。'));
+    assert.ok(customSubMsgs[0].content.includes('经典电影原声'));
+    assert.ok(customSubMsgs[0].content.endsWith('请输出 JSON。'));
 });
 
 test('parsePlainTextPlaylist parses diverse text song list formats and deduplicates', () => {

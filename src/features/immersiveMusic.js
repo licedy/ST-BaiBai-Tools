@@ -16,25 +16,49 @@ import {
 } from './immersiveMusicApi.js';
 import {
     DEFAULT_IMMERSIVE_MUSIC_PROMPT_TEMPLATE,
+    DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE,
+    DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE,
     IMMERSIVE_MUSIC_PROMPT_KEY,
     buildImmersiveMusicPrompt,
+    buildSubApiSongPickerMessages,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
+    extractExplicitSongFromStory,
+    extractMainApiBgmDirective,
     extractStoryMusicQuery,
     mergeTracksDedupe,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
+    normalizeLyricMode,
     normalizeNeteaseCookie,
     normalizeQuality,
     normalizeSkinMode,
+    normalizeStorySearchMode,
+    normalizeSubApiSource,
+    normalizeSubApiTiming,
+    normalizeVocalPreference,
     parseImportedPlaylistPayload,
+    parseSubApiSongPickerResponse,
 } from './immersiveMusicCore.js';
+import {
+    SHARED_CHANNELS_EVENT,
+    fetchSubApiModels,
+    listSharedSubApiChannels,
+    normalizeSubApiBaseUrl,
+    requestSubApiCompletion,
+    testSubApiConnection,
+} from './immersiveMusicLlm.js';
+import {
+    isCurrentGenerationStopped,
+    subscribeGenerationStop,
+} from './generationLifecycle.js';
 import { createImmersiveMusicPlayer } from './immersiveMusicPlayer.js';
 import { extensionState, saveExtensionSettings, settings } from './state.js';
 
 const IMMERSIVE_MUSIC_STATE_KEY = '__baiBaiToolkitImmersiveMusic';
-const STORY_AUTO_SWITCH_COOLDOWN_MS = 90_000;
+const DEFAULT_STORY_AUTO_COOLDOWN_SEC = 60;
+const STREAM_BGM_CHECK_THROTTLE_MS = 480;
 
 function getImmersiveMusicState() {
     return extensionState[IMMERSIVE_MUSIC_STATE_KEY] ??= {
@@ -42,16 +66,22 @@ function getImmersiveMusicState() {
         eventHandlers: [],
         lastAutoStoryMood: '',
         lastAutoStoryAt: 0,
+        lastExplicitSongKey: '',
+        lastMainApiBgmKey: '',
+        lastSubApiContextKey: '',
+        lastStreamBgmCheckAt: 0,
+        subApiPickingInFlight: false,
+        sharedChannelListenerBound: false,
         lastInjectedPrompt: '',
         refreshPanelUi: null,
     };
 }
 
-function getLatestStoryText() {
+function getLatestStoryText(maxCount = 2) {
     const context = getContext();
     const chat = Array.isArray(context?.chat) ? context.chat : [];
     const snippets = [];
-    for (let i = chat.length - 1; i >= 0 && snippets.length < 2; i -= 1) {
+    for (let i = chat.length - 1; i >= 0 && snippets.length < maxCount; i -= 1) {
         const msg = chat[i];
         if (!msg || msg.is_system) continue;
         const text = String(msg.mes || '').trim();
@@ -62,9 +92,78 @@ function getLatestStoryText() {
     return snippets.reverse().join('\n');
 }
 
-function getStorySearchRecommendation() {
-    const text = getLatestStoryText();
-    return extractStoryMusicQuery(text, settings.immersiveMusicStoryMoodRules || '');
+function getStoryContextForSubApi(maxMessages = 4) {
+    const context = getContext();
+    const chat = Array.isArray(context?.chat) ? context.chat : [];
+    const picked = [];
+    for (let i = chat.length - 1; i >= 0 && picked.length < maxMessages; i -= 1) {
+        const msg = chat[i];
+        if (!msg || msg.is_system) continue;
+        const text = String(msg.mes || '').trim();
+        if (!text) continue;
+        const speaker = msg.name || (msg.is_user ? '玩家' : '角色');
+        picked.push({
+            isUser: Boolean(msg.is_user),
+            formatted: `【${speaker}】\n${text}`,
+            raw: text,
+        });
+    }
+    picked.reverse();
+    const last = picked[picked.length - 1];
+    const latestUserText = last?.isUser ? last.raw : '';
+    const storyParts = last?.isUser ? picked.slice(0, -1) : picked;
+    return {
+        storyText: storyParts.map(item => item.formatted).join('\n\n'),
+        latestUserText,
+        combinedRaw: picked.map(item => item.raw).join('\n'),
+    };
+}
+
+function getStorySearchRecommendation(customText) {
+    const state = getImmersiveMusicState();
+    const text = customText !== undefined ? customText : getLatestStoryText(2);
+    return extractStoryMusicQuery(text, settings.immersiveMusicStoryMoodRules || '', {
+        vocalPreference: settings.immersiveMusicVocalPreference,
+        excludeTitles: state.player?.getRecentPlayedTitles?.() || [],
+    });
+}
+
+function isSameTrackPlaying(track, candidateTitle) {
+    if (!track || !track.title || !candidateTitle) return false;
+    const normA = String(track.title).trim().toLowerCase().replace(/\s+/g, '');
+    const normB = String(candidateTitle).trim().toLowerCase().replace(/\s+/g, '');
+    return Boolean(normA && normA === normB);
+}
+
+async function requestSubApiSongDecision({ signal } = {}) {
+    const state = getImmersiveMusicState();
+    const snap = state.player?.getPlaybackSnapshot?.() || {};
+    const { storyText, latestUserText, combinedRaw } = getStoryContextForSubApi(4);
+    if (!combinedRaw.trim()) {
+        return { action: 'none', scene: '', candidates: [] };
+    }
+
+    const messages = buildSubApiSongPickerMessages({
+        storyText,
+        latestUserText,
+        currentTrack: snap.track || null,
+        vocalPreference: settings.immersiveMusicVocalPreference,
+        recentTrackTitles: state.player?.getRecentPlayedTitles?.() || [],
+        customSystemTemplate: settings.immersiveMusicSubApiPromptTemplate,
+    });
+
+    const rawReply = await requestSubApiCompletion({
+        source: normalizeSubApiSource(settings.immersiveMusicSubApiSource),
+        sharedChannelId: String(settings.immersiveMusicSubApiSharedChannelId || ''),
+        url: String(settings.immersiveMusicSubApiUrl || ''),
+        apiKey: String(settings.immersiveMusicSubApiKey || ''),
+        model: String(settings.immersiveMusicSubApiModel || ''),
+        timeoutSec: Number(settings.immersiveMusicSubApiTimeoutSec) || 15,
+        messages,
+        signal,
+    });
+
+    return parseSubApiSongPickerResponse(rawReply);
 }
 
 /**
@@ -110,6 +209,10 @@ function syncImmersiveMusicPrompt() {
         lyricSnippet: snap.lyricSnippet,
         moodLabel: snap.moodLabel,
         customTemplate: settings.immersiveMusicPromptTemplate,
+        customMainApiTemplate: settings.immersiveMusicMainApiPromptTemplate,
+        storyAutoSwitch: settings.immersiveMusicStoryAutoSwitch === true,
+        storySearchMode: settings.immersiveMusicStorySearchMode,
+        vocalPreference: settings.immersiveMusicVocalPreference,
     });
 
     if (!promptText) {
@@ -144,6 +247,258 @@ function refreshPromptPreview() {
     }
 }
 
+function getCooldownMs() {
+    const sec = Number(settings.immersiveMusicStoryCooldownSec);
+    const validSec = Number.isFinite(sec) && sec >= 0 ? sec : DEFAULT_STORY_AUTO_COOLDOWN_SEC;
+    return validSec * 1000;
+}
+
+function getSubApiContextFingerprint(recentRaw) {
+    const context = getContext();
+    const chat = Array.isArray(context?.chat) ? context.chat : [];
+    const lastMsg = chat[chat.length - 1];
+    return `${chat.length}:${lastMsg?.swipe_id ?? 0}:${String(recentRaw || '').slice(-180)}`;
+}
+
+/**
+ * 执行一次副 API 思考选歌 + 搜歌开播 + LRC 歌词预拉取 + 提示词槽同步。
+ * 既可用于「零延迟模式」下的后台闲时预选/发送并发，也可用于「本轮强注入模式」下的发送前等待。
+ */
+async function executeSubApiAutoPick({
+    toastTitle = '声临其境',
+    bindToGenerationStop = false,
+} = {}) {
+    const state = getImmersiveMusicState();
+    if (
+        settings.immersiveMusicEnabled !== true
+        || settings.immersiveMusicStoryAutoSwitch !== true
+        || settings.immersiveMusicApiMode === 'local'
+        || normalizeStorySearchMode(settings.immersiveMusicStorySearchMode) !== 'sub_api'
+        || !state.player
+        || state.subApiPickingInFlight
+    ) {
+        return;
+    }
+
+    const snap = state.player.getPlaybackSnapshot();
+    const recentRaw = getLatestStoryText(2);
+    if (!recentRaw.trim()) {
+        return;
+    }
+
+    const contextKey = getSubApiContextFingerprint(recentRaw);
+    if (state.lastSubApiContextKey === contextKey) {
+        return;
+    }
+
+    const explicitMention = extractExplicitSongFromStory(recentRaw);
+    const now = Date.now();
+    const hasActiveTrack = Boolean(snap.track && snap.track.title);
+
+    // 已有正在播放的歌且正文未新点播歌曲时，遵守冷却时间
+    if (hasActiveTrack && !explicitMention && (now - Number(state.lastAutoStoryAt || 0) < getCooldownMs())) {
+        return;
+    }
+
+    const abortController = new AbortController();
+    const unsubscribeStop = bindToGenerationStop
+        ? subscribeGenerationStop(() => {
+            abortController.abort();
+        })
+        : () => {};
+    state.subApiPickingInFlight = true;
+
+    try {
+        const decision = await requestSubApiSongDecision({ signal: abortController.signal });
+        if (abortController.signal.aborted || (bindToGenerationStop && isCurrentGenerationStopped())) {
+            return;
+        }
+
+        state.lastSubApiContextKey = contextKey;
+        state.lastAutoStoryAt = Date.now();
+        if (decision.action === 'keep' || decision.candidates.length === 0) {
+            syncImmersiveMusicPrompt();
+            return;
+        }
+
+        const primary = decision.candidates[0];
+        const latestSnap = state.player?.getPlaybackSnapshot?.() || snap;
+        if (isSameTrackPlaying(latestSnap.track, primary.title) && latestSnap.isPlaying) {
+            syncImmersiveMusicPrompt();
+            return;
+        }
+
+        const matchedTrack = await state.player.playStoryRecommendation({
+            title: primary.title,
+            artist: primary.artist,
+            query: primary.query,
+            moodLabel: decision.scene || `AI 选歌《${primary.title}》`,
+            candidates: decision.candidates,
+        }, {
+            autoPlay: true,
+            awaitLyricsMs: 2400,
+        });
+
+        if (abortController.signal.aborted || (bindToGenerationStop && isCurrentGenerationStopped())) {
+            return;
+        }
+
+        syncImmersiveMusicPrompt();
+
+        if (matchedTrack) {
+            state.lastAutoStoryMood = decision.scene || matchedTrack.title;
+            globalThis.toastr?.info(
+                `副 API 选歌：《${matchedTrack.title}》 - ${matchedTrack.artist}${decision.scene ? `（${decision.scene}）` : ''}`,
+                toastTitle,
+                { timeOut: 2600 },
+            );
+        }
+    } catch (error) {
+        if (abortController.signal.aborted || (bindToGenerationStop && isCurrentGenerationStopped())) {
+            return;
+        }
+        console.warn(`${LOG_PREFIX} [声临其境] 副 API 选歌失败，尝试本地正文点歌兜底`, error);
+        if (explicitMention && !isSameTrackPlaying(snap.track, explicitMention.title)) {
+            const fbTrack = await state.player?.playStoryRecommendation({
+                ...explicitMention,
+                candidates: [{ title: explicitMention.title, artist: explicitMention.artist, query: explicitMention.query }],
+            }, { autoPlay: true, awaitLyricsMs: 1800 });
+            syncImmersiveMusicPrompt();
+            if (fbTrack) {
+                globalThis.toastr?.info(`已识别正文曲目并切歌：《${fbTrack.title}》`, '声临其境', { timeOut: 2400 });
+            }
+        }
+    } finally {
+        state.subApiPickingInFlight = false;
+        unsubscribeStop();
+    }
+}
+
+/**
+ * 发送消息前钩子（GENERATION_AFTER_COMMANDS）：
+ * - 默认 `async_zero_delay`（零延迟模式）：立刻同步已预选就绪的歌曲与歌词提示词并 0 毫秒放行主 API，绝不卡回复速度！同时后台并发启动副 API 补选；
+ * - 可选 `blocking_pre_inject`（本轮强注入模式）：先 await 副 API 选歌搜曲拉完歌词，再放行主 API。
+ */
+async function handlePreGenerationStoryMusic(type, options, dryRun) {
+    syncImmersiveMusicPrompt();
+    if (dryRun || type === 'quiet' || isCurrentGenerationStopped()) {
+        return;
+    }
+
+    if (
+        settings.immersiveMusicEnabled !== true
+        || settings.immersiveMusicStoryAutoSwitch !== true
+        || settings.immersiveMusicApiMode === 'local'
+        || normalizeStorySearchMode(settings.immersiveMusicStorySearchMode) !== 'sub_api'
+    ) {
+        return;
+    }
+
+    const timing = normalizeSubApiTiming(settings.immersiveMusicSubApiTiming);
+    if (timing === 'blocking_pre_inject') {
+        await executeSubApiAutoPick({
+            toastTitle: '声临其境 · 已注入本轮',
+            bindToGenerationStop: true,
+        });
+        return;
+    }
+
+    // 默认零延迟模式：不 await，主 API 0 毫秒直发，副 API 在后台与主模型思考并行工作
+    void executeSubApiAutoPick({
+        toastTitle: '声临其境 · 后台并行切歌',
+        bindToGenerationStop: true,
+    });
+}
+
+/**
+ * 方式三（主 API 跟随正文选歌）：监听流式输出与消息渲染完成，实时捕获 <!--bgm: 歌名 - 歌手 | 情景--> 标记并搜歌开播。
+ */
+function checkMainApiBgmDirectiveFromLatestMessage({ isFinalRender = false } = {}) {
+    const state = getImmersiveMusicState();
+    if (
+        settings.immersiveMusicEnabled !== true
+        || settings.immersiveMusicStoryAutoSwitch !== true
+        || settings.immersiveMusicApiMode === 'local'
+        || normalizeStorySearchMode(settings.immersiveMusicStorySearchMode) !== 'main_api'
+        || !state.player
+    ) {
+        return;
+    }
+
+    const now = Date.now();
+    if (!isFinalRender && now - Number(state.lastStreamBgmCheckAt || 0) < STREAM_BGM_CHECK_THROTTLE_MS) {
+        return;
+    }
+    state.lastStreamBgmCheckAt = now;
+
+    const context = getContext();
+    const chat = Array.isArray(context?.chat) ? context.chat : [];
+    if (chat.length === 0) return;
+
+    const mesId = chat.length - 1;
+    const msg = chat[mesId];
+    if (!msg || msg.is_user || msg.is_system) return;
+
+    const rawMes = String(msg.mes || '');
+    if (!rawMes) return;
+
+    const swipeId = msg.swipe_id ?? 0;
+    const directive = extractMainApiBgmDirective(rawMes);
+    const snap = state.player.getPlaybackSnapshot();
+
+    if (directive && directive.query) {
+        const dedupeKey = `${mesId}:${swipeId}:${directive.query.toLowerCase()}`;
+        if (state.lastMainApiBgmKey === dedupeKey) {
+            return;
+        }
+        state.lastMainApiBgmKey = dedupeKey;
+        state.lastAutoStoryAt = now;
+        state.lastAutoStoryMood = directive.scene || directive.title;
+
+        if (isSameTrackPlaying(snap.track, directive.title) && snap.isPlaying) {
+            return;
+        }
+
+        void state.player.playStoryRecommendation({
+            ...directive,
+            moodLabel: directive.scene,
+        }, { autoPlay: true, awaitLyricsMs: 1800 }).then((matched) => {
+            if (matched) {
+                globalThis.toastr?.info(
+                    `跟随正文配乐：《${matched.title}》 - ${matched.artist}${directive.scene ? `（${directive.scene}）` : ''}`,
+                    '声临其境',
+                    { timeOut: 2600 },
+                );
+            }
+        });
+        return;
+    }
+
+    // 若生成结束主模型未写 <!--bgm:...--> 标记，但正文中明确描写了正在听/唱《某首歌》，同样精准兜底搜播！
+    if (isFinalRender) {
+        const explicit = extractExplicitSongFromStory(rawMes);
+        if (explicit) {
+            const expKey = `${mesId}:${swipeId}:explicit:${explicit.query.toLowerCase()}`;
+            if (state.lastExplicitSongKey === expKey || (isSameTrackPlaying(snap.track, explicit.title) && snap.isPlaying)) {
+                return;
+            }
+            state.lastExplicitSongKey = expKey;
+            state.lastAutoStoryAt = now;
+            void state.player.playStoryRecommendation({
+                ...explicit,
+                candidates: [{ title: explicit.title, artist: explicit.artist, query: explicit.query }],
+            }, { autoPlay: true, awaitLyricsMs: 1800 }).then((matched) => {
+                if (matched) {
+                    globalThis.toastr?.info(`识别到正文曲目《${matched.title}》，已自动播放`, '声临其境', { timeOut: 2600 });
+                }
+            });
+        }
+    }
+}
+
+/**
+ * 方式一（免 API 本地情景+点歌识曲）及消息完成兜底：
+ */
 function handleCharacterMessageRenderedForStoryMusic() {
     const state = getImmersiveMusicState();
     if (
@@ -155,24 +510,86 @@ function handleCharacterMessageRenderedForStoryMusic() {
         return;
     }
 
-    const now = Date.now();
-    if (now - Number(state.lastAutoStoryAt || 0) < STORY_AUTO_SWITCH_COOLDOWN_MS) {
+    const mode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
+    if (mode === 'main_api') {
+        checkMainApiBgmDirectiveFromLatestMessage({ isFinalRender: true });
+        return;
+    }
+    if (mode === 'sub_api') {
+        const context = getContext();
+        const chat = Array.isArray(context?.chat) ? context.chat : [];
+        const lastMsg = chat[chat.length - 1];
+        if (lastMsg && !lastMsg.is_user && !lastMsg.is_system) {
+            // 1. 若 AI 新生成的正文里明确写了在听/唱某首《歌名》，立即精准切歌并同步提示词槽
+            const explicit = extractExplicitSongFromStory(lastMsg.mes || '');
+            const snap = state.player.getPlaybackSnapshot();
+            if (explicit && !isSameTrackPlaying(snap.track, explicit.title)) {
+                const expKey = `${chat.length - 1}:${lastMsg.swipe_id ?? 0}:${explicit.query.toLowerCase()}`;
+                if (state.lastExplicitSongKey !== expKey) {
+                    state.lastExplicitSongKey = expKey;
+                    state.lastAutoStoryAt = Date.now();
+                    void state.player.playStoryRecommendation({
+                        ...explicit,
+                        candidates: [{ title: explicit.title, artist: explicit.artist, query: explicit.query }],
+                    }, { autoPlay: true, awaitLyricsMs: 1800 }).then(() => {
+                        syncImmersiveMusicPrompt();
+                    });
+                    return;
+                }
+            }
+
+            // 2. 零延迟模式下：趁玩家看文与打字的闲暇时间，在后台静默让副 API 读最新剧情选好歌并提前写入提示词槽，下一轮发送 0 延迟直接生效！
+            if (normalizeSubApiTiming(settings.immersiveMusicSubApiTiming) === 'async_zero_delay') {
+                void executeSubApiAutoPick({
+                    toastTitle: '声临其境 · 闲时预选就绪',
+                    bindToGenerationStop: false,
+                });
+            }
+        }
         return;
     }
 
+    // mode === 'local'：免 API 本地情景 + 正文点歌识曲
+    const now = Date.now();
     const rec = getStorySearchRecommendation();
+    const snap = state.player.getPlaybackSnapshot();
+
+    if (rec.explicitSong) {
+        if (isSameTrackPlaying(snap.track, rec.candidates?.[0]?.title || rec.query) && snap.isPlaying) {
+            return;
+        }
+        state.lastAutoStoryMood = rec.moodLabel;
+        state.lastAutoStoryAt = now;
+        void state.player.playStoryRecommendation(rec, { autoPlay: true, awaitLyricsMs: 1800 }).then((matched) => {
+            if (matched) {
+                globalThis.toastr?.info(
+                    `识别到正文听歌《${matched.title}》，已自动搜歌播放。`,
+                    '声临其境',
+                    { timeOut: 2600 },
+                );
+            }
+        });
+        return;
+    }
+
+    if (now - Number(state.lastAutoStoryAt || 0) < getCooldownMs()) {
+        return;
+    }
     if (!rec.matchedKeywords.length || rec.moodLabel === state.lastAutoStoryMood) {
         return;
     }
 
     state.lastAutoStoryMood = rec.moodLabel;
     state.lastAutoStoryAt = now;
-    void state.player.runSearch(rec.query, { autoPlayFirst: true, moodLabel: rec.moodLabel });
-    globalThis.toastr?.info(
-        `剧情氛围切换为「${rec.moodLabel}」，已自动搜歌切曲。`,
-        '声临其境',
-        { timeOut: 2600 },
-    );
+    void state.player.playStoryRecommendation(rec, { autoPlay: true, awaitLyricsMs: 1800 }).then((matched) => {
+        if (matched) {
+            globalThis.toastr?.info(
+                `剧情情景切换为「${rec.moodLabel}」，已自动切曲：《${matched.title}》`,
+                '声临其境',
+                { timeOut: 2600 },
+            );
+        }
+    });
 }
 
 function installImmersiveMusicEventHandlers() {
@@ -195,12 +612,18 @@ function installImmersiveMusicEventHandlers() {
         state.eventHandlers.push({ ev, handler });
     };
 
-    // 发送请求前二次同步（或强制清零），杜绝任何残余提示词进入上下文
-    const preGenSync = () => {
+    const preGenStartSync = () => {
         syncImmersiveMusicPrompt();
     };
-    add(event_types.GENERATION_STARTED, preGenSync, true);
-    add(event_types.GENERATION_AFTER_COMMANDS, preGenSync, true);
+    const onStreamToken = () => {
+        checkMainApiBgmDirectiveFromLatestMessage({ isFinalRender: false });
+    };
+
+    add(event_types.GENERATION_STARTED, preGenStartSync, true);
+    add(event_types.GENERATION_AFTER_COMMANDS, handlePreGenerationStoryMusic, true);
+    if (event_types.STREAM_TOKEN_RECEIVED) {
+        add(event_types.STREAM_TOKEN_RECEIVED, onStreamToken, false);
+    }
     add(event_types.CHARACTER_MESSAGE_RENDERED, handleCharacterMessageRenderedForStoryMusic);
 }
 
@@ -217,6 +640,27 @@ function removeImmersiveMusicEventHandlers() {
     state.eventHandlers = [];
 }
 
+async function handleManualDrawerStorySearch() {
+    const mode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
+    if (mode === 'sub_api') {
+        try {
+            const decision = await requestSubApiSongDecision();
+            if (decision.candidates.length > 0) {
+                return {
+                    query: decision.candidates[0].query,
+                    title: decision.candidates[0].title,
+                    artist: decision.candidates[0].artist,
+                    moodLabel: decision.scene || `副 API 选歌《${decision.candidates[0].title}》`,
+                    candidates: decision.candidates,
+                };
+            }
+        } catch (error) {
+            globalThis.toastr?.warning(`副 API 选歌失败，已改用本地情景识曲：${error?.message || ''}`, '声临其境');
+        }
+    }
+    return getStorySearchRecommendation();
+}
+
 function ensurePlayerInstance() {
     const state = getImmersiveMusicState();
     if (!state.player) {
@@ -226,7 +670,7 @@ function ensurePlayerInstance() {
             onStateChange: () => {
                 syncImmersiveMusicPrompt();
             },
-            onRequestStorySearch: () => getStorySearchRecommendation(),
+            onRequestStorySearch: () => handleManualDrawerStorySearch(),
             onOpenImportPlaylist: () => {
                 void openPlaylistImportPopup();
             },
@@ -258,6 +702,9 @@ function applyImmersiveMusic() {
         }
         state.lastAutoStoryMood = '';
         state.lastAutoStoryAt = 0;
+        state.lastExplicitSongKey = '';
+        state.lastMainApiBgmKey = '';
+        state.lastSubApiContextKey = '';
         clearImmersiveMusicPrompt();
     }
 }
@@ -657,6 +1104,11 @@ async function openPlaylistExportPopup() {
 function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {}) {
     settings.immersiveMusicSkinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
     settings.immersiveMusicImmersionLevel = normalizeImmersionLevel(settings.immersiveMusicImmersionLevel);
+    settings.immersiveMusicLyricMode = normalizeLyricMode(settings.immersiveMusicLyricMode);
+    settings.immersiveMusicStorySearchMode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
+    settings.immersiveMusicVocalPreference = normalizeVocalPreference(settings.immersiveMusicVocalPreference);
+    settings.immersiveMusicSubApiSource = normalizeSubApiSource(settings.immersiveMusicSubApiSource);
+    settings.immersiveMusicSubApiTiming = normalizeSubApiTiming(settings.immersiveMusicSubApiTiming);
     // 自动迁移旧版尚未填任何自建地址的用户到「免部署内置搜歌」模式，真正开箱即用
     if (settings.immersiveMusicApiMode === 'netease' && !normalizeApiBaseUrl(settings.immersiveMusicApiBaseUrl)) {
         settings.immersiveMusicApiMode = 'builtin';
@@ -669,6 +1121,7 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const skinEl = $('#bai_bai_toolkit_immersive_music_skin_mode');
     const focusBtn = $('#bai_bai_toolkit_immersive_music_focus_player');
     const levelEl = $('#bai_bai_toolkit_immersive_music_immersion_level');
+    const lyricModeEl = $('#bai_bai_toolkit_immersive_music_lyric_mode');
     const injectPausedEl = $('#bai_bai_toolkit_immersive_music_inject_paused');
     const templateEl = $('#bai_bai_toolkit_immersive_music_prompt_template');
     const resetTemplateBtn = $('#bai_bai_toolkit_immersive_music_reset_template');
@@ -686,6 +1139,27 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const cookieLoginBtn = $('#bai_bai_toolkit_immersive_music_cookie_login');
     const logoutBtn = $('#bai_bai_toolkit_immersive_music_logout');
     const storyAutoEl = $('#bai_bai_toolkit_immersive_music_story_auto');
+    const storyModeEl = $('#bai_bai_toolkit_immersive_music_story_mode');
+    const vocalPrefEl = $('#bai_bai_toolkit_immersive_music_vocal_pref');
+    const mainApiBox = $('#bai_bai_toolkit_immersive_music_main_api_box');
+    const mainApiTemplateEl = $('#bai_bai_toolkit_immersive_music_main_api_template');
+    const resetMainApiTemplateBtn = $('#bai_bai_toolkit_immersive_music_reset_main_api_template');
+    const subApiBox = $('#bai_bai_toolkit_immersive_music_sub_api_box');
+    const subApiTimingEl = $('#bai_bai_toolkit_immersive_music_sub_api_timing');
+    const subApiSourceEl = $('#bai_bai_toolkit_immersive_music_sub_api_source');
+    const subApiSharedRow = $('#bai_bai_toolkit_immersive_music_sub_api_shared_row');
+    const subApiChannelEl = $('#bai_bai_toolkit_immersive_music_sub_api_channel');
+    const subApiCustomBox = $('#bai_bai_toolkit_immersive_music_sub_api_custom_box');
+    const subApiUrlEl = $('#bai_bai_toolkit_immersive_music_sub_api_url');
+    const subApiKeyEl = $('#bai_bai_toolkit_immersive_music_sub_api_key');
+    const subApiModelEl = $('#bai_bai_toolkit_immersive_music_sub_api_model');
+    const subApiModelsListEl = $('#bai_bai_toolkit_immersive_music_sub_api_models_list');
+    const fetchSubModelsBtn = $('#bai_bai_toolkit_immersive_music_fetch_sub_models');
+    const testSubApiBtn = $('#bai_bai_toolkit_immersive_music_test_sub_api');
+    const testSubPickBtn = $('#bai_bai_toolkit_immersive_music_sub_api_test_pick');
+    const subApiStatusEl = $('#bai_bai_toolkit_immersive_music_sub_api_status');
+    const subApiTemplateEl = $('#bai_bai_toolkit_immersive_music_sub_api_template');
+    const resetSubApiTemplateBtn = $('#bai_bai_toolkit_immersive_music_reset_sub_api_template');
     const storyRulesEl = $('#bai_bai_toolkit_immersive_music_story_rules');
     const importPlaylistBtn = $('#bai_bai_toolkit_immersive_music_import_playlist');
     const exportPlaylistBtn = $('#bai_bai_toolkit_immersive_music_export_playlist');
@@ -698,20 +1172,70 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         saveSettings?.();
     };
 
+    const renderSharedChannelsSelect = () => {
+        if (!subApiChannelEl.length) return;
+        const channels = listSharedSubApiChannels();
+        subApiChannelEl.empty();
+        if (channels.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '（暂未检测到柏宝砚/柏宝书共享渠道，可切至独立填写）';
+            subApiChannelEl.append(opt);
+            return;
+        }
+        for (const ch of channels) {
+            const opt = document.createElement('option');
+            opt.value = ch.id;
+            opt.textContent = `${ch.name}${ch.model ? ` (${ch.model})` : ''}`;
+            subApiChannelEl.append(opt);
+        }
+        const savedId = String(settings.immersiveMusicSubApiSharedChannelId || '');
+        const matched = channels.some(ch => ch.id === savedId) ? savedId : channels[0].id;
+        subApiChannelEl.val(matched);
+        if (settings.immersiveMusicSubApiSharedChannelId !== matched) {
+            settings.immersiveMusicSubApiSharedChannelId = matched;
+            persist();
+        }
+    };
+
     const renderPanelDynamic = () => {
         const enabled = settings.immersiveMusicEnabled === true;
         const apiMode = normalizeApiMode(settings.immersiveMusicApiMode);
+        const storyMode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
+        const subSource = normalizeSubApiSource(settings.immersiveMusicSubApiSource);
         const state = getImmersiveMusicState();
 
         bodyPanel.toggle(enabled);
         apiUrlRow.toggle(apiMode === 'netease' || apiMode === 'meting');
         neteaseOnlyBox.toggle(apiMode === 'netease');
+        mainApiBox.toggle(storyMode === 'main_api');
+        subApiBox.toggle(storyMode === 'sub_api');
+        subApiSharedRow.toggle(subSource === 'shared');
+        subApiCustomBox.toggle(subSource === 'custom');
 
         if (skinEl.length) {
             skinEl.val(normalizeSkinMode(settings.immersiveMusicSkinMode));
         }
         if (levelEl.length) {
             levelEl.val(normalizeImmersionLevel(settings.immersiveMusicImmersionLevel));
+        }
+        if (lyricModeEl.length) {
+            lyricModeEl.val(normalizeLyricMode(settings.immersiveMusicLyricMode));
+        }
+        if (storyModeEl.length) {
+            storyModeEl.val(storyMode);
+        }
+        if (vocalPrefEl.length) {
+            vocalPrefEl.val(normalizeVocalPreference(settings.immersiveMusicVocalPreference));
+        }
+        if (subApiTimingEl.length) {
+            subApiTimingEl.val(normalizeSubApiTiming(settings.immersiveMusicSubApiTiming));
+        }
+        if (subApiSourceEl.length) {
+            subApiSourceEl.val(subSource);
+        }
+        if (storyMode === 'sub_api' && subSource === 'shared') {
+            renderSharedChannelsSelect();
         }
 
         if (accountLabelEl.length) {
@@ -734,6 +1258,14 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             );
         }
     };
+
+    const imState = getImmersiveMusicState();
+    if (!imState.sharedChannelListenerBound && typeof window !== 'undefined') {
+        imState.sharedChannelListenerBound = true;
+        window.addEventListener(SHARED_CHANNELS_EVENT, () => {
+            getImmersiveMusicState().refreshPanelUi?.();
+        });
+    }
 
     enabledEl
         .prop('checked', settings.immersiveMusicEnabled === true)
@@ -770,6 +1302,15 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             settings.immersiveMusicImmersionLevel = normalizeImmersionLevel($(this).val());
             persist();
             getImmersiveMusicState().player?.render();
+            syncImmersiveMusicPrompt();
+        });
+
+    lyricModeEl
+        .val(normalizeLyricMode(settings.immersiveMusicLyricMode))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicLyricMode = normalizeLyricMode($(this).val());
+            persist();
             syncImmersiveMusicPrompt();
         });
 
@@ -896,6 +1437,208 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         .on('input.baiBaiToolkitImmersiveMusic', function () {
             settings.immersiveMusicStoryAutoSwitch = Boolean($(this).prop('checked'));
             persist();
+            syncImmersiveMusicPrompt();
+        });
+
+    storyModeEl
+        .val(normalizeStorySearchMode(settings.immersiveMusicStorySearchMode))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicStorySearchMode = normalizeStorySearchMode($(this).val());
+            persist();
+            renderPanelDynamic();
+            syncImmersiveMusicPrompt();
+        });
+
+    vocalPrefEl
+        .val(normalizeVocalPreference(settings.immersiveMusicVocalPreference))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicVocalPreference = normalizeVocalPreference($(this).val());
+            persist();
+            syncImmersiveMusicPrompt();
+        });
+
+    mainApiTemplateEl
+        .val(String(settings.immersiveMusicMainApiPromptTemplate || DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicMainApiPromptTemplate = String($(this).val() || '');
+            persist();
+            syncImmersiveMusicPrompt();
+        });
+
+    resetMainApiTemplateBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicMainApiPromptTemplate = DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE;
+            mainApiTemplateEl.val(DEFAULT_MAIN_API_BGM_PROMPT_TEMPLATE);
+            persist();
+            syncImmersiveMusicPrompt();
+        });
+
+    subApiTimingEl
+        .val(normalizeSubApiTiming(settings.immersiveMusicSubApiTiming))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiTiming = normalizeSubApiTiming($(this).val());
+            persist();
+        });
+
+    subApiSourceEl
+        .val(normalizeSubApiSource(settings.immersiveMusicSubApiSource))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiSource = normalizeSubApiSource($(this).val());
+            persist();
+            renderPanelDynamic();
+        });
+
+    subApiTemplateEl
+        .val(String(settings.immersiveMusicSubApiPromptTemplate || DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiPromptTemplate = String($(this).val() || '');
+            persist();
+        });
+
+    resetSubApiTemplateBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiPromptTemplate = DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE;
+            subApiTemplateEl.val(DEFAULT_SUB_API_BGM_PROMPT_TEMPLATE);
+            persist();
+        });
+
+    subApiChannelEl
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiSharedChannelId = String($(this).val() || '');
+            persist();
+        });
+
+    subApiUrlEl
+        .val(String(settings.immersiveMusicSubApiUrl || ''))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiUrl = String($(this).val() || '').trim();
+            persist();
+        });
+
+    subApiKeyEl
+        .val(String(settings.immersiveMusicSubApiKey || ''))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiKey = String($(this).val() || '').trim();
+            persist();
+        });
+
+    subApiModelEl
+        .val(String(settings.immersiveMusicSubApiModel || ''))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicSubApiModel = String($(this).val() || '').trim();
+            persist();
+        });
+
+    fetchSubModelsBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', async function () {
+            subApiStatusEl.text('正在拉取副 API 模型列表...').css('color', '');
+            try {
+                const models = await fetchSubApiModels({
+                    url: settings.immersiveMusicSubApiUrl,
+                    apiKey: settings.immersiveMusicSubApiKey,
+                    timeoutSec: settings.immersiveMusicSubApiTimeoutSec || 15,
+                });
+                subApiModelsListEl.empty();
+                for (const m of models) {
+                    const opt = document.createElement('option');
+                    opt.value = m;
+                    subApiModelsListEl.append(opt);
+                }
+                if (models.length > 0 && !settings.immersiveMusicSubApiModel) {
+                    settings.immersiveMusicSubApiModel = models[0];
+                    subApiModelEl.val(models[0]);
+                    persist();
+                }
+                const normalized = normalizeSubApiBaseUrl(settings.immersiveMusicSubApiUrl);
+                if (normalized && settings.immersiveMusicSubApiUrl !== normalized) {
+                    settings.immersiveMusicSubApiUrl = normalized;
+                    subApiUrlEl.val(normalized);
+                    persist();
+                }
+                subApiStatusEl
+                    .text(models.length > 0 ? `已拉取 ${models.length} 个模型，可在模型框中点选或搜索。` : '接口已连通，但未返回模型列表，可手动输入模型名。')
+                    .css('color', 'var(--SmartThemeQuoteColor, #7bd88f)');
+            } catch (error) {
+                subApiStatusEl
+                    .text(`拉取失败：${error?.message || '请检查地址与 Key'}`)
+                    .css('color', '#ff7675');
+            }
+        });
+
+    testSubApiBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', async function () {
+            subApiStatusEl.text('正在测试选歌副 API 连通性...').css('color', '');
+            const res = await testSubApiConnection({
+                source: normalizeSubApiSource(settings.immersiveMusicSubApiSource),
+                sharedChannelId: settings.immersiveMusicSubApiSharedChannelId,
+                url: settings.immersiveMusicSubApiUrl,
+                apiKey: settings.immersiveMusicSubApiKey,
+                model: settings.immersiveMusicSubApiModel,
+                timeoutSec: settings.immersiveMusicSubApiTimeoutSec || 15,
+            });
+            subApiStatusEl
+                .text(res.message)
+                .css('color', res.ok ? 'var(--SmartThemeQuoteColor, #7bd88f)' : '#ff7675');
+        });
+
+    testSubPickBtn
+        .off('click.baiBaiToolkitImmersiveMusic')
+        .on('click.baiBaiToolkitImmersiveMusic', async function () {
+            if (settings.immersiveMusicEnabled !== true) {
+                subApiStatusEl.text('请先打开声临其境总开关。').css('color', '#ff7675');
+                return;
+            }
+            subApiStatusEl.text('正在读取当前剧情由副 API 思考选歌...').css('color', '');
+            try {
+                const decision = await requestSubApiSongDecision();
+                if (decision.action === 'keep' && decision.candidates.length === 0) {
+                    subApiStatusEl
+                        .text(`副 API 判断当前正在播放的曲目依然契合${decision.scene ? `（${decision.scene}）` : ''}，无需切歌。`)
+                        .css('color', 'var(--SmartThemeQuoteColor, #7bd88f)');
+                    return;
+                }
+                if (decision.candidates.length === 0) {
+                    subApiStatusEl.text('当前聊天暂无足够剧情上下文可供选歌。').css('color', '#ff7675');
+                    return;
+                }
+                const player = ensurePlayerInstance();
+                const primary = decision.candidates[0];
+                const matched = await player.playStoryRecommendation({
+                    title: primary.title,
+                    artist: primary.artist,
+                    query: primary.query,
+                    moodLabel: decision.scene || `AI 选歌《${primary.title}》`,
+                    candidates: decision.candidates,
+                }, { autoPlay: true, awaitLyricsMs: 2400 });
+                syncImmersiveMusicPrompt();
+                if (matched) {
+                    subApiStatusEl
+                        .text(`选歌并开播成功：《${matched.title}》 - ${matched.artist}${decision.scene ? `（${decision.scene}）` : ''}`)
+                        .css('color', 'var(--SmartThemeQuoteColor, #7bd88f)');
+                } else {
+                    subApiStatusEl
+                        .text(`副 API 推荐了《${primary.title}》，但音源检索未命中可播曲目。`)
+                        .css('color', '#ff7675');
+                }
+            } catch (error) {
+                subApiStatusEl
+                    .text(`试选失败：${error?.message || '请检查副 API 配置'}`)
+                    .css('color', '#ff7675');
+            }
         });
 
     storyRulesEl

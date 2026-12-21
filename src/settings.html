@@ -790,6 +790,16 @@
                                                 <option value="deep">深度（声画同频 / 歌词台词融入）</option>
                                             </select>
                                         </label>
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_lyric_mode"
+                                            title="智能精华段落会自动过滤“作词/作曲/编曲”等杂讯，提取当前唱词前后 6~8 句完整段落（若刚开播尚在前奏，自动跳取主副歌核心段，绝不只发干巴巴一句话）。">
+                                            <span style="min-width: 78px;">歌词范围</span>
+                                            <select id="bai_bai_toolkit_immersive_music_lyric_mode" class="text_pole" style="flex: 1;">
+                                                <option value="segment">智能精华段落（前后 6~8 句 · 自动跳过前奏作词 · 推荐）</option>
+                                                <option value="full_summary">全曲核心歌词摘要（主副歌 12~15 句 · 不随秒数变）</option>
+                                                <option value="current_line">仅发送瞬间当前句（1~3 句 · 极简实时）</option>
+                                            </select>
+                                        </label>
                                         <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_inject_paused"
                                             style="align-items: center;"
                                             title="默认关闭：暂停播放时不注入提示词；勾选后即使暂时静音/暂停，也会维持当前曲目的剧情融入（仅当上方剧情融入不为「不融入」时生效）。">
@@ -904,17 +914,134 @@
                                         <!-- 根据剧情搜歌配置 -->
                                         <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_story_auto"
                                             style="align-items: center;"
-                                            title="当最新楼层剧情情绪发生明显变化时（带 90 秒冷却），自动按剧情关键词搜歌并切曲；不额外消耗任何 AI Token。">
+                                            title="开启后可根据正文点歌、具体场景与情绪自动搜歌切曲；支持免 API 本地引擎、副 API 生成前思考选歌注入、以及主 API 跟随正文选歌三种方式。">
                                             <input id="bai_bai_toolkit_immersive_music_story_auto" type="checkbox" class="checkbox">
-                                            <span>根据最新剧情氛围自动搜歌切曲</span>
+                                            <span>根据剧情情景与正文听歌自动搜歌切曲</span>
                                         </label>
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_story_mode"
+                                            title="免 API：本地识别正文《歌名》+ 16 组情景人声曲库；副 API：支持零延迟闲时预选/并发或发送前强注入；主 API：由插件注入可编辑配乐指令，主模型写正文顺带切歌。">
+                                            <span style="min-width: 78px;">选歌引擎</span>
+                                            <select id="bai_bai_toolkit_immersive_music_story_mode" class="text_pole" style="flex: 1;">
+                                                <option value="local">免 API 本地引擎（正文听歌识曲 + 情景人声曲库）</option>
+                                                <option value="sub_api">副 API 思考选歌（默认零延迟预选/并发 · 不卡回复）</option>
+                                                <option value="main_api">主 API 跟随正文选歌（注入可编辑配乐指令 · 零额外请求）</option>
+                                            </select>
+                                        </label>
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_vocal_pref"
+                                            title="默认优先挑选带真实人声唱词的歌曲，自动过滤搜歌结果中的“纯音乐/轻音乐/伴奏/铃声”。">
+                                            <span style="min-width: 78px;">人声偏好</span>
+                                            <select id="bai_bai_toolkit_immersive_music_vocal_pref" class="text_pole" style="flex: 1;">
+                                                <option value="vocal">人声歌曲优先（自动过滤纯音乐 / 伴奏 · 推荐）</option>
+                                                <option value="any">不限（人声歌曲与原声配乐均可）</option>
+                                                <option value="instrumental">纯音乐 / 器乐原声配乐优先</option>
+                                            </select>
+                                        </label>
+
+                                        <!-- 主 API 跟随正文选歌：可编辑注入提示词配置框 -->
+                                        <div id="bai_bai_toolkit_immersive_music_main_api_box"
+                                            class="flex-container flexFlowColumn"
+                                            style="display: none; gap: 6px; padding: 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.14); border: 1px solid var(--SmartThemeBorderColor, rgba(255,255,255,0.12));">
+                                            <div class="flex-container alignItemCenter" style="justify-content: space-between; gap: 6px;">
+                                                <label for="bai_bai_toolkit_immersive_music_main_api_template"
+                                                    style="font-size: 0.88em; opacity: 0.9;">主 API 选歌注入提示词（支持 {{current_track_info}} / {{vocal_guide}}）</label>
+                                                <div id="bai_bai_toolkit_immersive_music_reset_main_api_template"
+                                                    class="menu_button" style="padding: 2px 7px; font-size: 0.8em; white-space: nowrap;">恢复默认</div>
+                                            </div>
+                                            <textarea id="bai_bai_toolkit_immersive_music_main_api_template"
+                                                class="text_pole" rows="4" aria-label="主 API 选歌注入提示词模板"
+                                                style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"></textarea>
+                                            <small style="opacity: 0.76; line-height: 1.45;">开启上方「自动搜歌切曲」且选择「主 API 跟随正文选歌」时随请求注入（上方「当前实际注入预览」可实时查看）；取消勾选自动搜歌、切换其他引擎或关闭声临其境总开关后立即彻底撤销注入（零残留）。</small>
+                                        </div>
+
+                                        <!-- 副 API 思考选歌配置框 -->
+                                        <div id="bai_bai_toolkit_immersive_music_sub_api_box"
+                                            class="flex-container flexFlowColumn"
+                                            style="display: none; gap: 6px; padding: 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.14); border: 1px solid var(--SmartThemeBorderColor, rgba(255,255,255,0.12));">
+                                            <label class="flex-container alignItemCenter flexGap5"
+                                                for="bai_bai_toolkit_immersive_music_sub_api_timing"
+                                                title="零延迟模式：AI 回复完趁你看文打字时后台静默选好歌并提前注入，点发送时主 API 0 秒直发不等待；强注入模式：点发送后先等副 API 选完再发主 API（会多等 2~4 秒）。">
+                                                <span style="min-width: 74px;">触发时机</span>
+                                                <select id="bai_bai_toolkit_immersive_music_sub_api_timing" class="text_pole" style="flex: 1;">
+                                                    <option value="async_zero_delay">零延迟：AI 回复后闲时预选 + 发送并发不阻塞（推荐）</option>
+                                                    <option value="blocking_pre_inject">本轮强注入：发送后先等副 API 选完再生成（慢 2~4 秒）</option>
+                                                </select>
+                                            </label>
+                                            <label class="flex-container alignItemCenter flexGap5"
+                                                for="bai_bai_toolkit_immersive_music_sub_api_source">
+                                                <span style="min-width: 74px;">副 API 来源</span>
+                                                <select id="bai_bai_toolkit_immersive_music_sub_api_source" class="text_pole" style="flex: 1;">
+                                                    <option value="shared">复用柏宝砚 / 柏宝书共享副 API 渠道（推荐）</option>
+                                                    <option value="custom">独立填写 OpenAI 兼容副 API</option>
+                                                    <option value="st_main">复用当前酒馆主连接静默请求</option>
+                                                </select>
+                                            </label>
+                                            <div id="bai_bai_toolkit_immersive_music_sub_api_shared_row"
+                                                class="flex-container alignItemCenter flexGap5">
+                                                <span style="min-width: 74px;">共享渠道</span>
+                                                <select id="bai_bai_toolkit_immersive_music_sub_api_channel" class="text_pole" style="flex: 1;"></select>
+                                            </div>
+                                            <div id="bai_bai_toolkit_immersive_music_sub_api_custom_box"
+                                                class="flex-container flexFlowColumn" style="display: none; gap: 5px;">
+                                                <input id="bai_bai_toolkit_immersive_music_sub_api_url" type="text"
+                                                    class="text_pole" style="width: 100%; box-sizing: border-box;"
+                                                    placeholder="副 API 地址（如 https://api.openai.com/v1）">
+                                                <input id="bai_bai_toolkit_immersive_music_sub_api_key" type="password"
+                                                    class="text_pole" style="width: 100%; box-sizing: border-box;"
+                                                    autocomplete="off"
+                                                    placeholder="副 API Key（仅保存在本机酒馆配置）">
+                                                <div class="flex-container alignItemCenter flexGap5">
+                                                    <input id="bai_bai_toolkit_immersive_music_sub_api_model" type="text"
+                                                        list="bai_bai_toolkit_immersive_music_sub_api_models_list"
+                                                        class="text_pole" style="flex: 1; min-width: 0;"
+                                                        placeholder="模型名称（如 gemini-2.5-flash / deepseek-chat）">
+                                                    <datalist id="bai_bai_toolkit_immersive_music_sub_api_models_list"></datalist>
+                                                    <div id="bai_bai_toolkit_immersive_music_fetch_sub_models"
+                                                        class="menu_button menu_button_icon"
+                                                        style="padding: 4px 8px; font-size: 0.84em; white-space: nowrap;">
+                                                        <i class="fa-solid fa-list"></i>
+                                                        <span>拉取模型</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="flex-container" style="gap: 6px; flex-wrap: wrap;">
+                                                <div id="bai_bai_toolkit_immersive_music_test_sub_api"
+                                                    class="menu_button menu_button_icon"
+                                                    style="padding: 4px 8px; font-size: 0.84em;">
+                                                    <i class="fa-solid fa-plug"></i>
+                                                    <span>测试副 API</span>
+                                                </div>
+                                                <div id="bai_bai_toolkit_immersive_music_sub_api_test_pick"
+                                                    class="menu_button menu_button_icon"
+                                                    style="padding: 4px 8px; font-size: 0.84em;"
+                                                    title="立即读取当前聊天的最新剧情，让副 API 现场挑一首歌并搜歌播放">
+                                                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                                    <span>按当前剧情试选一首</span>
+                                                </div>
+                                            </div>
+                                            <small id="bai_bai_toolkit_immersive_music_sub_api_status" style="opacity: 0.82;"></small>
+                                            <details style="margin-top: 2px;">
+                                                <summary style="cursor: pointer; font-size: 0.85em; opacity: 0.86;">编辑发给副 API 的选歌提示词（可选，支持 {{vocal_rule}}）</summary>
+                                                <div class="flex-container flexFlowColumn" style="gap: 4px; margin-top: 6px;">
+                                                    <div class="flex-container alignItemCenter" style="justify-content: flex-end;">
+                                                        <div id="bai_bai_toolkit_immersive_music_reset_sub_api_template"
+                                                            class="menu_button" style="padding: 2px 7px; font-size: 0.8em;">恢复默认</div>
+                                                    </div>
+                                                    <textarea id="bai_bai_toolkit_immersive_music_sub_api_template"
+                                                        class="text_pole" rows="5" aria-label="副 API 选歌提示词模板"
+                                                        style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"></textarea>
+                                                </div>
+                                            </details>
+                                        </div>
+
                                         <div class="flex-container flexFlowColumn" style="gap: 4px;">
                                             <label for="bai_bai_toolkit_immersive_music_story_rules"
-                                                style="font-size: 0.88em; opacity: 0.88;">自定义剧情词 → 搜歌映射（可选，每行一条）</label>
+                                                style="font-size: 0.88em; opacity: 0.88;">自定义剧情词 → 搜歌映射（可选，每行一条，支持用 | 写多首轮换）</label>
                                             <textarea id="bai_bai_toolkit_immersive_music_story_rules"
                                                 class="text_pole" rows="2" aria-label="自定义剧情搜歌映射"
                                                 style="width: 100%; min-width: 0; box-sizing: border-box; resize: vertical;"
-                                                placeholder="例如：海边,日落 => 温柔 治愈 日系钢琴&#10;教堂,钟声 => 史诗 圣歌 管风琴"></textarea>
+                                                placeholder="例如：海边,日落 => 珊瑚海 周杰伦 | 夏天的风 温岚&#10;酒吧,微醺 => 阴天 莫文蔚 | Last Dance 伍佰"></textarea>
                                         </div>
                                     </div>
                                 </div>
