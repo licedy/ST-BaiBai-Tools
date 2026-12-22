@@ -828,6 +828,13 @@
                                                 <input id="bai_bai_toolkit_immersive_music_ambient_push_chat" type="checkbox" class="checkbox">
                                                 <span>贴顶时聊天阅读区自动让位（彻底不遮正文）</span>
                                             </label>
+                                            <div id="bai_bai_toolkit_immersive_music_ambient_side_pad_row"
+                                                class="flex-container alignItemCenter flexGap5"
+                                                title="贴顶融顶栏保持 100% 实色贴边无裂缝的同时，为手机大圆角屏幕预留左右安全触控内边距（8px ~ 44px），让最左侧时间下拉按钮与最右侧展开键轻松点到。">
+                                                <span style="min-width: 72px; font-size: 0.92em;">圆角边距</span>
+                                                <input id="bai_bai_toolkit_immersive_music_ambient_side_pad" type="range" min="8" max="44" step="1" value="22" style="flex: 1;">
+                                                <span id="bai_bai_toolkit_immersive_music_ambient_side_pad_val" style="min-width: 38px; text-align: right; font-size: 0.88em; opacity: 0.85;">22px</span>
+                                            </div>
                                             <div id="bai_bai_toolkit_immersive_music_ambient_opacity_row"
                                                 class="flex-container alignItemCenter flexGap5"
                                                 title="仅自由悬浮态生效：调节底板不透明度（0% 纯浮字 ~ 100% 实色不透字）；贴顶态始终为 100% 纯实色融顶栏。">
@@ -865,6 +872,16 @@
                                                 <option value="segment">智能精华段落（前后 6~8 句 · 自动跳过前奏作词 · 推荐）</option>
                                                 <option value="full_summary">全曲核心歌词摘要（主副歌 12~15 句 · 不随秒数变）</option>
                                                 <option value="current_line">仅发送瞬间当前句（1~3 句 · 极简实时）</option>
+                                            </select>
+                                        </label>
+                                        <label class="flex-container alignItemCenter flexGap5"
+                                            for="bai_bai_toolkit_immersive_music_lyric_trans_mode"
+                                            title="控制外语歌曲在完整面板、双行歌词窗、情景微条、时间下拉抽屉与剧情融入提示词中的译文显示模式（也可在播放器内一键切换）。">
+                                            <span style="min-width: 78px;">歌词翻译</span>
+                                            <select id="bai_bai_toolkit_immersive_music_lyric_trans_mode" class="text_pole" style="flex: 1;">
+                                                <option value="bilingual">双语对照（外语歌曲同步显示原文 + 中文译文 · 推荐）</option>
+                                                <option value="orig">仅显示原文歌词</option>
+                                                <option value="trans">仅显示中文译文（无译文时自动回退原文）</option>
                                             </select>
                                         </label>
                                         <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_inject_paused"

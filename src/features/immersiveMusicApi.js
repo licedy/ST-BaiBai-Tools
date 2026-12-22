@@ -6,11 +6,13 @@
 // - 免登录直导公开网易云歌单；同时保留高级用户可选的自建 NeteaseCloudMusicApi / Meting 接口兼容。
 import {
     getTrackDedupeKey,
+    isMetadataLyricLine,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeNeteaseCookie,
     normalizeQuality,
     normalizeTrack,
+    parseLrcLyrics,
     parseNeteasePlaylistId,
 } from './immersiveMusicCore.js';
 
@@ -727,63 +729,175 @@ async function resolveFallbackSongUrl(track) {
     return { candidates: [], isTrial: false, fallbackTrack: null };
 }
 
-async function fetchOnlineSongLyric({ mode = 'builtin', baseUrl = '', track, cookie = '', realIpEnabled = true } = {}) {
-    if (!track) return '';
-    if (track.lrc) return track.lrc;
-    const normalizedMode = normalizeApiMode(mode);
+function hasEffectiveTranslation(lrc, tlyric = '') {
+    if (!lrc) return false;
+    return parseLrcLyrics(lrc, tlyric).some(item => Boolean(item.trans));
+}
 
-    // 1. 自建网易云接口
+function isForeignLanguageLrc(lrc) {
+    if (!lrc) return false;
+    const parsed = parseLrcLyrics(lrc).filter(item => !isMetadataLyricLine(item.text));
+    if (parsed.length === 0) return false;
+    let foreignLines = 0;
+    for (const item of parsed) {
+        const txt = String(item.text || '');
+        const hasForeign = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\uAC00-\uD7AF]/.test(txt);
+        const hasKanaOrHangul = /[\u3040-\u30FF\uAC00-\uD7AF]/.test(txt);
+        const hasCjk = /[\u4e00-\u9fff]/.test(txt);
+        if ((hasForeign && !hasCjk) || hasKanaOrHangul) {
+            foreignLines += 1;
+        }
+    }
+    return (foreignLines / parsed.length) >= 0.35;
+}
+
+/**
+ * 在线拉取同步歌词与外语中文翻译轨（返回 `{ lrc, tlyric }`）。
+ * 支持：自建网易云 `lrc + tlyric`、内置 VKeys 网易云/QQ `lrc + trans`、Meting 行内双语，
+ * 以及主渠道缺失外语翻译时的跨渠道同曲双语补全。
+ */
+async function fetchOnlineSongLyric({ mode = 'builtin', baseUrl = '', track, cookie = '', realIpEnabled = true } = {}) {
+    if (!track) return { lrc: '', tlyric: '' };
+    if (
+        track.lrc
+        && (track.tlyric || hasEffectiveTranslation(track.lrc, track.tlyric) || !isForeignLanguageLrc(track.lrc))
+    ) {
+        return { lrc: track.lrc, tlyric: track.tlyric || '' };
+    }
+
+    const normalizedMode = normalizeApiMode(mode);
+    let bestResult = {
+        lrc: String(track.lrc || '').trim(),
+        tlyric: String(track.tlyric || '').trim(),
+    };
+
+    // 1. 自建网易云接口（同时提取 lrc.lyric 与 tlyric.lyric）
     if (normalizedMode === 'netease' && track.source === 'netease' && track.songId && normalizeApiBaseUrl(baseUrl)) {
         try {
             const res = await callNeteaseApi(baseUrl, '/lyric', { id: track.songId }, { cookie, realIpEnabled });
             const lrc = String(res?.lrc?.lyric || '').trim();
-            if (lrc) return lrc;
+            const tlyric = String(res?.tlyric?.lyric || '').trim();
+            if (lrc) {
+                if (hasEffectiveTranslation(lrc, tlyric) || !isForeignLanguageLrc(lrc)) {
+                    return { lrc, tlyric };
+                }
+                bestResult = { lrc, tlyric };
+            }
         } catch {
             // 回退内置歌词通道
         }
     }
 
-    // 2. QQ 音乐内置歌词通道
+    // 2. QQ 音乐内置歌词通道（同时提取 data.lrc 与 data.trans）
     if (track.source === 'tencent' && track.songId) {
         try {
             const res = await fetchJsonWithTimeout(`${BUILTIN_VKEYS_TENCENT_BASE}/lyric?id=${encodeURIComponent(track.songId)}`);
             const lrc = String(res?.data?.lrc || '').trim();
-            if (lrc) return lrc;
+            const tlyric = String(res?.data?.trans || res?.data?.tlyric || '').trim();
+            if (lrc) {
+                if (hasEffectiveTranslation(lrc, tlyric) || !isForeignLanguageLrc(lrc)) {
+                    return { lrc, tlyric };
+                }
+                bestResult = { lrc, tlyric };
+            }
         } catch {
-            return '';
+            // 继续尝试兜底
         }
     }
 
-    // 3. 网易云内置歌词通道（VKeys -> Meting 双节点）
+    // 3. 网易云内置歌词通道（VKeys lrc+trans -> Meting 行内双语双节点）
     if (track.source === 'netease' && track.songId) {
         try {
             const res = await fetchJsonWithTimeout(`${BUILTIN_VKEYS_NETEASE_BASE}/lyric?id=${encodeURIComponent(track.songId)}`);
             const lrc = String(res?.data?.lrc || '').trim();
-            if (lrc) return lrc;
+            const tlyric = String(res?.data?.trans || res?.data?.tlyric || '').trim();
+            if (lrc) {
+                if (hasEffectiveTranslation(lrc, tlyric) || !isForeignLanguageLrc(lrc)) {
+                    return { lrc, tlyric };
+                }
+                if (!bestResult.lrc) {
+                    bestResult = { lrc, tlyric };
+                }
+            }
         } catch {
             // 继续回退 Meting 歌词
         }
+
         for (const node of BUILTIN_METING_NODES) {
             try {
-                const text = await fetchTextWithTimeout(buildMetingUrl(node, 'netease', 'lrc', track.songId));
-                if (text && text.includes('[')) return text.trim();
+                const text = await fetchTextWithTimeout(buildMetingUrl(node, 'netease', 'lrc', track.songId), 5500);
+                const trimmed = String(text || '').trim();
+                if (trimmed && trimmed.includes('[')) {
+                    if (hasEffectiveTranslation(trimmed, '')) {
+                        return { lrc: trimmed, tlyric: '' };
+                    }
+                    if (!bestResult.lrc) {
+                        bestResult = { lrc: trimmed, tlyric: '' };
+                    }
+                    break;
+                }
             } catch {
                 // 尝试下一节点
             }
         }
     }
 
-    // 4. 显式 lrcUrl 兜底
+    // 4. 显式 lrcUrl 兜底（如自定义 Meting 模式）
     if (track.lrcUrl) {
         try {
-            const text = await fetchTextWithTimeout(upgradeHttpsUrl(track.lrcUrl));
-            if (text && text.trim()) return text.trim();
+            const text = await fetchTextWithTimeout(upgradeHttpsUrl(track.lrcUrl), 6000);
+            const trimmed = String(text || '').trim();
+            if (trimmed) {
+                if (hasEffectiveTranslation(trimmed, '') || !bestResult.lrc) {
+                    bestResult = { lrc: trimmed, tlyric: '' };
+                    if (hasEffectiveTranslation(trimmed, '') || !isForeignLanguageLrc(trimmed)) {
+                        return bestResult;
+                    }
+                }
+            }
         } catch {
-            return '';
+            // ignore
         }
     }
 
-    return '';
+    // 5. 若当前为外语歌但主源缺失中文翻译，静默跨渠道补查同版本双语歌词（同源 lrc+trans 成对采用以保证时间戳精准对齐）
+    if (
+        normalizedMode !== 'local'
+        && track.title
+        && (!bestResult.lrc || (isForeignLanguageLrc(bestResult.lrc) && !hasEffectiveTranslation(bestResult.lrc, bestResult.tlyric)))
+    ) {
+        const queryStr = [track.title, track.artist && track.artist !== '未知歌手' ? track.artist : '']
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        if (queryStr) {
+            const tryAltChannel = track.source === 'tencent' ? 'netease' : 'tencent';
+            try {
+                const hits = tryAltChannel === 'netease'
+                    ? await searchBuiltinNetease(queryStr, 4)
+                    : await searchBuiltinTencent(queryStr, 4);
+                if (hits.length > 0) {
+                    hits.sort((a, b) => scoreMatchCandidate(b, track.title, track.artist) - scoreMatchCandidate(a, track.title, track.artist));
+                    const bestHit = hits[0];
+                    const hitScore = scoreMatchCandidate(bestHit, track.title, track.artist);
+                    const durationClose = !track.duration || !bestHit.duration || Math.abs(track.duration - bestHit.duration) <= 5;
+                    if (bestHit?.songId && hitScore >= 55 && durationClose) {
+                        const lyricBase = tryAltChannel === 'netease' ? BUILTIN_VKEYS_NETEASE_BASE : BUILTIN_VKEYS_TENCENT_BASE;
+                        const altRes = await fetchJsonWithTimeout(`${lyricBase}/lyric?id=${encodeURIComponent(bestHit.songId)}`, {}, 5000);
+                        const altLrc = String(altRes?.data?.lrc || '').trim();
+                        const altTrans = String(altRes?.data?.trans || altRes?.data?.tlyric || '').trim();
+                        if (altLrc && (hasEffectiveTranslation(altLrc, altTrans) || !bestResult.lrc)) {
+                            return { lrc: altLrc, tlyric: altTrans };
+                        }
+                    }
+                }
+            } catch {
+                // 静默回退已有原文歌词
+            }
+        }
+    }
+
+    return bestResult;
 }
 
 export {

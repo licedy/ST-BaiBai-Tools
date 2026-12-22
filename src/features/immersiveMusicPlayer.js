@@ -12,19 +12,30 @@ import {
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
     IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_LEVEL_META,
+    IMMERSIVE_MUSIC_LYRIC_TRANS_META,
+    clampAmbientDrawerHeight,
     clampAmbientOpacity,
+    clampAmbientSidePad,
+    clampLyricBoxHeight,
     clampVolume,
     findActiveLyricIndex,
     formatDurationSeconds,
+    formatFullLyricsCopyText,
+    formatLyricEntryCopyText,
+    formatLyricLineForDisplay,
+    formatTrackCopyText,
     getLyricSnippetForPrompt,
     isLikelyInstrumentalTrack,
+    isMetadataLyricLine,
     mergeTracksDedupe,
     normalizeAmbientDensity,
     normalizeAmbientDockMode,
+    normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeImmersionLevel,
     normalizeLyricMode,
+    normalizeLyricTransMode,
     normalizePlayMode,
     normalizeSkinMode,
     normalizeTrack,
@@ -140,6 +151,11 @@ function injectPlayerStyles() {
     background: var(--SmartThemeQuoteColor, #d97757);
     color: #fff;
     opacity: 1;
+}
+#${PLAYER_ROOT_ID} .is-copied {
+    color: #38d9a9 !important;
+    border-color: rgba(56, 217, 169, 0.55) !important;
+    opacity: 1 !important;
 }
 
 /* 1. 迷你胶囊态 */
@@ -467,12 +483,15 @@ function injectPlayerStyles() {
     background: rgba(var(--bbt-amb-aura), 0.86);
     transition: width 0.28s linear;
 }
-/* 独立贴顶通栏态（Docked）：100% 满宽、左右上下 0px 贴边、纯实色无毛玻璃、彻底融入非阅读 UI 顶栏 */
+/* 独立贴顶通栏态（Docked）：100% 满宽、左右上下 0px 贴边、纯实色无毛玻璃、彻底融入非阅读 UI 顶栏；内边距自动避让圆角手机屏幕两角 */
 #${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-bar {
     width: 100% !important;
     height: ${AMBIENT_DOCK_BAR_HEIGHT}px !important;
     border-radius: 0 !important;
-    padding: 0 10px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    padding-left: max(var(--bbt-amb-side-pad, 22px), calc(env(safe-area-inset-left, 0px) + 14px)) !important;
+    padding-right: max(var(--bbt-amb-side-pad, 22px), calc(env(safe-area-inset-right, 0px) + 14px)) !important;
     background: rgb(var(--bbt-amb-chrome-bg)) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -496,10 +515,40 @@ function injectPlayerStyles() {
     border-radius: 0 !important;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-lead {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex-shrink: 0;
+    height: 18px;
+    padding: 0 5px 0 2px;
+    margin: 0;
+    border-radius: 4px;
+    border-right: 1px solid var(--bbt-amb-border);
+    cursor: pointer;
+    transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lead:hover,
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-drawer-open .bbt-im-amb-lead {
+    background: rgba(var(--bbt-amb-hairline), 0.12);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lead:active {
+    transform: scale(0.96);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-lead-caret {
+    font-size: 8px;
+    color: var(--bbt-amb-sub);
+    opacity: 0.75;
+    transition: transform 0.18s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-drawer-open .bbt-im-amb-lead-caret {
+    transform: rotate(180deg);
+    color: var(--bbt-amb-ink);
+    opacity: 1;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-eq {
     display: inline-flex;
@@ -534,9 +583,11 @@ function injectPlayerStyles() {
     font-variant-numeric: tabular-nums;
     font-size: 9.5px;
     color: var(--bbt-amb-sub);
-    padding-right: 5px;
-    border-right: 1px solid var(--bbt-amb-border);
     line-height: 1;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-drawer-open .bbt-im-amb-time {
+    color: var(--bbt-amb-ink);
+    font-weight: 600;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-cover {
     width: 15px;
@@ -572,29 +623,29 @@ function injectPlayerStyles() {
 #${PLAYER_ROOT_ID} .bbt-im-amb-acts {
     display: inline-flex;
     align-items: center;
-    gap: 1px;
+    gap: 2px;
     flex-shrink: 0;
-    opacity: 0.85;
+    opacity: 0.86;
     transition: opacity 0.2s ease;
 }
-#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-auto-dim:not(:hover):not(.is-popover-open) .bbt-im-amb-acts {
-    opacity: 0.34;
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-auto-dim:not(:hover):not(.is-popover-open):not(.is-drawer-open) .bbt-im-amb-acts {
+    opacity: 0.36;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-btn {
     appearance: none;
     border: 0;
     background: transparent;
     color: var(--bbt-amb-ink);
-    width: 17px;
-    height: 17px;
+    width: 19px;
+    height: 18px;
     border-radius: 4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     cursor: pointer;
-    font-size: 9px;
-    opacity: 0.82;
+    font-size: 9.5px;
+    opacity: 0.84;
     transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-btn:hover {
@@ -681,12 +732,162 @@ function injectPlayerStyles() {
     gap: 7px;
     z-index: 30;
 }
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-pop {
+    right: max(var(--bbt-amb-side-pad, 22px), 10px);
+}
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop.is-flip-up {
     top: auto;
     bottom: calc(100% + 6px);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-popover-open .bbt-im-amb-pop {
     display: flex;
+}
+/* 微条前方时间点击展开的「歌词 / 歌单」可拖拽高度下拉抽屉（100% 跟随宿主当前美化配色） */
+#${PLAYER_ROOT_ID} .bbt-im-amb-drawer {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 5px);
+    width: min(352px, calc(100vw - 16px));
+    border-radius: 10px;
+    background: rgba(var(--bbt-amb-chrome-bg), 0.98);
+    border: 1px solid var(--bbt-amb-border);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.26);
+    color: var(--bbt-amb-ink);
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 28;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-drawer {
+    top: 100%;
+    left: 0;
+    right: 0;
+    width: 100%;
+    border-radius: 0 0 12px 12px;
+    border-top: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--bbt-amb-border);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drawer.is-flip-up {
+    top: auto;
+    bottom: calc(100% + 5px);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-drawer-open .bbt-im-amb-drawer {
+    display: flex;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--bbt-amb-border);
+    background: rgba(var(--bbt-amb-hairline), 0.03);
+    flex-wrap: wrap;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-drw-head,
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-drw-subbar,
+#${PLAYER_ROOT_ID} .bbt-im-amb-wrap.is-docked .bbt-im-amb-drw-body {
+    padding-left: max(var(--bbt-amb-side-pad, 22px), calc(env(safe-area-inset-left, 0px) + 14px));
+    padding-right: max(var(--bbt-amb-side-pad, 22px), calc(env(safe-area-inset-right, 0px) + 14px));
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: rgba(var(--bbt-amb-hairline), 0.07);
+    padding: 2px;
+    border-radius: 6px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--bbt-amb-sub);
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-tab.is-active {
+    background: rgba(var(--bbt-amb-accent-rgb), 0.24);
+    color: var(--bbt-amb-ink);
+    font-weight: 600;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-song {
+    flex: 1;
+    min-width: 72px;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--bbt-amb-sub);
+    font-size: 10.5px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-song:hover {
+    color: var(--bbt-amb-ink);
+    background: rgba(var(--bbt-amb-hairline), 0.08);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--bbt-amb-border);
+    font-size: 10.5px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-body {
+    overflow-y: auto;
+    padding: 6px 10px;
+    user-select: text;
+    -webkit-user-select: text;
+    position: relative;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-body.is-lyrics-mode {
+    text-align: center;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12px, #000 calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-resizer {
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ns-resize;
+    touch-action: none;
+    border-top: 1px solid var(--bbt-amb-border);
+    background: rgba(var(--bbt-amb-hairline), 0.04);
+    flex-shrink: 0;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-resizer:hover {
+    background: rgba(var(--bbt-amb-hairline), 0.1);
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-grip {
+    width: 36px;
+    height: 3.5px;
+    border-radius: 999px;
+    background: rgba(var(--bbt-amb-hairline), 0.32);
+    transition: background-color 0.15s ease, width 0.15s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-resizer:hover .bbt-im-amb-drw-grip,
+#${PLAYER_ROOT_ID} .bbt-im-amb-drw-resizer:active .bbt-im-amb-drw-grip {
+    width: 46px;
+    background: rgba(var(--bbt-amb-accent-rgb), 0.85);
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-row {
     display: flex;
@@ -731,7 +932,7 @@ function injectPlayerStyles() {
 /* 5. 完整音乐面板态 */
 #${PLAYER_ROOT_ID} .bbt-im-full {
     width: min(354px, calc(100vw - 20px));
-    max-height: min(560px, calc(100vh - 36px));
+    max-height: min(760px, calc(100vh - 24px));
     border-radius: 16px;
     display: flex;
     flex-direction: column;
@@ -784,6 +985,24 @@ function injectPlayerStyles() {
     display: flex;
     flex-direction: column;
     gap: 3px;
+    user-select: text;
+    -webkit-user-select: text;
+    border-radius: 6px;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    transition: background-color 0.15s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-now-info.is-copyable {
+    cursor: pointer;
+}
+#${PLAYER_ROOT_ID} .bbt-im-now-info.is-copyable:hover {
+    background: rgba(128, 128, 145, 0.14);
+}
+#${PLAYER_ROOT_ID} .bbt-im-now-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
 }
 #${PLAYER_ROOT_ID} .bbt-im-now-title {
     font-size: 14px;
@@ -844,7 +1063,7 @@ function injectPlayerStyles() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 12px 8px;
+    padding: 4px 12px 6px;
     gap: 6px;
 }
 #${PLAYER_ROOT_ID} .bbt-im-controls-main {
@@ -858,38 +1077,165 @@ function injectPlayerStyles() {
     gap: 4px;
     width: 82px;
 }
+#${PLAYER_ROOT_ID} .bbt-im-lyric-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 3px 10px;
+    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
+    background: rgba(128, 128, 145, 0.08);
+    font-size: 10.5px;
+    flex-shrink: 0;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-tb-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-mini-pill {
+    appearance: none;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+    background: rgba(128, 128, 145, 0.12);
+    color: inherit;
+    border-radius: 5px;
+    padding: 1.5px 6px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    cursor: pointer;
+    opacity: 0.82;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-mini-pill:hover {
+    opacity: 1;
+    background: rgba(128, 128, 145, 0.24);
+}
+#${PLAYER_ROOT_ID} .bbt-im-mini-pill.is-active {
+    border-color: var(--SmartThemeQuoteColor, #d97757);
+    color: var(--SmartThemeQuoteColor, #ffd4a3);
+    background: rgba(128, 128, 145, 0.18);
+    font-weight: 600;
+    opacity: 1;
+}
+#${PLAYER_ROOT_ID} .bbt-im-recenter-btn {
+    display: none;
+}
+#${PLAYER_ROOT_ID} .is-manual-scrolled .bbt-im-recenter-btn {
+    display: inline-flex;
+}
 #${PLAYER_ROOT_ID} .bbt-im-lyric-box {
     position: relative;
     flex-shrink: 0;
-    max-height: 92px;
+    height: 132px;
     overflow-y: auto;
-    padding: 6px 12px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(0, 0, 0, 0.14);
+    padding: 10px 12px;
+    background: rgba(0, 0, 0, 0.12);
     text-align: center;
-    font-size: 12px;
-    line-height: 1.65;
+    font-size: 12.5px;
+    line-height: 1.55;
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12px, #000 calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 12px, #000 calc(100% - 12px), transparent 100%);
 }
 #${PLAYER_ROOT_ID} .bbt-im-lyric-line {
-    padding: 1px 4px;
-    opacity: 0.56;
+    position: relative;
+    padding: 3px 24px;
+    opacity: 0.58;
     cursor: pointer;
-    border-radius: 4px;
-    transition: opacity 0.15s ease, color 0.15s ease;
+    border-radius: 6px;
+    transition: opacity 0.16s ease, color 0.16s ease, background-color 0.15s ease;
 }
 #${PLAYER_ROOT_ID} .bbt-im-lyric-line:hover {
-    opacity: 0.85;
+    opacity: 0.9;
+    background: rgba(128, 128, 145, 0.1);
 }
 #${PLAYER_ROOT_ID} .bbt-im-lyric-line.is-active {
     opacity: 1;
     font-weight: 700;
     color: var(--SmartThemeQuoteColor, #ffd4a3);
 }
+#${PLAYER_ROOT_ID} .bbt-im-lyric-orig {
+    word-break: break-word;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-trans {
+    font-size: 11px;
+    line-height: 1.42;
+    margin-top: 1.5px;
+    opacity: 0.84;
+    font-weight: 400;
+    word-break: break-word;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-line.is-active .bbt-im-lyric-trans {
+    font-weight: 500;
+    opacity: 0.92;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-copy-btn {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    cursor: pointer;
+    opacity: 0;
+    padding: 0;
+    transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-line:hover .bbt-im-lyric-copy-btn,
+#${PLAYER_ROOT_ID} .bbt-im-lyric-line.is-active .bbt-im-lyric-copy-btn {
+    opacity: 0.65;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-copy-btn:hover {
+    opacity: 1 !important;
+    background: rgba(128, 128, 145, 0.22);
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-resizer {
+    height: 13px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ns-resize;
+    touch-action: none;
+    border-top: 1px solid rgba(128, 128, 145, 0.12);
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
+    background: rgba(128, 128, 145, 0.06);
+    transition: background-color 0.15s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-resizer:hover {
+    background: rgba(128, 128, 145, 0.15);
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-resizer-grip {
+    width: 34px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(150, 150, 165, 0.42);
+    transition: width 0.15s ease, background-color 0.15s ease;
+}
+#${PLAYER_ROOT_ID} .bbt-im-lyric-resizer:hover .bbt-im-lyric-resizer-grip,
+#${PLAYER_ROOT_ID} .bbt-im-lyric-resizer:active .bbt-im-lyric-resizer-grip {
+    width: 46px;
+    background: var(--SmartThemeQuoteColor, #d97757);
+}
 #${PLAYER_ROOT_ID} .bbt-im-tabs {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
 }
 #${PLAYER_ROOT_ID} .bbt-im-tab {
     appearance: none;
@@ -910,7 +1256,7 @@ function injectPlayerStyles() {
 }
 #${PLAYER_ROOT_ID} .bbt-im-drawer {
     flex: 1;
-    min-height: 120px;
+    min-height: 104px;
     max-height: 220px;
     overflow-y: auto;
     padding: 8px 10px;
@@ -1061,7 +1407,10 @@ function createImmersiveMusicPlayer({
     let recentPlayedTitles = [];
     let pendingLyricPromises = new Map();
     let manualLyricScrollPauseUntil = 0;
+    let manualScrollResetTimer = null;
     let ambientPopoverOpen = false;
+    let ambientDrawerOpen = false;
+    let ambientPlaylistSubTab = 'queue'; // queue | mine | search
     let ambientFxRafId = 0;
     let ambientFxLastFrameAt = 0;
     let ambientParticles = [];
@@ -1084,25 +1433,423 @@ function createImmersiveMusicPlayer({
         ].slice(0, 8);
     }
 
+    function getEffectiveTransMode() {
+        return normalizeLyricTransMode(getSettings()?.immersiveMusicLyricTransMode);
+    }
+
     function computeCurrentLyricSnippet() {
         const s = getSettings();
         return getLyricSnippetForPrompt(
             parsedLyrics,
             activeLyricIndex,
             currentTrack?.lrc || '',
-            { lyricMode: normalizeLyricMode(s?.immersiveMusicLyricMode) },
+            {
+                lyricMode: normalizeLyricMode(s?.immersiveMusicLyricMode),
+                transMode: normalizeLyricTransMode(s?.immersiveMusicLyricTransMode),
+            },
         );
     }
 
     function emitStateChange() {
         const lyricSnippet = computeCurrentLyricSnippet();
+        const activeEntry = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex] : null;
         onStateChange?.({
             track: currentTrack,
             isPlaying,
-            activeLyric: activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex]?.text || '' : '',
+            activeLyric: activeEntry?.text || '',
+            activeLyricTrans: activeEntry?.trans || '',
             lyricSnippet,
             moodLabel: activeMoodLabel,
         });
+    }
+
+    async function writeClipboardText(rawText) {
+        const text = String(rawText || '').trim();
+        if (!text) return false;
+        try {
+            if (globalThis.navigator?.clipboard?.writeText) {
+                await globalThis.navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch {
+            // 回退 WebView textarea 复制方案
+        }
+        if (typeof document === 'undefined') return false;
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', 'readonly');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            ta.style.left = '-9999px';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            ta.setSelectionRange(0, ta.value.length);
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return Boolean(ok);
+        } catch {
+            return false;
+        }
+    }
+
+    async function copyWithFeedback(rawText, toastTitle, triggerEl = null) {
+        const text = String(rawText || '').trim();
+        if (!text) {
+            globalThis.toastr?.info('当前暂无可复制的内容', '声临其境', { timeOut: 1400 });
+            return false;
+        }
+        const ok = await writeClipboardText(text);
+        if (!ok) {
+            globalThis.toastr?.warning('复制失败，请长按选中文本手动复制', '声临其境', { timeOut: 1800 });
+            return false;
+        }
+        if (triggerEl && triggerEl.isConnected) {
+            triggerEl.classList.add('is-copied');
+            const iconEl = triggerEl.querySelector('i');
+            const prevClass = iconEl ? iconEl.className : '';
+            if (iconEl) {
+                iconEl.className = 'fa-solid fa-check';
+            }
+            setTimeout(() => {
+                if (!triggerEl.isConnected) return;
+                triggerEl.classList.remove('is-copied');
+                if (iconEl && prevClass) {
+                    iconEl.className = prevClass;
+                }
+            }, 1100);
+        }
+        globalThis.toastr?.success(toastTitle, '声临其境', { timeOut: 1400 });
+        return true;
+    }
+
+    function copyTrackInfo(track, triggerEl = null) {
+        const formatted = formatTrackCopyText(track);
+        if (!formatted) {
+            globalThis.toastr?.info('当前尚未选择曲目', '声临其境', { timeOut: 1400 });
+            return;
+        }
+        void copyWithFeedback(formatted, `已复制曲名：${formatted}`, triggerEl);
+    }
+
+    function copySingleLyricEntry(entry, triggerEl = null) {
+        const formatted = formatLyricEntryCopyText(entry, getEffectiveTransMode());
+        if (!formatted) return;
+        const preview = formatted.replace(/\s+/g, ' ').slice(0, 26);
+        void copyWithFeedback(
+            formatted,
+            `已复制歌词：${preview}${formatted.length > 26 ? '…' : ''}`,
+            triggerEl,
+        );
+    }
+
+    function copyCurrentLyricLine(triggerEl = null) {
+        let targetEntry = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex] : null;
+        if (!targetEntry && parsedLyrics.length > 0) {
+            targetEntry = parsedLyrics.find(item => !isMetadataLyricLine(item.text)) || parsedLyrics[0];
+        }
+        if (targetEntry) {
+            copySingleLyricEntry(targetEntry, triggerEl);
+            return;
+        }
+        if (currentTrack?.lrc) {
+            const firstLine = currentTrack.lrc.split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+            void copyWithFeedback(firstLine, '已复制当前歌词', triggerEl);
+            return;
+        }
+        globalThis.toastr?.info('当前曲目暂无可复制的同步歌词', '声临其境', { timeOut: 1400 });
+    }
+
+    function copyFullSongLyrics(triggerEl = null) {
+        if (!currentTrack && parsedLyrics.length === 0) {
+            globalThis.toastr?.info('当前尚未播放歌曲', '声临其境', { timeOut: 1400 });
+            return;
+        }
+        const transMode = getEffectiveTransMode();
+        const fullText = formatFullLyricsCopyText(parsedLyrics, {
+            track: currentTrack,
+            transMode,
+            rawLrcFallback: currentTrack?.lrc || '',
+        });
+        if (!fullText || (currentTrack && fullText === formatTrackCopyText(currentTrack))) {
+            globalThis.toastr?.info('当前曲目暂无可复制的歌词文本', '声临其境', { timeOut: 1400 });
+            return;
+        }
+        const modeLabel = IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode]?.shortLabel || '原+译';
+        void copyWithFeedback(fullText, `已复制整首歌词（${modeLabel}）`, triggerEl);
+    }
+
+    function cycleLyricTransMode() {
+        const s = getSettings();
+        const order = ['bilingual', 'orig', 'trans'];
+        const cur = normalizeLyricTransMode(s.immersiveMusicLyricTransMode);
+        s.immersiveMusicLyricTransMode = order[(order.indexOf(cur) + 1) % order.length];
+        saveSettings?.();
+        onAmbientSettingsChange?.();
+        render();
+        emitStateChange();
+    }
+
+    function resolveCompactLyricDisplay(idx = activeLyricIndex) {
+        const transMode = getEffectiveTransMode();
+        const curEntry = idx >= 0 ? parsedLyrics[idx] : null;
+        const nextEntry = idx >= 0 ? parsedLyrics[idx + 1] : parsedLyrics[0];
+
+        let singleLine = '';
+        if (curEntry?.text) {
+            if (transMode === 'orig' || !curEntry.trans) {
+                singleLine = curEntry.text;
+            } else if (transMode === 'trans') {
+                singleLine = curEntry.trans || curEntry.text;
+            } else {
+                singleLine = `${curEntry.text}  ${curEntry.trans}`;
+            }
+        }
+
+        let floatingMain = '';
+        let floatingSub = '';
+        if (curEntry?.text) {
+            if (transMode === 'bilingual' && curEntry.trans) {
+                floatingMain = curEntry.text;
+                floatingSub = curEntry.trans;
+            } else if (transMode === 'trans') {
+                floatingMain = curEntry.trans || curEntry.text;
+                floatingSub = nextEntry ? (nextEntry.trans || nextEntry.text || '') : '';
+            } else {
+                floatingMain = curEntry.text;
+                floatingSub = nextEntry?.text || '';
+            }
+        } else if (nextEntry?.text) {
+            floatingSub = transMode === 'trans' ? (nextEntry.trans || nextEntry.text) : nextEntry.text;
+        }
+
+        return { singleLine, floatingMain, floatingSub };
+    }
+
+    function markManualLyricScroll(hostContainer = null) {
+        manualLyricScrollPauseUntil = Date.now() + 4200;
+        if (hostContainer) {
+            hostContainer.classList.add('is-manual-scrolled');
+        }
+        if (manualScrollResetTimer) {
+            clearTimeout(manualScrollResetTimer);
+        }
+        manualScrollResetTimer = setTimeout(() => {
+            manualScrollResetTimer = null;
+            if (Date.now() >= manualLyricScrollPauseUntil) {
+                root?.querySelectorAll('.is-manual-scrolled').forEach(el => el.classList.remove('is-manual-scrolled'));
+            }
+        }, 4300);
+    }
+
+    function recenterToActiveLyric(hostContainer = null) {
+        manualLyricScrollPauseUntil = 0;
+        if (manualScrollResetTimer) {
+            clearTimeout(manualScrollResetTimer);
+            manualScrollResetTimer = null;
+        }
+        if (hostContainer) {
+            hostContainer.classList.remove('is-manual-scrolled');
+        }
+        root?.querySelectorAll('.is-manual-scrolled').forEach(el => el.classList.remove('is-manual-scrolled'));
+        scrollActiveLyricIntoView({ smooth: true, force: true });
+    }
+
+    function populateSynchronizedLyricViewport(viewportEl, hostWrapperEl = null) {
+        const transMode = getEffectiveTransMode();
+        viewportEl.textContent = '';
+
+        const onUserScroll = () => markManualLyricScroll(hostWrapperEl);
+        viewportEl.addEventListener('wheel', onUserScroll, { passive: true });
+        viewportEl.addEventListener('touchmove', onUserScroll, { passive: true });
+
+        if (parsedLyrics.length === 0) {
+            const noLrc = document.createElement('div');
+            noLrc.style.opacity = '0.62';
+            noLrc.style.padding = '12px 6px';
+            noLrc.textContent = currentTrack?.lrc
+                ? currentTrack.lrc.slice(0, 180)
+                : (currentTrack ? '纯音乐 / 暂无同步歌词' : '播放歌曲后在此同步显示歌词');
+            viewportEl.append(noLrc);
+            return;
+        }
+
+        parsedLyrics.forEach((entry, i) => {
+            const { primary, secondary } = formatLyricLineForDisplay(entry, transMode);
+            const line = document.createElement('div');
+            line.className = `bbt-im-lyric-line${i === activeLyricIndex ? ' is-active' : ''}`;
+            line.title = '轻点跳转到该句进度；点右侧图标 / 右键 / 长按复制该句歌词';
+
+            const origDiv = document.createElement('div');
+            origDiv.className = 'bbt-im-lyric-orig';
+            origDiv.textContent = primary;
+            line.append(origDiv);
+
+            if (secondary) {
+                const transDiv = document.createElement('div');
+                transDiv.className = 'bbt-im-lyric-trans';
+                transDiv.textContent = secondary;
+                line.append(transDiv);
+            }
+
+            const copyLineBtn = document.createElement('button');
+            copyLineBtn.type = 'button';
+            copyLineBtn.className = 'bbt-im-lyric-copy-btn';
+            copyLineBtn.title = '复制这句歌词';
+            copyLineBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+            copyLineBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                copySingleLyricEntry(entry, copyLineBtn);
+            });
+            line.append(copyLineBtn);
+
+            let longPressTriggered = false;
+            let longPressTimer = null;
+            let touchStartX = 0;
+            let touchStartY = 0;
+
+            line.addEventListener('touchstart', (e) => {
+                if (e.target.closest('button')) return;
+                const t = e.touches?.[0];
+                if (!t) return;
+                longPressTriggered = false;
+                touchStartX = t.clientX;
+                touchStartY = t.clientY;
+                if (longPressTimer) clearTimeout(longPressTimer);
+                longPressTimer = setTimeout(() => {
+                    longPressTimer = null;
+                    longPressTriggered = true;
+                    copySingleLyricEntry(entry, copyLineBtn);
+                }, 520);
+            }, { passive: true });
+
+            line.addEventListener('touchmove', (e) => {
+                if (!longPressTimer) return;
+                const t = e.touches?.[0];
+                if (!t || Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 8) {
+                    clearTimeout(longPressTimer);
+                    longPressTimer = null;
+                }
+            }, { passive: true });
+
+            const clearLongPress = () => {
+                if (longPressTimer) {
+                    clearTimeout(longPressTimer);
+                    longPressTimer = null;
+                }
+            };
+            line.addEventListener('touchend', clearLongPress, { passive: true });
+            line.addEventListener('touchcancel', clearLongPress, { passive: true });
+
+            line.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                copySingleLyricEntry(entry, copyLineBtn);
+            });
+
+            line.addEventListener('click', () => {
+                if (longPressTriggered) {
+                    longPressTriggered = false;
+                    return;
+                }
+                const sel = globalThis.getSelection?.();
+                if (sel && String(sel.toString()).trim().length > 0) {
+                    return;
+                }
+                if (currentTrack?.source !== 'companion' && Number.isFinite(entry.time)) {
+                    recenterToActiveLyric(hostWrapperEl);
+                    audio.currentTime = entry.time;
+                    updateLivePlaybackDom();
+                    scrollActiveLyricIntoView({ smooth: true, force: true });
+                }
+            });
+
+            viewportEl.append(line);
+        });
+    }
+
+    function attachVerticalHeightResizer(handleEl, targetEl, {
+        minHeight = 80,
+        getMaxHeight = () => 360,
+        onCommitHeight = null,
+        onSwipeCollapse = null,
+        onDoubleClick = null,
+    } = {}) {
+        if (!handleEl || !targetEl) return;
+        let resizing = false;
+        let moved = false;
+        let startY = 0;
+        let startHeight = 0;
+        let currentHeight = 0;
+
+        const onPointerDown = (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            e.stopPropagation();
+            resizing = true;
+            moved = false;
+            startY = e.clientY;
+            startHeight = targetEl.getBoundingClientRect().height || minHeight;
+            currentHeight = startHeight;
+            handleEl.setPointerCapture?.(e.pointerId);
+        };
+
+        const onPointerMove = (e) => {
+            if (!resizing) return;
+            const dy = e.clientY - startY;
+            if (!moved && Math.abs(dy) > 3) {
+                moved = true;
+            }
+            if (!moved) return;
+            const rawTarget = startHeight + dy;
+            if (typeof onSwipeCollapse === 'function' && rawTarget < minHeight - 32) {
+                resizing = false;
+                handleEl.releasePointerCapture?.(e.pointerId);
+                onSwipeCollapse();
+                return;
+            }
+            const maxH = Math.max(minHeight, getMaxHeight());
+            currentHeight = Math.round(Math.max(minHeight, Math.min(maxH, rawTarget)));
+            targetEl.style.height = `${currentHeight}px`;
+            scrollActiveLyricIntoView({ smooth: false, force: true });
+            clampPositionToViewport();
+        };
+
+        const onPointerUp = (e) => {
+            if (!resizing) return;
+            resizing = false;
+            handleEl.releasePointerCapture?.(e.pointerId);
+            if (moved && currentHeight > 0) {
+                onCommitHeight?.(currentHeight);
+            }
+        };
+
+        const onDblClick = (e) => {
+            if (typeof onDoubleClick === 'function') {
+                e.stopPropagation();
+                onDoubleClick();
+            }
+        };
+
+        handleEl.addEventListener('pointerdown', onPointerDown);
+        handleEl.addEventListener('pointermove', onPointerMove);
+        handleEl.addEventListener('pointerup', onPointerUp);
+        handleEl.addEventListener('pointercancel', onPointerUp);
+        if (onDoubleClick) {
+            handleEl.addEventListener('dblclick', onDblClick);
+        }
+
+        const prevCleanup = dragCleanup;
+        dragCleanup = () => {
+            prevCleanup?.();
+            handleEl.removeEventListener('pointerdown', onPointerDown);
+            handleEl.removeEventListener('pointermove', onPointerMove);
+            handleEl.removeEventListener('pointerup', onPointerUp);
+            handleEl.removeEventListener('pointercancel', onPointerUp);
+            if (onDoubleClick) {
+                handleEl.removeEventListener('dblclick', onDblClick);
+            }
+        };
     }
 
     function getMyPlaylist() {
@@ -1423,8 +2170,10 @@ function createImmersiveMusicPlayer({
     }
 
     function requestLyricInBackground(trackForLyric, token) {
-        if (!trackForLyric || trackForLyric.lrc) return Promise.resolve(trackForLyric?.lrc || '');
-        if (!['netease', 'tencent', 'meting'].includes(trackForLyric.source)) return Promise.resolve('');
+        if (!trackForLyric) return Promise.resolve('');
+        if (!['netease', 'tencent', 'meting'].includes(trackForLyric.source) && !trackForLyric.lrcUrl) {
+            return Promise.resolve(trackForLyric.lrc || '');
+        }
         const s = getSettings();
         const promise = fetchOnlineSongLyric({
             mode: s.immersiveMusicApiMode,
@@ -1432,10 +2181,17 @@ function createImmersiveMusicPlayer({
             track: trackForLyric,
             cookie: s.immersiveMusicNeteaseCookie,
             realIpEnabled: s.immersiveMusicRealIpEnabled !== false,
-        }).then((lrcText) => {
+        }).then((lyricRes) => {
+            const lrcText = typeof lyricRes === 'string' ? lyricRes : String(lyricRes?.lrc || '');
+            const tlyricText = typeof lyricRes === 'string' ? '' : String(lyricRes?.tlyric || '');
             if (token !== playbackSessionToken || !currentTrack || !lrcText) return '';
             currentTrack.lrc = lrcText;
-            parsedLyrics = parseLrcLyrics(lrcText);
+            currentTrack.tlyric = tlyricText;
+            if (currentIndex >= 0 && queue[currentIndex] && queue[currentIndex].id === currentTrack.id) {
+                queue[currentIndex].lrc = lrcText;
+                queue[currentIndex].tlyric = tlyricText;
+            }
+            parsedLyrics = parseLrcLyrics(lrcText, tlyricText);
             activeLyricIndex = findActiveLyricIndex(parsedLyrics, audio.currentTime);
             render();
             emitStateChange();
@@ -1561,7 +2317,7 @@ function createImmersiveMusicPlayer({
         currentIndex = index;
         currentTrack = track;
         recordRecentTrackTitle(track);
-        parsedLyrics = parseLrcLyrics(track.lrc || '');
+        parsedLyrics = parseLrcLyrics(track.lrc || '', track.tlyric || '');
         activeLyricIndex = -1;
         lastLyricRenderKey = '';
         manualLyricScrollPauseUntil = 0;
@@ -1720,6 +2476,7 @@ function createImmersiveMusicPlayer({
         s.immersiveMusicSkinMode = normalizeSkinMode(nextMode);
         if (s.immersiveMusicSkinMode !== 'ambient') {
             ambientPopoverOpen = false;
+            ambientDrawerOpen = false;
             stopAmbientFxLoop();
             clearAmbientDockPush();
             teardownAmbientThemeObserver();
@@ -2084,10 +2841,16 @@ function createImmersiveMusicPlayer({
 
     function syncAmbientPopoverFlip() {
         if (!root || typeof window === 'undefined') return;
-        const pop = root.querySelector('.bbt-im-amb-pop');
-        if (!pop) return;
         const rect = root.getBoundingClientRect();
-        pop.classList.toggle('is-flip-up', rect.bottom > window.innerHeight - 255);
+        const pop = root.querySelector('.bbt-im-amb-pop');
+        if (pop) {
+            pop.classList.toggle('is-flip-up', rect.bottom > window.innerHeight - 275);
+        }
+        const drw = root.querySelector('.bbt-im-amb-drawer');
+        if (drw) {
+            const docked = isAmbientDockedMode();
+            drw.classList.toggle('is-flip-up', !docked && rect.bottom > window.innerHeight - 240);
+        }
     }
 
     function computeCurrentAmbientResolved() {
@@ -2112,12 +2875,14 @@ function createImmersiveMusicPlayer({
         ambientIsLightHost = palette.isLight;
 
         const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
+        const sidePad = clampAmbientSidePad(s.immersiveMusicAmbientSidePad);
         const blurPx = docked ? 0 : Math.round(opacity * 14);
         const borderAlpha = (0.08 + opacity * 0.16).toFixed(3);
         const shadowAlpha = (0.04 + opacity * 0.22).toFixed(3);
         const resolved = computeCurrentAmbientResolved();
         const auraRgb = activeCoverAuraRgb || palette.accentRgb.join(', ');
 
+        wrap.style.setProperty('--bbt-amb-side-pad', `${sidePad}px`);
         wrap.style.setProperty('--bbt-amb-chrome-bg', palette.chromeRgb.join(', '));
         wrap.style.setProperty('--bbt-amb-ink-rgb', palette.inkRgb.join(', '));
         wrap.style.setProperty('--bbt-amb-ink', `rgba(${palette.inkRgb.join(', ')}, 0.88)`);
@@ -2647,7 +3412,7 @@ function createImmersiveMusicPlayer({
     function scrollActiveLyricIntoView({ smooth = true, force = false } = {}) {
         if (!root || !mounted || activeLyricIndex < 0) return;
         if (!force && Date.now() < manualLyricScrollPauseUntil) return;
-        const lyricBox = root.querySelector('.bbt-im-lyric-box');
+        const lyricBox = root.querySelector('.bbt-im-lyric-box, .bbt-im-amb-drw-body.is-lyrics-mode');
         if (!lyricBox) return;
         const lines = lyricBox.querySelectorAll('.bbt-im-lyric-line');
         const activeEl = lines[activeLyricIndex];
@@ -2722,21 +3487,20 @@ function createImmersiveMusicPlayer({
         const nextIdx = findActiveLyricIndex(parsedLyrics, currentTime);
         if (nextIdx !== activeLyricIndex) {
             activeLyricIndex = nextIdx;
-            const currentLine = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex]?.text || '' : '';
-            const nextLine = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex + 1]?.text || '' : (parsedLyrics[0]?.text || '');
+            const { singleLine, floatingMain, floatingSub } = resolveCompactLyricDisplay(activeLyricIndex);
 
             const pillSub = root.querySelector('.bbt-im-pill-sub');
-            if (pillSub && currentLine) {
-                pillSub.textContent = currentLine;
+            if (pillSub && singleLine) {
+                pillSub.textContent = singleLine;
             }
             const lyrMain = root.querySelector('.bbt-im-lyrics-main');
             const lyrNext = root.querySelector('.bbt-im-lyrics-next');
-            if (lyrMain) lyrMain.textContent = currentLine || (currentTrack ? `${currentTrack.title} - ${currentTrack.artist}` : '暂无歌词');
-            if (lyrNext) lyrNext.textContent = nextLine || '';
+            if (lyrMain) lyrMain.textContent = floatingMain || (currentTrack ? `${currentTrack.title} - ${currentTrack.artist}` : '暂无歌词');
+            if (lyrNext) lyrNext.textContent = floatingSub || '';
 
             const ambLyricEl = root.querySelector('.bbt-im-amb-lyric');
             if (ambLyricEl) {
-                const nextAmbText = currentLine || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
+                const nextAmbText = singleLine || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
                 if (ambLyricEl.textContent !== nextAmbText) {
                     if (lyricSwitchTimer) clearTimeout(lyricSwitchTimer);
                     ambLyricEl.classList.add('is-switching');
@@ -2751,7 +3515,7 @@ function createImmersiveMusicPlayer({
                 }
             }
 
-            const lyricBox = root.querySelector('.bbt-im-lyric-box');
+            const lyricBox = root.querySelector('.bbt-im-lyric-box, .bbt-im-amb-drw-body.is-lyrics-mode');
             if (lyricBox) {
                 const lines = lyricBox.querySelectorAll('.bbt-im-lyric-line');
                 lines.forEach((el, i) => {
@@ -2766,6 +3530,19 @@ function createImmersiveMusicPlayer({
                 emitStateChange();
             }
         }
+    }
+
+    function createTrackCopyIconBtn(track) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bbt-im-icon-btn';
+        btn.title = '复制「歌名 - 歌手」';
+        btn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            copyTrackInfo(track, btn);
+        });
+        return btn;
     }
 
     function renderDrawerContent(container) {
@@ -2799,6 +3576,8 @@ function createImmersiveMusicPlayer({
                 sub.textContent = track.artist;
                 textWrap.append(name, sub);
 
+                const copyBtn = createTrackCopyIconBtn(track);
+
                 const favBtn = document.createElement('button');
                 favBtn.type = 'button';
                 favBtn.className = 'bbt-im-icon-btn';
@@ -2827,7 +3606,7 @@ function createImmersiveMusicPlayer({
                     render();
                 });
 
-                row.append(textWrap, favBtn, delBtn);
+                row.append(textWrap, copyBtn, favBtn, delBtn);
                 list.append(row);
             });
             container.append(list);
@@ -2920,6 +3699,7 @@ function createImmersiveMusicPlayer({
                         row.append(textWrap);
                     }
 
+                    const copyBtn = createTrackCopyIconBtn(item);
                     const favBtn = document.createElement('button');
                     favBtn.type = 'button';
                     favBtn.className = 'bbt-im-icon-btn';
@@ -2932,7 +3712,7 @@ function createImmersiveMusicPlayer({
                         toggleFavoriteTrack(item);
                     });
 
-                    row.append(favBtn);
+                    row.append(copyBtn, favBtn);
                     list.append(row);
                 }
                 container.append(list);
@@ -3205,10 +3985,175 @@ function createImmersiveMusicPlayer({
                 render();
             });
 
-            row.append(textWrap, delBtn);
+            const copyBtn = createTrackCopyIconBtn(track);
+            row.append(textWrap, copyBtn, delBtn);
             listEl.append(row);
         });
         container.append(listEl);
+    }
+
+    function renderAmbientDropdownPlaylist(container) {
+        container.textContent = '';
+        if (ambientPlaylistSubTab === 'queue') {
+            if (queue.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'bbt-im-empty';
+                empty.textContent = '当前播放队列为空，可切到「我的」或「搜歌」点播曲目。';
+                container.append(empty);
+                return;
+            }
+            const list = document.createElement('div');
+            list.className = 'bbt-im-track-list';
+            queue.forEach((track, idx) => {
+                const row = document.createElement('div');
+                row.className = `bbt-im-track-row${idx === currentIndex ? ' is-current' : ''}`;
+                row.addEventListener('click', () => {
+                    void playTrackAtIndex(idx, { autoPlay: true });
+                });
+                const textWrap = document.createElement('div');
+                textWrap.className = 'bbt-im-track-text';
+                const name = document.createElement('div');
+                name.className = 'bbt-im-track-name';
+                name.textContent = track.title;
+                const sub = document.createElement('div');
+                sub.className = 'bbt-im-track-sub';
+                sub.textContent = track.artist;
+                textWrap.append(name, sub);
+
+                const copyBtn = createTrackCopyIconBtn(track);
+                const favBtn = document.createElement('button');
+                favBtn.type = 'button';
+                favBtn.className = 'bbt-im-icon-btn';
+                favBtn.title = isTrackInMyPlaylist(track) ? '移出我的歌单' : '收藏到我的歌单';
+                favBtn.innerHTML = isTrackInMyPlaylist(track)
+                    ? '<i class="fa-solid fa-heart" style="color:#ff6b81"></i>'
+                    : '<i class="fa-regular fa-heart"></i>';
+                favBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    toggleFavoriteTrack(track);
+                });
+                row.append(textWrap, copyBtn, favBtn);
+                list.append(row);
+            });
+            container.append(list);
+            return;
+        }
+
+        if (ambientPlaylistSubTab === 'mine') {
+            const mine = getMyPlaylist();
+            if (mine.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'bbt-im-empty';
+                empty.textContent = '「我的歌单」还是空的，可在搜歌时点爱心收藏，或展开完整面板导入歌单。';
+                container.append(empty);
+                return;
+            }
+            const list = document.createElement('div');
+            list.className = 'bbt-im-track-list';
+            mine.forEach((track, idx) => {
+                const row = document.createElement('div');
+                row.className = `bbt-im-track-row${currentTrack?.id === track.id ? ' is-current' : ''}`;
+                row.addEventListener('click', () => setQueueAndPlay(mine, idx));
+                const textWrap = document.createElement('div');
+                textWrap.className = 'bbt-im-track-text';
+                const name = document.createElement('div');
+                name.className = 'bbt-im-track-name';
+                name.textContent = track.title;
+                const sub = document.createElement('div');
+                sub.className = 'bbt-im-track-sub';
+                sub.textContent = track.artist;
+                textWrap.append(name, sub);
+                row.append(textWrap, createTrackCopyIconBtn(track));
+                list.append(row);
+            });
+            container.append(list);
+            return;
+        }
+
+        // search
+        const searchRow = document.createElement('div');
+        searchRow.className = 'bbt-im-search-row';
+        searchRow.style.marginBottom = '6px';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'bbt-im-input';
+        input.placeholder = '输入歌名 / 歌手在线搜歌';
+        const searchBtn = document.createElement('button');
+        searchBtn.type = 'button';
+        searchBtn.className = 'bbt-im-btn is-primary';
+        searchBtn.textContent = '搜歌';
+        const doSearch = () => { void runSearch(input.value); };
+        searchBtn.addEventListener('click', doSearch);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') doSearch();
+        });
+        const storyBtn = document.createElement('button');
+        storyBtn.type = 'button';
+        storyBtn.className = 'bbt-im-btn';
+        storyBtn.title = '根据当前最新剧情选歌';
+        storyBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> 剧情';
+        storyBtn.addEventListener('click', async () => {
+            if (storyBtn.disabled) return;
+            storyBtn.disabled = true;
+            try {
+                const storyMatch = await onRequestStorySearch?.();
+                if (!storyMatch || !storyMatch.query) return;
+                input.value = storyMatch.query;
+                const firstCand = Array.isArray(storyMatch.candidates) ? storyMatch.candidates[0] : null;
+                await runSearch(storyMatch.query, {
+                    autoPlayFirst: false,
+                    moodLabel: storyMatch.moodLabel || storyMatch.scene || '',
+                    targetTitle: firstCand?.title || storyMatch.title || '',
+                    targetArtist: firstCand?.artist || storyMatch.artist || '',
+                    rankForStory: true,
+                });
+            } finally {
+                storyBtn.disabled = false;
+            }
+        });
+        searchRow.append(input, searchBtn, storyBtn);
+        container.append(searchRow);
+
+        if (searchStatusText) {
+            const status = document.createElement('div');
+            status.style.fontSize = '10.5px';
+            status.style.opacity = '0.75';
+            status.style.marginBottom = '4px';
+            status.textContent = searchStatusText;
+            container.append(status);
+        }
+        if (searchResults.length > 0) {
+            const list = document.createElement('div');
+            list.className = 'bbt-im-track-list';
+            for (const item of searchResults) {
+                const row = document.createElement('div');
+                row.className = 'bbt-im-track-row';
+                row.addEventListener('click', () => addAndPlayTrack(item));
+                const textWrap = document.createElement('div');
+                textWrap.className = 'bbt-im-track-text';
+                const name = document.createElement('div');
+                name.className = 'bbt-im-track-name';
+                name.textContent = item.title;
+                const sub = document.createElement('div');
+                sub.className = 'bbt-im-track-sub';
+                sub.textContent = `${item.artist}${item.album ? ` · ${item.album}` : ''}`;
+                textWrap.append(name, sub);
+                const favBtn = document.createElement('button');
+                favBtn.type = 'button';
+                favBtn.className = 'bbt-im-icon-btn';
+                favBtn.title = '收藏到我的歌单';
+                favBtn.innerHTML = isTrackInMyPlaylist(item)
+                    ? '<i class="fa-solid fa-heart" style="color:#ff6b81"></i>'
+                    : '<i class="fa-regular fa-heart"></i>';
+                favBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    toggleFavoriteTrack(item);
+                });
+                row.append(textWrap, createTrackCopyIconBtn(item), favBtn);
+                list.append(row);
+            }
+            container.append(list);
+        }
     }
 
     function render() {
@@ -3226,9 +4171,9 @@ function createImmersiveMusicPlayer({
         }
         const immersionLevel = normalizeImmersionLevel(s.immersiveMusicImmersionLevel);
         const playMode = normalizePlayMode(s.immersiveMusicPlayMode);
+        const transMode = getEffectiveTransMode();
         const coverSrc = currentTrack?.cover || DEFAULT_COVER_SVG;
-        const activeLineText = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex]?.text || '' : '';
-        const nextLineText = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex + 1]?.text || '' : (parsedLyrics[0]?.text || '');
+        const { singleLine: activeLineText, floatingMain, floatingSub } = resolveCompactLyricDisplay(activeLyricIndex);
 
         root.classList.toggle('is-playing', isPlaying);
         root.textContent = '';
@@ -3327,25 +4272,46 @@ function createImmersiveMusicPlayer({
             return;
         }
 
-        // 3. 悬浮同步歌词态
+        // 3. 悬浮同步歌词态（开启双语且当前外语歌有译文时，上行原文 + 下行中文译文实时对照）
         if (skin === 'lyrics') {
             const bar = document.createElement('div');
             bar.className = 'bbt-im-lyrics-bar bbt-im-surface';
 
             const main = document.createElement('div');
             main.className = 'bbt-im-lyrics-main';
-            main.textContent = activeLineText || (currentTrack ? `${currentTrack.title} - ${currentTrack.artist}` : '声临其境 · 点下方按钮选歌播放');
+            main.textContent = floatingMain || (currentTrack ? `${currentTrack.title} - ${currentTrack.artist}` : '声临其境 · 点下方按钮选歌播放');
 
             const next = document.createElement('div');
             next.className = 'bbt-im-lyrics-next';
-            next.textContent = nextLineText || (currentTrack ? `融入：${IMMERSIVE_MUSIC_LEVEL_META[immersionLevel].label}` : '支持同步歌词与剧情融入');
+            next.textContent = floatingSub || (currentTrack ? `融入：${IMMERSIVE_MUSIC_LEVEL_META[immersionLevel].label}` : '支持外语双语歌词同步与剧情融入');
 
             const tools = document.createElement('div');
             tools.className = 'bbt-im-lyrics-tools';
 
             const songTag = document.createElement('span');
             songTag.className = 'bbt-im-lyrics-song';
+            songTag.style.cursor = currentTrack ? 'pointer' : 'default';
+            songTag.title = currentTrack ? '点击复制「歌名 - 歌手」' : '';
             songTag.textContent = currentTrack ? currentTrack.title : '未播放';
+            if (currentTrack) {
+                songTag.addEventListener('click', () => copyTrackInfo(currentTrack));
+            }
+
+            const transBtn = document.createElement('button');
+            transBtn.type = 'button';
+            transBtn.className = 'bbt-im-icon-btn';
+            transBtn.style.fontSize = '10.5px';
+            transBtn.style.fontWeight = '700';
+            transBtn.title = `歌词显示：${IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode].label}（点击切换）`;
+            transBtn.textContent = transMode === 'bilingual' ? '译' : (transMode === 'trans' ? '中' : '原');
+            transBtn.addEventListener('click', cycleLyricTransMode);
+
+            const copyLineBtn = document.createElement('button');
+            copyLineBtn.type = 'button';
+            copyLineBtn.className = 'bbt-im-icon-btn';
+            copyLineBtn.title = '复制当前句歌词';
+            copyLineBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+            copyLineBtn.addEventListener('click', () => copyCurrentLyricLine(copyLineBtn));
 
             const prevBtn = document.createElement('button');
             prevBtn.type = 'button';
@@ -3382,7 +4348,7 @@ function createImmersiveMusicPlayer({
             skinBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i>';
             skinBtn.addEventListener('click', () => setSkinMode('ambient'));
 
-            tools.append(songTag, prevBtn, playBtn, nextBtn, expandBtn, skinBtn);
+            tools.append(songTag, transBtn, copyLineBtn, prevBtn, playBtn, nextBtn, expandBtn, skinBtn);
             bar.append(main, next, tools);
             root.append(bar);
 
@@ -3391,7 +4357,7 @@ function createImmersiveMusicPlayer({
             return;
         }
 
-        // 4. 情景微条态（独立贴顶通栏融顶栏 & 自由悬浮双态 + 100% 跟随酒馆当前美化配色）
+        // 4. 情景微条态（独立贴顶通栏融顶栏 & 自由悬浮双态 + 圆角屏安全边距 + 点击前方时间展开「歌词/歌单」可拖动下拉抽屉）
         if (skin === 'ambient') {
             const ambStyle = normalizeAmbientStyle(s.immersiveMusicAmbientStyle);
             const ambDock = normalizeAmbientDockMode(s.immersiveMusicAmbientDock);
@@ -3399,6 +4365,8 @@ function createImmersiveMusicPlayer({
             const ambFxSetting = normalizeAmbientFxMode(s.immersiveMusicAmbientFx);
             const ambDensity = normalizeAmbientDensity(s.immersiveMusicAmbientDensity);
             const ambOpacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
+            const ambSidePad = clampAmbientSidePad(s.immersiveMusicAmbientSidePad);
+            const ambDrawerTab = normalizeAmbientDrawerTab(s.immersiveMusicAmbientDrawerTab);
 
             if (currentTrack?.cover) {
                 tryExtractCoverAuraRgb(currentTrack.cover);
@@ -3407,43 +4375,56 @@ function createImmersiveMusicPlayer({
             }
 
             const wrap = document.createElement('div');
-            wrap.className = `bbt-im-amb-wrap${isDocked ? ' is-docked' : ''}${s.immersiveMusicAmbientAutoDim !== false ? ' is-auto-dim' : ''}${ambientPopoverOpen ? ' is-popover-open' : ''}`;
+            wrap.className = `bbt-im-amb-wrap${isDocked ? ' is-docked' : ''}${s.immersiveMusicAmbientAutoDim !== false ? ' is-auto-dim' : ''}${ambientPopoverOpen ? ' is-popover-open' : ''}${ambientDrawerOpen ? ' is-drawer-open' : ''}`;
 
             const bar = document.createElement('div');
             bar.className = 'bbt-im-amb-bar';
             bar.dataset.ambStyle = ambStyle;
             bar.title = isDocked
-                ? '已实色融入顶边栏；向下拖动可脱离为悬浮微条，点右侧调节按钮可切换排版与微特效'
-                : '按住拖动（拉至屏幕顶边自动实色贴顶融合）；右侧可切贴顶/悬浮、实度与微特效';
+                ? '已实色融入顶边栏；点最前方时间可展开歌词/歌单抽屉，向下拖动可脱离为悬浮微条'
+                : '点最前方时间可展开歌词/歌单抽屉；按住拖动至屏幕顶边自动实色贴顶融合';
 
-            // 左侧前导微件：随 4 款排版子风格自适应切换
-            if (ambStyle !== 'editorial') {
-                const lead = document.createElement('div');
-                lead.className = 'bbt-im-amb-lead';
-
-                if (ambStyle === 'aura') {
-                    const miniCover = document.createElement('img');
-                    miniCover.className = 'bbt-im-amb-cover';
-                    miniCover.src = coverSrc;
-                    miniCover.alt = '';
-                    lead.append(miniCover);
-                } else if (ambStyle === 'acoustic') {
-                    const timeEl = document.createElement('span');
-                    timeEl.className = 'bbt-im-amb-time';
-                    timeEl.textContent = formatDurationSeconds(Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
-                    lead.append(timeEl);
+            // 左侧前导时间/微件按钮：点击即可展开或收起「歌词 / 歌单」可拖动下拉抽屉
+            const lead = document.createElement('button');
+            lead.type = 'button';
+            lead.className = 'bbt-im-amb-lead';
+            lead.title = ambientDrawerOpen ? '收起下拉歌词/歌单面板' : '点击展开下拉界面（可切换歌词 / 歌单并自由拖动高度）';
+            lead.addEventListener('click', (e) => {
+                e.stopPropagation();
+                ambientDrawerOpen = !ambientDrawerOpen;
+                if (ambientDrawerOpen) {
+                    ambientPopoverOpen = false;
                 }
-
-                if (ambStyle === 'vision' || ambStyle === 'aura') {
-                    const eq = document.createElement('span');
-                    eq.className = 'bbt-im-amb-eq';
-                    eq.setAttribute('aria-hidden', 'true');
-                    eq.innerHTML = '<span></span><span></span><span></span>';
-                    lead.append(eq);
+                render();
+                if (ambientDrawerOpen && normalizeAmbientDrawerTab(getSettings()?.immersiveMusicAmbientDrawerTab) === 'lyrics') {
+                    scrollActiveLyricIntoView({ smooth: false, force: true });
                 }
+            });
 
-                bar.append(lead);
+            if (ambStyle === 'aura') {
+                const miniCover = document.createElement('img');
+                miniCover.className = 'bbt-im-amb-cover';
+                miniCover.src = coverSrc;
+                miniCover.alt = '';
+                lead.append(miniCover);
             }
+            if (ambStyle === 'vision' || ambStyle === 'aura') {
+                const eq = document.createElement('span');
+                eq.className = 'bbt-im-amb-eq';
+                eq.setAttribute('aria-hidden', 'true');
+                eq.innerHTML = '<span></span><span></span><span></span>';
+                lead.append(eq);
+            }
+            if (ambStyle === 'acoustic' || ambStyle === 'vision' || ambStyle === 'editorial') {
+                const timeEl = document.createElement('span');
+                timeEl.className = 'bbt-im-amb-time';
+                timeEl.textContent = formatDurationSeconds(Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
+                lead.append(timeEl);
+            }
+            const caretEl = document.createElement('i');
+            caretEl.className = 'fa-solid fa-caret-down bbt-im-amb-lead-caret';
+            lead.append(caretEl);
+            bar.append(lead);
 
             // 单行纤细歌词视窗
             const lyricVp = document.createElement('div');
@@ -3451,7 +4432,7 @@ function createImmersiveMusicPlayer({
             const lyricLine = document.createElement('div');
             lyricLine.className = 'bbt-im-amb-lyric';
             lyricLine.textContent = activeLineText
-                || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点右侧展开选歌');
+                || (currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : '声临其境 · 点左侧时间或右侧按钮选歌');
             lyricVp.append(lyricLine);
 
             // 右侧极微控制栏
@@ -3477,11 +4458,15 @@ function createImmersiveMusicPlayer({
             const tuneBtn = document.createElement('button');
             tuneBtn.type = 'button';
             tuneBtn.className = 'bbt-im-amb-btn';
-            tuneBtn.title = '切换融顶栏/悬浮、排版风格与条下渐隐微特效';
+            tuneBtn.title = '切换融顶栏/悬浮、圆角边距、排版风格与条下渐隐微特效';
             tuneBtn.innerHTML = '<i class="fa-solid fa-sliders"></i>';
             tuneBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 ambientPopoverOpen = !ambientPopoverOpen;
+                if (ambientPopoverOpen) {
+                    ambientDrawerOpen = false;
+                    wrap.classList.remove('is-drawer-open');
+                }
                 wrap.classList.toggle('is-popover-open', ambientPopoverOpen);
                 syncAmbientPopoverFlip();
             });
@@ -3512,6 +4497,154 @@ function createImmersiveMusicPlayer({
             const canvasEl = document.createElement('canvas');
             canvasEl.className = 'bbt-im-amb-canvas';
             curtain.append(mistEl, canvasEl);
+
+            // 点击前方时间展开的「歌词 / 歌单」可拖动下拉界面
+            const ambDrawer = document.createElement('div');
+            ambDrawer.className = 'bbt-im-amb-drawer';
+
+            const drwHead = document.createElement('div');
+            drwHead.className = 'bbt-im-amb-drw-head';
+
+            const drwTabs = document.createElement('div');
+            drwTabs.className = 'bbt-im-amb-drw-tabs';
+            for (const tabDef of [
+                { key: 'lyrics', label: '歌词' },
+                { key: 'playlist', label: '歌单' },
+            ]) {
+                const tBtn = document.createElement('button');
+                tBtn.type = 'button';
+                tBtn.className = `bbt-im-amb-drw-tab${ambDrawerTab === tabDef.key ? ' is-active' : ''}`;
+                tBtn.textContent = tabDef.label;
+                tBtn.addEventListener('click', () => {
+                    s.immersiveMusicAmbientDrawerTab = tabDef.key;
+                    saveSettings?.();
+                    render();
+                });
+                drwTabs.append(tBtn);
+            }
+
+            const drwSongBtn = document.createElement('button');
+            drwSongBtn.type = 'button';
+            drwSongBtn.className = 'bbt-im-amb-drw-song';
+            drwSongBtn.title = currentTrack ? '点击快速复制「歌名 - 歌手」' : '';
+            drwSongBtn.innerHTML = currentTrack
+                ? `<i class="fa-regular fa-copy" style="margin-right:4px;opacity:0.75"></i>${ '' }`
+                : '';
+            const songSpan = document.createElement('span');
+            songSpan.textContent = currentTrack ? formatTrackCopyText(currentTrack) : '暂未选择曲目';
+            drwSongBtn.append(songSpan);
+            if (currentTrack) {
+                drwSongBtn.addEventListener('click', () => copyTrackInfo(currentTrack, drwSongBtn));
+            }
+
+            const drwTools = document.createElement('div');
+            drwTools.className = 'bbt-im-amb-drw-tools';
+            const closeDrwBtn = document.createElement('button');
+            closeDrwBtn.type = 'button';
+            closeDrwBtn.className = 'bbt-im-amb-pop-chip';
+            closeDrwBtn.title = '收起下拉面板';
+            closeDrwBtn.innerHTML = '<i class="fa-solid fa-chevron-up"></i>';
+            closeDrwBtn.addEventListener('click', () => {
+                ambientDrawerOpen = false;
+                render();
+            });
+            drwTools.append(closeDrwBtn);
+            drwHead.append(drwTabs, drwSongBtn, drwTools);
+
+            const drwSubbar = document.createElement('div');
+            drwSubbar.className = 'bbt-im-amb-drw-subbar';
+
+            if (ambDrawerTab === 'lyrics') {
+                const leftGrp = document.createElement('div');
+                leftGrp.className = 'bbt-im-lyric-tb-group';
+
+                const transChip = document.createElement('button');
+                transChip.type = 'button';
+                transChip.className = `bbt-im-amb-pop-chip${transMode !== 'orig' ? ' is-active' : ''}`;
+                transChip.title = `切换外语翻译显示：${IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode].label}`;
+                transChip.textContent = `译 · ${IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode].shortLabel}`;
+                transChip.addEventListener('click', cycleLyricTransMode);
+
+                const recenterBtn = document.createElement('button');
+                recenterBtn.type = 'button';
+                recenterBtn.className = 'bbt-im-amb-pop-chip bbt-im-recenter-btn';
+                recenterBtn.title = '回到当前正在唱的歌词行';
+                recenterBtn.innerHTML = '<i class="fa-solid fa-crosshairs"></i> 当前句';
+                recenterBtn.addEventListener('click', () => recenterToActiveLyric(ambDrawer));
+
+                leftGrp.append(transChip, recenterBtn);
+
+                const rightGrp = document.createElement('div');
+                rightGrp.className = 'bbt-im-lyric-tb-group';
+
+                const cpCurBtn = document.createElement('button');
+                cpCurBtn.type = 'button';
+                cpCurBtn.className = 'bbt-im-amb-pop-chip';
+                cpCurBtn.title = '复制当前正在唱的歌词句';
+                cpCurBtn.innerHTML = '<i class="fa-regular fa-copy"></i> 复制当前句';
+                cpCurBtn.addEventListener('click', () => copyCurrentLyricLine(cpCurBtn));
+
+                const cpAllBtn = document.createElement('button');
+                cpAllBtn.type = 'button';
+                cpAllBtn.className = 'bbt-im-amb-pop-chip';
+                cpAllBtn.title = '复制整首歌词';
+                cpAllBtn.innerHTML = '<i class="fa-regular fa-file-lines"></i> 全词';
+                cpAllBtn.addEventListener('click', () => copyFullSongLyrics(cpAllBtn));
+
+                rightGrp.append(cpCurBtn, cpAllBtn);
+                drwSubbar.append(leftGrp, rightGrp);
+            } else {
+                const subPills = document.createElement('div');
+                subPills.className = 'bbt-im-lyric-tb-group';
+                for (const pDef of [
+                    { key: 'queue', label: `队列(${queue.length})` },
+                    { key: 'mine', label: `我的(${getMyPlaylist().length})` },
+                    { key: 'search', label: '搜歌' },
+                ]) {
+                    const pBtn = document.createElement('button');
+                    pBtn.type = 'button';
+                    pBtn.className = `bbt-im-amb-pop-chip${ambientPlaylistSubTab === pDef.key ? ' is-active' : ''}`;
+                    pBtn.textContent = pDef.label;
+                    pBtn.addEventListener('click', () => {
+                        ambientPlaylistSubTab = pDef.key;
+                        render();
+                    });
+                    subPills.append(pBtn);
+                }
+
+                const moreBtn = document.createElement('button');
+                moreBtn.type = 'button';
+                moreBtn.className = 'bbt-im-amb-pop-chip';
+                moreBtn.title = '打开完整面板管理歌单或导入导出';
+                moreBtn.textContent = '完整歌单';
+                moreBtn.addEventListener('click', () => setSkinMode('full'));
+
+                drwSubbar.append(subPills, moreBtn);
+            }
+
+            const drwBody = document.createElement('div');
+            drwBody.className = `bbt-im-amb-drw-body${ambDrawerTab === 'lyrics' ? ' is-lyrics-mode' : ''}`;
+            const maxAllowedAmbH = typeof window !== 'undefined'
+                ? Math.max(96, Math.min(500, window.innerHeight - 96))
+                : 340;
+            drwBody.style.height = `${Math.min(maxAllowedAmbH, clampAmbientDrawerHeight(s.immersiveMusicAmbientDrawerHeight))}px`;
+
+            if (ambientDrawerOpen) {
+                if (ambDrawerTab === 'lyrics') {
+                    populateSynchronizedLyricViewport(drwBody, ambDrawer);
+                } else {
+                    renderAmbientDropdownPlaylist(drwBody);
+                }
+            }
+
+            const drwResizer = document.createElement('div');
+            drwResizer.className = 'bbt-im-amb-drw-resizer';
+            drwResizer.title = '上下拖动自由调节下拉面板高度；往上推到底可快速收起';
+            const drwGrip = document.createElement('span');
+            drwGrip.className = 'bbt-im-amb-drw-grip';
+            drwResizer.append(drwGrip);
+
+            ambDrawer.append(drwHead, drwSubbar, drwBody, drwResizer);
 
             // 微条内置快调浮层（100% 跟随当前美化配色）
             const pop = document.createElement('div');
@@ -3553,11 +4686,15 @@ function createImmersiveMusicPlayer({
                 styleGrid.append(chip);
             }
 
-            // 3) 贴顶态：阅读区让位开关；悬浮态：底板实度滑杆（0%~100%）
-            let midControlRow = null;
+            // 3) 贴顶态：阅读区让位开关 + 圆角屏左右留白滑杆；悬浮态：底板实度滑杆
+            const midControlWrap = document.createElement('div');
+            midControlWrap.style.display = 'flex';
+            midControlWrap.style.flexDirection = 'column';
+            midControlWrap.style.gap = '6px';
+
             if (isDocked) {
-                midControlRow = document.createElement('div');
-                midControlRow.className = 'bbt-im-amb-pop-row';
+                const pushRow = document.createElement('div');
+                pushRow.className = 'bbt-im-amb-pop-row';
                 const pushBtn = document.createElement('button');
                 pushBtn.type = 'button';
                 pushBtn.className = `bbt-im-amb-pop-chip${s.immersiveMusicAmbientPushChat !== false ? ' is-active' : ''}`;
@@ -3570,10 +4707,38 @@ function createImmersiveMusicPlayer({
                     onAmbientSettingsChange?.();
                     render();
                 });
-                midControlRow.append(pushBtn);
+                pushRow.append(pushBtn);
+
+                const padRow = document.createElement('div');
+                padRow.className = 'bbt-im-amb-pop-row';
+                padRow.title = '避让手机圆角屏幕边缘，防止最左时间与最右按钮太靠边点不到';
+                const padLabel = document.createElement('span');
+                padLabel.textContent = '圆角边距';
+                padLabel.style.opacity = '0.82';
+                const padRange = document.createElement('input');
+                padRange.type = 'range';
+                padRange.className = 'bbt-im-range';
+                padRange.min = '8';
+                padRange.max = '44';
+                padRange.value = String(ambSidePad);
+                const padVal = document.createElement('span');
+                padVal.style.fontFamily = 'ui-monospace, monospace';
+                padVal.style.width = '34px';
+                padVal.style.textAlign = 'right';
+                padVal.textContent = `${ambSidePad}px`;
+                padRange.addEventListener('input', () => {
+                    const nextPad = clampAmbientSidePad(padRange.value);
+                    s.immersiveMusicAmbientSidePad = nextPad;
+                    padVal.textContent = `${nextPad}px`;
+                    applyAmbientCssVariables();
+                    saveSettings?.();
+                    onAmbientSettingsChange?.();
+                });
+                padRow.append(padLabel, padRange, padVal);
+                midControlWrap.append(pushRow, padRow);
             } else {
-                midControlRow = document.createElement('div');
-                midControlRow.className = 'bbt-im-amb-pop-row';
+                const opRow = document.createElement('div');
+                opRow.className = 'bbt-im-amb-pop-row';
                 const opLabel = document.createElement('span');
                 opLabel.textContent = '实度';
                 opLabel.style.opacity = '0.82';
@@ -3596,7 +4761,8 @@ function createImmersiveMusicPlayer({
                     saveSettings?.();
                     onAmbientSettingsChange?.();
                 });
-                midControlRow.append(opLabel, opRange, opVal);
+                opRow.append(opLabel, opRange, opVal);
+                midControlWrap.append(opRow);
             }
 
             // 4) 8 档情景微特效快切
@@ -3645,8 +4811,8 @@ function createImmersiveMusicPlayer({
             });
             footRow.append(densityBtn, autoDimBtn);
 
-            pop.append(dockGrid, styleGrid, midControlRow, fxGrid, footRow);
-            wrap.append(bar, curtain, pop);
+            pop.append(dockGrid, styleGrid, midControlWrap, fxGrid, footRow);
+            wrap.append(bar, curtain, ambDrawer, pop);
             root.append(wrap);
 
             if (isDocked) {
@@ -3654,17 +4820,34 @@ function createImmersiveMusicPlayer({
             } else {
                 attachDragBehavior(bar);
             }
+            attachVerticalHeightResizer(drwResizer, drwBody, {
+                minHeight: 96,
+                getMaxHeight: () => Math.max(120, Math.min(500, (typeof window !== 'undefined' ? window.innerHeight : 640) - 96)),
+                onCommitHeight: (nextH) => {
+                    s.immersiveMusicAmbientDrawerHeight = clampAmbientDrawerHeight(nextH);
+                    saveSettings?.();
+                },
+                onSwipeCollapse: () => {
+                    ambientDrawerOpen = false;
+                    render();
+                },
+            });
             clampPositionToViewport();
             setupAmbientThemeObserver();
             resizeAmbientCanvas();
             ambientActiveFx = '';
             applyAmbientCssVariables();
             updateLivePlaybackDom();
+            if (ambientDrawerOpen && ambDrawerTab === 'lyrics') {
+                scrollActiveLyricIntoView({ smooth: false, force: true });
+            }
             syncAmbientPopoverFlip();
             return;
         }
 
         // 5. 完整音乐面板态
+        const drawerCollapsed = s.immersiveMusicDrawerCollapsed === true;
+        const savedLyricHeight = clampLyricBoxHeight(s.immersiveMusicLyricBoxHeight);
         const card = document.createElement('div');
         card.className = 'bbt-im-full bbt-im-surface';
 
@@ -3677,7 +4860,7 @@ function createImmersiveMusicPlayer({
         const headerActs = document.createElement('div');
         headerActs.className = 'bbt-im-header-acts';
         const skinButtons = [
-            { mode: 'ambient', icon: 'fa-wand-magic-sparkles', title: '情景微条态（极窄毛玻璃 · 渐隐微特效）' },
+            { mode: 'ambient', icon: 'fa-wand-magic-sparkles', title: '情景微条态（贴顶融顶栏 / 悬浮双态 · 渐隐微特效）' },
             { mode: 'pill', icon: 'fa-minus', title: '迷你胶囊态' },
             { mode: 'vinyl', icon: 'fa-record-vinyl', title: '灵动黑胶唱片态' },
             { mode: 'lyrics', icon: 'fa-closed-captioning', title: '悬浮双行歌词态' },
@@ -3693,7 +4876,7 @@ function createImmersiveMusicPlayer({
         }
         header.append(brand, headerActs);
 
-        // 当前歌曲信息区
+        // 当前歌曲信息区（点击曲名区或右侧复制图标可一键复制「歌名 - 歌手」）
         const now = document.createElement('div');
         now.className = 'bbt-im-now';
         const cover = document.createElement('img');
@@ -3702,7 +4885,15 @@ function createImmersiveMusicPlayer({
         cover.alt = '';
 
         const nowInfo = document.createElement('div');
-        nowInfo.className = 'bbt-im-now-info';
+        nowInfo.className = `bbt-im-now-info${currentTrack ? ' is-copyable' : ''}`;
+        if (currentTrack) {
+            nowInfo.title = '点击快速复制「歌名 - 歌手」';
+            nowInfo.addEventListener('click', () => {
+                const sel = globalThis.getSelection?.();
+                if (sel && String(sel.toString()).trim().length > 0) return;
+                copyTrackInfo(currentTrack);
+            });
+        }
         const nowTitle = document.createElement('div');
         nowTitle.className = 'bbt-im-now-title';
         nowTitle.textContent = currentTrack ? currentTrack.title : '尚未选择曲目';
@@ -3713,6 +4904,16 @@ function createImmersiveMusicPlayer({
             : '在下方搜歌、导入歌单或按剧情找歌';
         nowInfo.append(nowTitle, nowArtist);
 
+        const nowActs = document.createElement('div');
+        nowActs.className = 'bbt-im-now-acts';
+
+        const copyNowBtn = document.createElement('button');
+        copyNowBtn.type = 'button';
+        copyNowBtn.className = 'bbt-im-icon-btn';
+        copyNowBtn.title = '复制「歌名 - 歌手」';
+        copyNowBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+        copyNowBtn.addEventListener('click', () => copyTrackInfo(currentTrack, copyNowBtn));
+
         const favNowBtn = document.createElement('button');
         favNowBtn.type = 'button';
         favNowBtn.className = 'bbt-im-icon-btn';
@@ -3722,7 +4923,8 @@ function createImmersiveMusicPlayer({
             : '<i class="fa-regular fa-heart"></i>';
         favNowBtn.addEventListener('click', () => toggleFavoriteTrack(currentTrack));
 
-        now.append(cover, nowInfo, favNowBtn);
+        nowActs.append(copyNowBtn, favNowBtn);
+        now.append(cover, nowInfo, nowActs);
 
         // 剧情融入程度快切条
         const immersionRow = document.createElement('div');
@@ -3757,7 +4959,7 @@ function createImmersiveMusicPlayer({
         range.className = 'bbt-im-range bbt-im-progress-input';
         range.addEventListener('change', () => {
             if (Number.isFinite(audio.duration) && audio.duration > 0) {
-                manualLyricScrollPauseUntil = 0;
+                recenterToActiveLyric(card);
                 audio.currentTime = (Number(range.value) / 1000) * audio.duration;
                 updateLivePlaybackDom();
                 scrollActiveLyricIntoView({ smooth: true, force: true });
@@ -3842,41 +5044,89 @@ function createImmersiveMusicPlayer({
 
         controls.append(modeBtn, mainControls, volWrap);
 
-        // 同步歌词区
+        // 歌词微工具栏：双语切换 + 手动滚屏归位 + 复制当前句/全曲歌词 + 一键大歌词（收起/展开下方歌单）
+        const lyricToolbar = document.createElement('div');
+        lyricToolbar.className = 'bbt-im-lyric-toolbar';
+
+        const tbLeft = document.createElement('div');
+        tbLeft.className = 'bbt-im-lyric-tb-group';
+
+        const transPill = document.createElement('button');
+        transPill.type = 'button';
+        transPill.className = `bbt-im-mini-pill${transMode !== 'orig' ? ' is-active' : ''}`;
+        transPill.title = `歌词翻译模式：${IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode].label}（点击切换 原+译 / 原文 / 译文）`;
+        transPill.textContent = `译 · ${IMMERSIVE_MUSIC_LYRIC_TRANS_META[transMode].shortLabel}`;
+        transPill.addEventListener('click', cycleLyricTransMode);
+
+        const recenterPill = document.createElement('button');
+        recenterPill.type = 'button';
+        recenterPill.className = 'bbt-im-mini-pill bbt-im-recenter-btn';
+        recenterPill.title = '回到当前高亮唱词';
+        recenterPill.innerHTML = '<i class="fa-solid fa-crosshairs"></i><span>归位</span>';
+        recenterPill.addEventListener('click', () => recenterToActiveLyric(card));
+
+        tbLeft.append(transPill, recenterPill);
+
+        const tbRight = document.createElement('div');
+        tbRight.className = 'bbt-im-lyric-tb-group';
+
+        const copyCurPill = document.createElement('button');
+        copyCurPill.type = 'button';
+        copyCurPill.className = 'bbt-im-mini-pill';
+        copyCurPill.title = '复制当前正在唱的这句歌词';
+        copyCurPill.innerHTML = '<i class="fa-regular fa-copy"></i><span>当前句</span>';
+        copyCurPill.addEventListener('click', () => copyCurrentLyricLine(copyCurPill));
+
+        const copyAllPill = document.createElement('button');
+        copyAllPill.type = 'button';
+        copyAllPill.className = 'bbt-im-mini-pill';
+        copyAllPill.title = '复制整首歌词（跟随当前原+译/原文/译文模式）';
+        copyAllPill.innerHTML = '<i class="fa-regular fa-file-lines"></i><span>全词</span>';
+        copyAllPill.addEventListener('click', () => copyFullSongLyrics(copyAllPill));
+
+        const toggleDrawerData = () => {
+            s.immersiveMusicDrawerCollapsed = !(s.immersiveMusicDrawerCollapsed === true);
+            saveSettings?.();
+            render();
+        };
+        const expandLyricPill = document.createElement('button');
+        expandLyricPill.type = 'button';
+        expandLyricPill.className = `bbt-im-mini-pill${drawerCollapsed ? ' is-active' : ''}`;
+        expandLyricPill.title = drawerCollapsed ? '展开下方歌单抽屉' : '收起下方歌单抽屉，专注大空间看歌词';
+        expandLyricPill.innerHTML = drawerCollapsed
+            ? '<i class="fa-solid fa-list-ul"></i><span>歌单</span>'
+            : '<i class="fa-solid fa-up-down"></i><span>大歌词</span>';
+        expandLyricPill.addEventListener('click', toggleDrawerData);
+
+        tbRight.append(copyCurPill, copyAllPill, expandLyricPill);
+        lyricToolbar.append(tbLeft, tbRight);
+
+        // 同步双语歌词视窗（可自由上下拖拽调节高度）
         const lyricBox = document.createElement('div');
         lyricBox.className = 'bbt-im-lyric-box';
-        const markManualLyricScroll = () => {
-            manualLyricScrollPauseUntil = Date.now() + 3500;
-        };
-        lyricBox.addEventListener('wheel', markManualLyricScroll, { passive: true });
-        lyricBox.addEventListener('touchmove', markManualLyricScroll, { passive: true });
-        if (parsedLyrics.length > 0) {
-            parsedLyrics.forEach((entry, i) => {
-                const line = document.createElement('div');
-                line.className = `bbt-im-lyric-line${i === activeLyricIndex ? ' is-active' : ''}`;
-                line.textContent = entry.text;
-                line.addEventListener('click', () => {
-                    if (currentTrack?.source !== 'companion' && Number.isFinite(entry.time)) {
-                        manualLyricScrollPauseUntil = 0;
-                        audio.currentTime = entry.time;
-                        updateLivePlaybackDom();
-                        scrollActiveLyricIntoView({ smooth: true, force: true });
-                    }
-                });
-                lyricBox.append(line);
-            });
-        } else {
-            const noLrc = document.createElement('div');
-            noLrc.style.opacity = '0.62';
-            noLrc.textContent = currentTrack?.lrc
-                ? currentTrack.lrc.slice(0, 140)
-                : (currentTrack ? '纯音乐 / 暂无同步歌词' : '播放歌曲后在此同步显示歌词');
-            lyricBox.append(noLrc);
-        }
+        const viewportSafeMax = typeof window !== 'undefined'
+            ? Math.max(96, Math.min(380, window.innerHeight - (drawerCollapsed ? 225 : 330)))
+            : 320;
+        const effectiveLyricH = Math.min(
+            viewportSafeMax,
+            drawerCollapsed ? Math.max(savedLyricHeight, 228) : savedLyricHeight,
+        );
+        lyricBox.style.height = `${effectiveLyricH}px`;
+        populateSynchronizedLyricViewport(lyricBox, card);
+
+        const lyricResizer = document.createElement('div');
+        lyricResizer.className = 'bbt-im-lyric-resizer';
+        lyricResizer.title = '上下拖动自由调节歌词区高度；双击一键收起/展开下方歌单';
+        const resizerGrip = document.createElement('span');
+        resizerGrip.className = 'bbt-im-lyric-resizer-grip';
+        lyricResizer.append(resizerGrip);
 
         // 底部 4 标签抽屉
         const tabs = document.createElement('div');
         tabs.className = 'bbt-im-tabs';
+        if (drawerCollapsed) {
+            tabs.style.display = 'none';
+        }
         const tabDefs = [
             { id: 'queue', label: `队列(${queue.length})` },
             { id: 'search', label: '搜歌/剧情' },
@@ -3890,6 +5140,8 @@ function createImmersiveMusicPlayer({
             tabBtn.textContent = def.label;
             tabBtn.addEventListener('click', () => {
                 activeDrawerTab = def.id;
+                s.immersiveMusicDrawerCollapsed = false;
+                saveSettings?.();
                 render();
                 if (def.id === 'netease') {
                     void ensureUserPlaylistsLoaded(false);
@@ -3900,12 +5152,28 @@ function createImmersiveMusicPlayer({
 
         const drawer = document.createElement('div');
         drawer.className = 'bbt-im-drawer';
-        renderDrawerContent(drawer);
+        if (drawerCollapsed) {
+            drawer.style.display = 'none';
+        } else {
+            renderDrawerContent(drawer);
+        }
 
-        card.append(header, now, immersionRow, progressRow, controls, lyricBox, tabs, drawer);
+        card.append(header, now, immersionRow, progressRow, controls, lyricToolbar, lyricBox, lyricResizer, tabs, drawer);
         root.append(card);
 
         attachDragBehavior(header);
+        attachVerticalHeightResizer(lyricResizer, lyricBox, {
+            minHeight: 76,
+            getMaxHeight: () => Math.max(
+                96,
+                Math.min(380, (typeof window !== 'undefined' ? window.innerHeight : 680) - (drawerCollapsed ? 220 : 320)),
+            ),
+            onCommitHeight: (nextH) => {
+                s.immersiveMusicLyricBoxHeight = clampLyricBoxHeight(nextH);
+                saveSettings?.();
+            },
+            onDoubleClick: toggleDrawerData,
+        });
         updateLivePlaybackDom();
         scrollActiveLyricIntoView({ smooth: false, force: true });
         clampPositionToViewport();
@@ -3990,9 +5258,14 @@ function createImmersiveMusicPlayer({
             clearTimeout(lyricSwitchTimer);
             lyricSwitchTimer = null;
         }
+        if (manualScrollResetTimer) {
+            clearTimeout(manualScrollResetTimer);
+            manualScrollResetTimer = null;
+        }
         ambientParticles = [];
         ambientRipples = [];
         ambientPopoverOpen = false;
+        ambientDrawerOpen = false;
         activeCoverAuraRgb = '';
         coverAuraCache.clear();
         dragCleanup?.();

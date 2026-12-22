@@ -22,6 +22,7 @@ import {
     buildImmersiveMusicPrompt,
     buildSubApiSongPickerMessages,
     clampAmbientOpacity,
+    clampAmbientSidePad,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
     extractExplicitSongFromStory,
@@ -36,6 +37,7 @@ import {
     normalizeApiMode,
     normalizeImmersionLevel,
     normalizeLyricMode,
+    normalizeLyricTransMode,
     normalizeNeteaseCookie,
     normalizeQuality,
     normalizeSkinMode,
@@ -1113,10 +1115,12 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     settings.immersiveMusicSkinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
     settings.immersiveMusicAmbientStyle = normalizeAmbientStyle(settings.immersiveMusicAmbientStyle);
     settings.immersiveMusicAmbientOpacity = clampAmbientOpacity(settings.immersiveMusicAmbientOpacity);
+    settings.immersiveMusicAmbientSidePad = clampAmbientSidePad(settings.immersiveMusicAmbientSidePad);
     settings.immersiveMusicAmbientFx = normalizeAmbientFxMode(settings.immersiveMusicAmbientFx);
     settings.immersiveMusicAmbientDensity = normalizeAmbientDensity(settings.immersiveMusicAmbientDensity);
     settings.immersiveMusicImmersionLevel = normalizeImmersionLevel(settings.immersiveMusicImmersionLevel);
     settings.immersiveMusicLyricMode = normalizeLyricMode(settings.immersiveMusicLyricMode);
+    settings.immersiveMusicLyricTransMode = normalizeLyricTransMode(settings.immersiveMusicLyricTransMode);
     settings.immersiveMusicStorySearchMode = normalizeStorySearchMode(settings.immersiveMusicStorySearchMode);
     settings.immersiveMusicVocalPreference = normalizeVocalPreference(settings.immersiveMusicVocalPreference);
     settings.immersiveMusicSubApiSource = normalizeSubApiSource(settings.immersiveMusicSubApiSource);
@@ -1139,12 +1143,16 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const ambientDensityEl = $('#bai_bai_toolkit_immersive_music_ambient_density');
     const ambientPushRow = $('#bai_bai_toolkit_immersive_music_ambient_push_row');
     const ambientPushChatEl = $('#bai_bai_toolkit_immersive_music_ambient_push_chat');
+    const ambientSidePadRow = $('#bai_bai_toolkit_immersive_music_ambient_side_pad_row');
+    const ambientSidePadEl = $('#bai_bai_toolkit_immersive_music_ambient_side_pad');
+    const ambientSidePadValEl = $('#bai_bai_toolkit_immersive_music_ambient_side_pad_val');
     const ambientOpacityRow = $('#bai_bai_toolkit_immersive_music_ambient_opacity_row');
     const ambientOpacityEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity');
     const ambientOpacityValEl = $('#bai_bai_toolkit_immersive_music_ambient_opacity_val');
     const ambientAutoDimEl = $('#bai_bai_toolkit_immersive_music_ambient_autodim');
     const levelEl = $('#bai_bai_toolkit_immersive_music_immersion_level');
     const lyricModeEl = $('#bai_bai_toolkit_immersive_music_lyric_mode');
+    const lyricTransModeEl = $('#bai_bai_toolkit_immersive_music_lyric_trans_mode');
     const injectPausedEl = $('#bai_bai_toolkit_immersive_music_inject_paused');
     const templateEl = $('#bai_bai_toolkit_immersive_music_prompt_template');
     const resetTemplateBtn = $('#bai_bai_toolkit_immersive_music_reset_template');
@@ -1232,10 +1240,12 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         const ambDockMode = normalizeAmbientDockMode(settings.immersiveMusicAmbientDock);
         const ambIsDocked = ambDockMode !== 'float';
         const ambOpacityPct = Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100);
+        const ambSidePadPx = clampAmbientSidePad(settings.immersiveMusicAmbientSidePad);
 
         bodyPanel.toggle(enabled);
         ambientBox.toggle(skinMode === 'ambient');
         ambientPushRow.toggle(ambIsDocked);
+        ambientSidePadRow.toggle(ambIsDocked);
         ambientOpacityRow.toggle(!ambIsDocked);
         apiUrlRow.toggle(apiMode === 'netease' || apiMode === 'meting');
         neteaseOnlyBox.toggle(apiMode === 'netease');
@@ -1262,6 +1272,12 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         if (ambientPushChatEl.length) {
             ambientPushChatEl.prop('checked', settings.immersiveMusicAmbientPushChat !== false);
         }
+        if (ambientSidePadEl.length) {
+            ambientSidePadEl.val(String(ambSidePadPx));
+        }
+        if (ambientSidePadValEl.length) {
+            ambientSidePadValEl.text(`${ambSidePadPx}px`);
+        }
         if (ambientOpacityEl.length) {
             ambientOpacityEl.val(String(ambOpacityPct));
         }
@@ -1276,6 +1292,9 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         }
         if (lyricModeEl.length) {
             lyricModeEl.val(normalizeLyricMode(settings.immersiveMusicLyricMode));
+        }
+        if (lyricTransModeEl.length) {
+            lyricTransModeEl.val(normalizeLyricTransMode(settings.immersiveMusicLyricTransMode));
         }
         if (storyModeEl.length) {
             storyModeEl.val(storyMode);
@@ -1388,6 +1407,17 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             getImmersiveMusicState().player?.refreshAmbientVisuals?.();
         });
 
+    ambientSidePadEl
+        .val(String(clampAmbientSidePad(settings.immersiveMusicAmbientSidePad)))
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            const nextPad = clampAmbientSidePad($(this).val());
+            settings.immersiveMusicAmbientSidePad = nextPad;
+            ambientSidePadValEl.text(`${nextPad}px`);
+            persist();
+            getImmersiveMusicState().player?.refreshAmbientVisuals?.();
+        });
+
     ambientOpacityEl
         .val(String(Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100)))
         .off('input.baiBaiToolkitImmersiveMusic')
@@ -1433,6 +1463,16 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         .on('change.baiBaiToolkitImmersiveMusic', function () {
             settings.immersiveMusicLyricMode = normalizeLyricMode($(this).val());
             persist();
+            syncImmersiveMusicPrompt();
+        });
+
+    lyricTransModeEl
+        .val(normalizeLyricTransMode(settings.immersiveMusicLyricTransMode))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicLyricTransMode = normalizeLyricTransMode($(this).val());
+            persist();
+            getImmersiveMusicState().player?.render();
             syncImmersiveMusicPrompt();
         });
 

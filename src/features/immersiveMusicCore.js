@@ -19,10 +19,18 @@ const IMMERSIVE_MUSIC_API_MODES = new Set(['builtin', 'netease', 'meting', 'loca
 const IMMERSIVE_MUSIC_QUALITIES = new Set(['standard', 'higher', 'exhigh', 'lossless']);
 const IMMERSIVE_MUSIC_IMMERSION_LEVELS = new Set(['off', 'subtle', 'medium', 'deep']);
 const IMMERSIVE_MUSIC_LYRIC_MODES = new Set(['segment', 'full_summary', 'current_line']);
+const IMMERSIVE_MUSIC_LYRIC_TRANS_MODES = new Set(['bilingual', 'orig', 'trans']);
+const IMMERSIVE_MUSIC_AMBIENT_DRAWER_TABS = new Set(['lyrics', 'playlist']);
 const IMMERSIVE_MUSIC_STORY_SEARCH_MODES = new Set(['local', 'sub_api', 'main_api']);
 const IMMERSIVE_MUSIC_VOCAL_PREFERENCES = new Set(['vocal', 'any', 'instrumental']);
 const IMMERSIVE_MUSIC_SUB_API_SOURCES = new Set(['custom', 'shared', 'st_main']);
 const IMMERSIVE_MUSIC_SUB_API_TIMINGS = new Set(['async_zero_delay', 'blocking_pre_inject']);
+
+const IMMERSIVE_MUSIC_LYRIC_TRANS_META = {
+    bilingual: { label: '双语对照（原文 + 中文译文）', shortLabel: '原+译' },
+    orig: { label: '仅显示原文歌词', shortLabel: '原文' },
+    trans: { label: '仅显示中文译文（无译文回退原文）', shortLabel: '译文' },
+};
 
 const IMMERSIVE_MUSIC_AMBIENT_STYLE_META = {
     vision: { label: '原生极简（脉冲微光）', shortLabel: '极简' },
@@ -477,6 +485,34 @@ function normalizeLyricMode(mode) {
     return IMMERSIVE_MUSIC_LYRIC_MODES.has(val) ? val : 'segment';
 }
 
+function normalizeLyricTransMode(mode) {
+    const val = String(mode || 'bilingual').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_LYRIC_TRANS_MODES.has(val) ? val : 'bilingual';
+}
+
+function normalizeAmbientDrawerTab(tab) {
+    const val = String(tab || 'lyrics').trim().toLowerCase();
+    return IMMERSIVE_MUSIC_AMBIENT_DRAWER_TABS.has(val) ? val : 'lyrics';
+}
+
+function clampLyricBoxHeight(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 132;
+    return Math.round(Math.max(76, Math.min(380, num)));
+}
+
+function clampAmbientSidePad(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 22;
+    return Math.round(Math.max(8, Math.min(44, num)));
+}
+
+function clampAmbientDrawerHeight(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 196;
+    return Math.round(Math.max(96, Math.min(500, num)));
+}
+
 function normalizeStorySearchMode(mode) {
     const val = String(mode || 'local').trim().toLowerCase();
     return IMMERSIVE_MUSIC_STORY_SEARCH_MODES.has(val) ? val : 'local';
@@ -570,6 +606,7 @@ function normalizeTrack(raw) {
         cover: String(raw.cover || raw.pic || '').trim(),
         url: String(raw.url || '').trim(),
         lrc: String(raw.lrc || '').trim(),
+        tlyric: String(raw.tlyric || '').trim(),
         lrcUrl: String(raw.lrcUrl || '').trim(),
         duration: Number.isFinite(Number(raw.duration)) && Number(raw.duration) > 0 ? Number(raw.duration) : 0,
         fee: Number.isFinite(Number(raw.fee)) ? Number(raw.fee) : 0,
@@ -746,6 +783,7 @@ function exportPlaylistToJson(tracks, name = '我的歌单') {
             cover: t.cover,
             url: t.url,
             lrc: t.lrc,
+            tlyric: t.tlyric,
             lrcUrl: t.lrcUrl,
             duration: t.duration,
         }));
@@ -841,18 +879,18 @@ function mergeTracksDedupe(existingTracks = [], incomingTracks = []) {
     return { tracks: result, addedCount };
 }
 
-/**
- * 解析标准 LRC 歌词文本，支持单行多时间戳（如 [00:12.34][01:02.50]副歌）与毫秒精度。
- */
-function parseLrcLyrics(lrcText) {
-    const raw = String(lrcText || '').trim();
-    if (!raw) {
-        return [];
-    }
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+const FOREIGN_SCRIPT_RE = /[A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\uAC00-\uD7AF]/;
+const KANA_OR_HANGUL_RE = /[\u3040-\u30FF\uAC00-\uD7AF]/;
+const EMPTY_TRANS_MARKER_RE = /^(?:\/+|\\+|-+|—+|_+|…+|\.+|\*+|~+|\[[^\]]*\])$/;
 
+function parseRawTimedLrcEntries(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return [];
     const lines = raw.split(/\r?\n/);
     const entries = [];
     const timeTagRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+    let order = 0;
 
     for (const line of lines) {
         const timestamps = [];
@@ -871,20 +909,228 @@ function parseLrcLyrics(lrcText) {
                 timestamps.push(minutes * 60 + seconds + frac);
             }
         }
-        if (timestamps.length === 0) {
-            continue;
-        }
+        if (timestamps.length === 0) continue;
         const text = line.replace(timeTagRe, '').trim();
-        if (!text) {
-            continue;
-        }
+        if (!text) continue;
         for (const time of timestamps) {
-            entries.push({ time, text });
+            entries.push({ time, text, order: order += 1 });
         }
     }
 
-    entries.sort((a, b) => a.time - b.time);
+    entries.sort((a, b) => (a.time - b.time) || (a.order - b.order));
     return entries;
+}
+
+function cleanTranslationLyricText(rawTrans) {
+    const text = String(rawTrans || '')
+        .replace(/^\[[^\]]+\]/g, '')
+        .trim();
+    if (!text) return '';
+    if (EMPTY_TRANS_MARKER_RE.test(text)) return '';
+    if (isMetadataLyricLine(text)) return '';
+    return text;
+}
+
+function normalizeLyricCompareKey(str) {
+    return String(str || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+/**
+ * 尝试拆分 Meting 等源常见的行内括号双语格式，例如：
+ * `You know i know how (你知道我了该如何)` -> `{ text: 'You know i know how', trans: '你知道我了该如何' }`
+ * 严格保护英文伴唱 `(hey!)` / `(ooh)` 与纯中文歌括号伴唱不被误拆。
+ */
+function splitInlineBilingualLyric(lineText) {
+    const raw = String(lineText || '').trim();
+    if (!raw || !CJK_CHAR_RE.test(raw)) {
+        return { text: raw, trans: '' };
+    }
+    const match = raw.match(/^(.+?)\s+[(（【]([^)）】]{2,90})[)）】]\s*$/);
+    if (!match) {
+        return { text: raw, trans: '' };
+    }
+    const mainPart = match[1].trim();
+    const innerPart = cleanTranslationLyricText(match[2]);
+    if (!mainPart || !innerPart) {
+        return { text: raw, trans: '' };
+    }
+    // 仅当主句为外语（不含汉字，或含日文假名/韩文谚文）且括号内含中文且不含假名/谚文时才判定为行内译文
+    const mainIsPureNonCjkForeign = FOREIGN_SCRIPT_RE.test(mainPart) && !CJK_CHAR_RE.test(mainPart);
+    const mainIsJpOrKr = KANA_OR_HANGUL_RE.test(mainPart);
+    const innerIsChineseTrans = CJK_CHAR_RE.test(innerPart) && !KANA_OR_HANGUL_RE.test(innerPart);
+    if ((mainIsPureNonCjkForeign || mainIsJpOrKr) && innerIsChineseTrans) {
+        if (normalizeLyricCompareKey(mainPart) !== normalizeLyricCompareKey(innerPart)) {
+            return { text: mainPart, trans: innerPart };
+        }
+    }
+    return { text: raw, trans: '' };
+}
+
+function isForeignToChinesePair(origText, candTransText) {
+    const orig = String(origText || '').trim();
+    const trans = cleanTranslationLyricText(candTransText);
+    if (!orig || !trans || isMetadataLyricLine(orig)) return false;
+    if (!CJK_CHAR_RE.test(trans) || KANA_OR_HANGUL_RE.test(trans)) return false;
+    const origIsPureForeign = FOREIGN_SCRIPT_RE.test(orig) && !CJK_CHAR_RE.test(orig);
+    const origIsJpOrKr = KANA_OR_HANGUL_RE.test(orig);
+    return (origIsPureForeign || origIsJpOrKr)
+        && normalizeLyricCompareKey(orig) !== normalizeLyricCompareKey(trans);
+}
+
+/**
+ * 解析标准 LRC 歌词文本并自动融合外语中文翻译，支持：
+ * 1. 单行多时间戳（如 [00:12.34][01:02.50]副歌）与毫秒精度；
+ * 2. 独立翻译轨（`tlyricText`，来自网易云 `tlyric` / VKeys 网易云与 QQ `trans`），自动过滤 `//` 空占位并按时间戳容差对齐；
+ * 3. 同时间戳双行 LRC（原文行 + 相同时间戳的中文译文行自动合并为单条 `{ time, text, trans }`）；
+ * 4. Meting 等通道行内括号附带中文翻译自动拆分。
+ */
+function parseLrcLyrics(lrcText, tlyricText = '') {
+    const rawOrigEntries = parseRawTimedLrcEntries(lrcText);
+    if (rawOrigEntries.length === 0) {
+        return [];
+    }
+
+    const hasSeparateTlyric = Boolean(String(tlyricText || '').trim());
+    const entries = [];
+
+    for (let i = 0; i < rawOrigEntries.length; i += 1) {
+        const cur = rawOrigEntries[i];
+        // 若无独立翻译轨，支持合并同一时间戳紧邻的“外语原文 + 中文翻译”双行 LRC
+        if (!hasSeparateTlyric && entries.length > 0) {
+            const prev = entries[entries.length - 1];
+            if (
+                !prev.trans
+                && Math.abs(cur.time - prev.time) <= 0.025
+                && isForeignToChinesePair(prev.text, cur.text)
+            ) {
+                prev.trans = cleanTranslationLyricText(cur.text);
+                continue;
+            }
+        }
+
+        if (!hasSeparateTlyric) {
+            const split = splitInlineBilingualLyric(cur.text);
+            entries.push({
+                time: cur.time,
+                text: split.text,
+                trans: split.trans,
+            });
+        } else {
+            entries.push({
+                time: cur.time,
+                text: cur.text,
+                trans: '',
+            });
+        }
+    }
+
+    if (hasSeparateTlyric) {
+        const transEntries = parseRawTimedLrcEntries(tlyricText);
+        for (const tItem of transEntries) {
+            const cleanTrans = cleanTranslationLyricText(tItem.text);
+            if (!cleanTrans) continue;
+
+            let bestIdx = -1;
+            let bestDiff = 0.46;
+            for (let i = 0; i < entries.length; i += 1) {
+                const candidate = entries[i];
+                if (isMetadataLyricLine(candidate.text)) continue;
+                const diff = Math.abs(candidate.time - tItem.time);
+                if (diff <= bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = i;
+                } else if (candidate.time - tItem.time > 0.5) {
+                    break;
+                }
+            }
+
+            if (bestIdx >= 0) {
+                const target = entries[bestIdx];
+                if (normalizeLyricCompareKey(target.text) !== normalizeLyricCompareKey(cleanTrans)) {
+                    target.trans = cleanTrans;
+                }
+            }
+        }
+    }
+
+    return entries;
+}
+
+/**
+ * 根据双语显示模式（`bilingual` 原+译 / `orig` 仅原文 / `trans` 仅译文）格式化单行歌词主次文本。
+ */
+function formatLyricLineForDisplay(entry, transMode = 'bilingual') {
+    if (!entry || !entry.text) {
+        return { primary: '', secondary: '' };
+    }
+    const mode = normalizeLyricTransMode(transMode);
+    const orig = String(entry.text || '').trim();
+    const trans = String(entry.trans || '').trim();
+
+    if (mode === 'orig' || !trans) {
+        return { primary: orig, secondary: '' };
+    }
+    if (mode === 'trans') {
+        return { primary: trans || orig, secondary: '' };
+    }
+    return { primary: orig, secondary: trans };
+}
+
+/**
+ * 生成曲目快捷复制文本（`歌名 - 歌手`；未知歌手仅返回歌名）。
+ */
+function formatTrackCopyText(track) {
+    if (!track) return '';
+    const title = String(track.title || '').trim();
+    if (!title) return '';
+    const artist = String(track.artist || '').trim();
+    if (!artist || artist === '未知歌手' || artist === '外置听歌' || artist === '网络直链') {
+        return title;
+    }
+    return `${title} - ${artist}`;
+}
+
+/**
+ * 生成单句歌词复制文本（随双语模式输出原文+换行译文 / 纯原文 / 纯译文）。
+ */
+function formatLyricEntryCopyText(entry, transMode = 'bilingual') {
+    const { primary, secondary } = formatLyricLineForDisplay(entry, transMode);
+    if (!primary) return '';
+    return secondary ? `${primary}\n${secondary}` : primary;
+}
+
+/**
+ * 生成整首歌词快捷复制文本（自动剔除 `//` 空占位，随双语模式包含译文与顶部曲名信息）。
+ */
+function formatFullLyricsCopyText(parsedLyrics, { track = null, transMode = 'bilingual', rawLrcFallback = '' } = {}) {
+    const header = track ? formatTrackCopyText(track) : '';
+    const bodyBlocks = [];
+
+    if (Array.isArray(parsedLyrics) && parsedLyrics.length > 0) {
+        for (const entry of parsedLyrics) {
+            if (!entry || !entry.text) continue;
+            if (EMPTY_TRANS_MARKER_RE.test(entry.text)) continue;
+            const formatted = formatLyricEntryCopyText(entry, transMode);
+            if (formatted) {
+                bodyBlocks.push(formatted);
+            }
+        }
+    } else if (rawLrcFallback) {
+        const plain = String(rawLrcFallback)
+            .replace(/\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g, '')
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(Boolean);
+        bodyBlocks.push(...plain);
+    }
+
+    if (bodyBlocks.length === 0) {
+        return header;
+    }
+    return header ? `${header}\n\n${bodyBlocks.join('\n')}` : bodyBlocks.join('\n');
 }
 
 /**
@@ -951,15 +1197,27 @@ function findActiveLyricIndex(parsedLyrics, currentTimeSec) {
  */
 function getLyricSnippetForPrompt(parsedLyrics, activeIndex, rawLrcFallback = '', options = {}) {
     const mode = normalizeLyricMode(options?.lyricMode);
+    const transMode = normalizeLyricTransMode(options?.transMode);
+
+    const formatPromptLine = (item) => {
+        if (!item?.text) return '';
+        if (transMode === 'orig' || !item.trans) return item.text;
+        if (transMode === 'trans') return item.trans || item.text;
+        return `${item.text}（${item.trans}）`;
+    };
 
     if (Array.isArray(parsedLyrics) && parsedLyrics.length > 0) {
         const cleanEntries = [];
         let mappedCleanIdx = -1;
+        let hasAnyTrans = false;
 
         for (let i = 0; i < parsedLyrics.length; i += 1) {
             const item = parsedLyrics[i];
             if (!item || isMetadataLyricLine(item.text)) {
                 continue;
+            }
+            if (item.trans) {
+                hasAnyTrans = true;
             }
             if (i <= activeIndex) {
                 mappedCleanIdx = cleanEntries.length;
@@ -971,13 +1229,15 @@ function getLyricSnippetForPrompt(parsedLyrics, activeIndex, rawLrcFallback = ''
             return '';
         }
 
+        const bilingualBoost = (hasAnyTrans && transMode === 'bilingual') ? 1.65 : 1;
+
         if (mode === 'current_line') {
             const start = mappedCleanIdx >= 0 ? mappedCleanIdx : 0;
             return cleanEntries
                 .slice(start, Math.min(cleanEntries.length, start + 3))
-                .map(item => item.text)
+                .map(formatPromptLine)
                 .join(' / ')
-                .slice(0, 180);
+                .slice(0, Math.round(180 * bilingualBoost));
         }
 
         if (mode === 'full_summary') {
@@ -987,17 +1247,21 @@ function getLyricSnippetForPrompt(parsedLyrics, activeIndex, rawLrcFallback = ''
                 const norm = entry.text.replace(/\s+/g, '');
                 if (!norm || seen.has(norm)) continue;
                 seen.add(norm);
-                uniqueLines.push(entry.text);
+                uniqueLines.push(formatPromptLine(entry));
                 if (uniqueLines.length >= 15) break;
             }
-            return uniqueLines.join(' / ').slice(0, 420);
+            return uniqueLines.join(' / ').slice(0, Math.round(420 * bilingualBoost));
         }
 
         // 默认 `segment`：智能精华段落
         const total = cleanEntries.length;
         if (total <= 5) {
             const start = mappedCleanIdx >= 0 ? mappedCleanIdx : 0;
-            return cleanEntries.slice(start).map(item => item.text).join(' / ').slice(0, 300);
+            return cleanEntries
+                .slice(start)
+                .map(formatPromptLine)
+                .join(' / ')
+                .slice(0, Math.round(300 * bilingualBoost));
         }
 
         let windowStart = 0;
@@ -1010,9 +1274,9 @@ function getLyricSnippetForPrompt(parsedLyrics, activeIndex, rawLrcFallback = ''
         }
         return cleanEntries
             .slice(windowStart, Math.min(total, windowStart + 7))
-            .map(item => item.text)
+            .map(formatPromptLine)
             .join(' / ')
-            .slice(0, 320);
+            .slice(0, Math.round(320 * bilingualBoost));
     }
 
     // 兼容无时间戳纯文本歌词
@@ -1710,6 +1974,7 @@ export {
     IMMERSIVE_MUSIC_AMBIENT_DENSITIES,
     IMMERSIVE_MUSIC_AMBIENT_DOCK_META,
     IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES,
+    IMMERSIVE_MUSIC_AMBIENT_DRAWER_TABS,
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
     IMMERSIVE_MUSIC_AMBIENT_FX_MODES,
     IMMERSIVE_MUSIC_AMBIENT_STYLES,
@@ -1718,6 +1983,8 @@ export {
     IMMERSIVE_MUSIC_IMMERSION_LEVELS,
     IMMERSIVE_MUSIC_LEVEL_META,
     IMMERSIVE_MUSIC_LYRIC_MODES,
+    IMMERSIVE_MUSIC_LYRIC_TRANS_META,
+    IMMERSIVE_MUSIC_LYRIC_TRANS_MODES,
     IMMERSIVE_MUSIC_PLAY_MODES,
     IMMERSIVE_MUSIC_PROMPT_KEY,
     IMMERSIVE_MUSIC_QUALITIES,
@@ -1729,7 +1996,10 @@ export {
     buildImmersiveMusicPrompt,
     buildMainApiMusicDirectorInstruction,
     buildSubApiSongPickerMessages,
+    clampAmbientDrawerHeight,
     clampAmbientOpacity,
+    clampAmbientSidePad,
+    clampLyricBoxHeight,
     clampVolume,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
@@ -1738,6 +2008,10 @@ export {
     extractStoryMusicQuery,
     findActiveLyricIndex,
     formatDurationSeconds,
+    formatFullLyricsCopyText,
+    formatLyricEntryCopyText,
+    formatLyricLineForDisplay,
+    formatTrackCopyText,
     getLyricSnippetForPrompt,
     getTrackDedupeKey,
     isInstrumentalOnlyLyrics,
@@ -1746,12 +2020,14 @@ export {
     mergeTracksDedupe,
     normalizeAmbientDensity,
     normalizeAmbientDockMode,
+    normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeApiBaseUrl,
     normalizeApiMode,
     normalizeImmersionLevel,
     normalizeLyricMode,
+    normalizeLyricTransMode,
     normalizeNeteaseCookie,
     normalizePlayMode,
     normalizeQuality,

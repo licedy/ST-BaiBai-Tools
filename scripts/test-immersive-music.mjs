@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import {
     buildImmersiveMusicPrompt,
     buildSubApiSongPickerMessages,
+    clampAmbientDrawerHeight,
     clampAmbientOpacity,
+    clampAmbientSidePad,
+    clampLyricBoxHeight,
     exportPlaylistToJson,
     exportPlaylistToPlainText,
     extractExplicitSongFromStory,
@@ -12,15 +15,21 @@ import {
     extractStoryMusicQuery,
     findActiveLyricIndex,
     formatDurationSeconds,
+    formatFullLyricsCopyText,
+    formatLyricEntryCopyText,
+    formatLyricLineForDisplay,
+    formatTrackCopyText,
     getLyricSnippetForPrompt,
     isInstrumentalOnlyLyrics,
     isMetadataLyricLine,
     mergeTracksDedupe,
     normalizeAmbientDensity,
     normalizeAmbientDockMode,
+    normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
     normalizeAmbientStyle,
     normalizeApiMode,
+    normalizeLyricTransMode,
     normalizeNeteaseCookie,
     normalizeSkinMode,
     normalizeSubApiTiming,
@@ -534,4 +543,127 @@ test('Ambient Micro-Bar skin, 4 luxury sub-styles, opacity bounds and story-link
     assert.equal(manualRain.isAuto, false);
     assert.equal(resolveAmbientEffect({ fxMode: 'off', moodLabel: '雨夜思念' }).fx, 'off');
 });
+
+test('parseLrcLyrics synchronizes bilingual Chinese translations across separate tlyric/trans, dual-line timestamps, and Meting inline parens', () => {
+    // 1. 独立 tlyric / VKeys trans（含 // 空占位符与近似时间戳对齐）
+    const origLrc = [
+        '[00:00.00] 作词 : Flo Rida / David Guetta',
+        '[00:19.80]Scream out im in the building (hey!)',
+        '[00:22.40]The club can\'t even handle me right now',
+        '[00:26.10]Watchin\' you watchin\' me we go all out',
+    ].join('\n');
+    const transLrc = [
+        '[00:00.00]//',
+        '[00:19.85]大声尖叫 我已登场',
+        '[00:22.40]此刻整个夜店都无法招架我的锋芒',
+        '[00:26.05]//',
+    ].join('\n');
+
+    const bilingual = parseLrcLyrics(origLrc, transLrc);
+    assert.equal(bilingual.length, 4);
+    assert.equal(bilingual[1].text, 'Scream out im in the building (hey!)');
+    assert.equal(bilingual[1].trans, '大声尖叫 我已登场');
+    assert.equal(bilingual[2].text, 'The club can\'t even handle me right now');
+    assert.equal(bilingual[2].trans, '此刻整个夜店都无法招架我的锋芒');
+    // `//` 占位符必须被干净过滤，绝不显示成无意义斜杠
+    assert.equal(bilingual[3].trans, '');
+
+    // 2. Meting 内联双语格式：`Foreign line (中文译文)` 自动拆分，且绝不误拆英文 `(hey!)` 或纯中文 `(伴唱)`
+    const metingLrc = [
+        '[00:10.00]Scream out im in the building (hey!)',
+        '[00:14.00]They watchin i know this (我知道他们都在注视着我)',
+        '[00:18.00]为你弹奏萧邦的夜曲（纪念我死去的爱情）',
+    ].join('\n');
+    const parsedMeting = parseLrcLyrics(metingLrc);
+    assert.equal(parsedMeting[0].text, 'Scream out im in the building (hey!)');
+    assert.equal(parsedMeting[0].trans, '');
+    assert.equal(parsedMeting[1].text, 'They watchin i know this');
+    assert.equal(parsedMeting[1].trans, '我知道他们都在注视着我');
+    assert.equal(parsedMeting[2].text, '为你弹奏萧邦的夜曲（纪念我死去的爱情）');
+    assert.equal(parsedMeting[2].trans, '');
+
+    // 3. 同一时间戳双行合并（外文行 + 中文译文行）
+    const dualLineLrc = [
+        '[00:30.00]君の名は',
+        '[00:30.00]你的名字',
+    ].join('\n');
+    const parsedDual = parseLrcLyrics(dualLineLrc);
+    assert.equal(parsedDual.length, 1);
+    assert.equal(parsedDual[0].text, '君の名は');
+    assert.equal(parsedDual[0].trans, '你的名字');
+});
+
+test('Quick copy formatters, bilingual display modes, prompt injection, and layout clamps work accurately', () => {
+    const track = normalizeTrack({
+        id: 'netease_17793656',
+        source: 'netease',
+        songId: '17793656',
+        title: 'Club Can\'t Handle Me',
+        artist: 'Flo Rida / David Guetta',
+        lrc: '[00:22.40]The club can\'t even handle me right now',
+        tlyric: '[00:22.40]此刻整个夜店都无法招架我的锋芒',
+    });
+
+    assert.equal(track.tlyric, '[00:22.40]此刻整个夜店都无法招架我的锋芒');
+    assert.equal(formatTrackCopyText(track), 'Club Can\'t Handle Me - Flo Rida / David Guetta');
+    assert.equal(formatTrackCopyText({ title: '无名曲', artist: '' }), '无名曲');
+
+    const entries = parseLrcLyrics(track.lrc, track.tlyric);
+    const entry = entries[0];
+
+    const dispBi = formatLyricLineForDisplay(entry, 'bilingual');
+    assert.equal(dispBi.primary, 'The club can\'t even handle me right now');
+    assert.equal(dispBi.secondary, '此刻整个夜店都无法招架我的锋芒');
+
+    const dispOrig = formatLyricLineForDisplay(entry, 'orig');
+    assert.equal(dispOrig.primary, 'The club can\'t even handle me right now');
+    assert.equal(dispOrig.secondary, '');
+
+    const dispTrans = formatLyricLineForDisplay(entry, 'trans');
+    assert.equal(dispTrans.primary, '此刻整个夜店都无法招架我的锋芒');
+    assert.equal(dispTrans.secondary, '');
+
+    assert.equal(
+        formatLyricEntryCopyText(entry, 'bilingual'),
+        'The club can\'t even handle me right now\n此刻整个夜店都无法招架我的锋芒',
+    );
+    assert.equal(
+        formatLyricEntryCopyText(entry, 'orig'),
+        'The club can\'t even handle me right now',
+    );
+
+    const fullCopied = formatFullLyricsCopyText(entries, { track, transMode: 'bilingual' });
+    assert.ok(fullCopied.startsWith('Club Can\'t Handle Me - Flo Rida / David Guetta'));
+    assert.ok(fullCopied.includes('The club can\'t even handle me right now\n此刻整个夜店都无法招架我的锋芒'));
+
+    const promptBi = getLyricSnippetForPrompt(entries, 0, track.lrc, { lyricMode: 'current_line', transMode: 'bilingual' });
+    assert.equal(promptBi, 'The club can\'t even handle me right now（此刻整个夜店都无法招架我的锋芒）');
+
+    const promptSegBi = getLyricSnippetForPrompt(entries, 0, track.lrc, { lyricMode: 'segment', transMode: 'bilingual' });
+    assert.equal(promptSegBi, 'The club can\'t even handle me right now（此刻整个夜店都无法招架我的锋芒）');
+
+    const promptTransOnly = getLyricSnippetForPrompt(entries, 0, track.lrc, { lyricMode: 'current_line', transMode: 'trans' });
+    assert.equal(promptTransOnly, '此刻整个夜店都无法招架我的锋芒');
+
+    const promptOrig = getLyricSnippetForPrompt(entries, 0, track.lrc, { lyricMode: 'current_line', transMode: 'orig' });
+    assert.equal(promptOrig, 'The club can\'t even handle me right now');
+
+    // Clamps & normalizers for resizable lyrics, rounded-corner safe padding, and ambient dropdown drawer
+    assert.equal(normalizeLyricTransMode(''), 'bilingual');
+    assert.equal(normalizeLyricTransMode('orig'), 'orig');
+    assert.equal(normalizeLyricTransMode('trans'), 'trans');
+    assert.equal(normalizeAmbientDrawerTab(''), 'lyrics');
+    assert.equal(normalizeAmbientDrawerTab('playlist'), 'playlist');
+
+    assert.equal(clampLyricBoxHeight(undefined), 132);
+    assert.equal(clampLyricBoxHeight(30), 76);
+    assert.equal(clampLyricBoxHeight(999), 380);
+    assert.equal(clampAmbientSidePad(undefined), 22);
+    assert.equal(clampAmbientSidePad(2), 8);
+    assert.equal(clampAmbientSidePad(90), 44);
+    assert.equal(clampAmbientDrawerHeight(undefined), 196);
+    assert.equal(clampAmbientDrawerHeight(40), 96);
+    assert.equal(clampAmbientDrawerHeight(900), 500);
+});
+
 
