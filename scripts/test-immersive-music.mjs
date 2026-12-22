@@ -510,14 +510,18 @@ test('Ambient Micro-Bar skin, 4 luxury sub-styles, opacity bounds and story-link
     }
     assert.equal(normalizeAmbientStyle('unknown'), 'vision');
 
-    for (const fx of ['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist']) {
+    for (const fx of ['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'radio', 'mist']) {
         assert.equal(normalizeAmbientFxMode(fx), fx);
     }
+    // 旧版存档中的暖烬（embers）自动无感迁移至电台（radio）
+    assert.equal(normalizeAmbientFxMode('embers'), 'radio');
     assert.equal(normalizeAmbientFxMode('invalid'), 'auto');
 
-    for (const dk of ['dock_auto', 'dock_top', 'float']) {
+    for (const dk of ['dock_auto', 'float']) {
         assert.equal(normalizeAmbientDockMode(dk), dk);
     }
+    // 旧版 dock_top 自动归入置顶融栏 dock_auto（始终居最顶 0px + 自动下推可见顶栏 / 全屏无缝）
+    assert.equal(normalizeAmbientDockMode('dock_top'), 'dock_auto');
     assert.equal(normalizeAmbientDockMode('invalid_dock'), 'dock_auto');
 
     assert.equal(normalizeAmbientDensity('subtle'), 'subtle');
@@ -532,10 +536,11 @@ test('Ambient Micro-Bar skin, 4 luxury sub-styles, opacity bounds and story-link
     // 自动随剧情/曲名/歌词切换渐隐微特效
     assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '雨夜思念 · 伤感离别' }).fx, 'rain');
     assert.equal(resolveAmbientEffect({ fxMode: 'auto', trackTitle: '发如雪' }).fx, 'snow');
-    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '微醺酒吧 · 夜色暧昧' }).fx, 'embers');
+    assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '微醺酒吧 · 霓虹电台' }).fx, 'radio');
     assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '古风江湖 · 侠客剑影' }).fx, 'petals');
     assert.equal(resolveAmbientEffect({ fxMode: 'auto', moodLabel: '深夜兜风 · 星空海边' }).fx, 'fireflies');
     assert.equal(resolveAmbientEffect({ fxMode: 'auto' }).fx, 'snow');
+    assert.equal(resolveAmbientEffect({ fxMode: 'mist' }).auraRgb, '255, 255, 255');
 
     // 手动固定或关闭微特效优先于自动推导
     const manualRain = resolveAmbientEffect({ fxMode: 'rain', moodLabel: '古风初雪' });

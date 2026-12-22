@@ -95,6 +95,7 @@ function injectPlayerStyles() {
     pointer-events: auto;
 }
 #${PLAYER_ROOT_ID}.is-amb-docked {
+    top: 0 !important;
     left: 0 !important;
     right: 0 !important;
     width: 100% !important;
@@ -694,19 +695,26 @@ function injectPlayerStyles() {
     inset: 0;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.35s ease;
+    transition: opacity 0.4s ease;
     background:
-        radial-gradient(60% 90% at 32% 0%, rgba(var(--bbt-amb-aura), 0.28), transparent 72%),
-        radial-gradient(55% 85% at 70% 0%, rgba(var(--bbt-amb-accent-rgb), 0.14), transparent 68%);
+        linear-gradient(
+            180deg,
+            rgba(255, 255, 255, calc(0.46 * var(--bbt-amb-mist-mult, 1))) 0%,
+            rgba(255, 255, 255, calc(0.20 * var(--bbt-amb-mist-mult, 1))) 52%,
+            rgba(255, 255, 255, 0) 100%
+        ),
+        radial-gradient(64% 96% at 26% 0%, rgba(255, 255, 255, calc(0.52 * var(--bbt-amb-mist-mult, 1))), rgba(255, 255, 255, 0) 76%),
+        radial-gradient(62% 92% at 74% 0%, rgba(255, 255, 255, calc(0.46 * var(--bbt-amb-mist-mult, 1))), rgba(255, 255, 255, 0) 74%);
+    filter: blur(1.2px);
     transform-origin: top center;
 }
 #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-wrap[data-amb-fx="mist"] .bbt-im-amb-mist {
     opacity: 1;
-    animation: bbtImAmbMist 4.6s ease-in-out infinite;
+    animation: bbtImAmbMist 4.8s ease-in-out infinite;
 }
 @keyframes bbtImAmbMist {
-    0%, 100% { transform: scaleY(0.78) translate3d(-2%, 0, 0); opacity: 0.58; }
-    50% { transform: scaleY(1.04) translate3d(2%, 0, 0); opacity: 0.92; }
+    0%, 100% { transform: scaleY(0.82) translate3d(-1.8%, 0, 0); opacity: 0.62; }
+    50% { transform: scaleY(1.06) translate3d(1.8%, 0, 0); opacity: 0.96; }
 }
 @media (prefers-reduced-motion: reduce) {
     #${PLAYER_ROOT_ID}.is-playing .bbt-im-amb-eq span,
@@ -894,6 +902,11 @@ function injectPlayerStyles() {
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+}
+#${PLAYER_ROOT_ID} .bbt-im-amb-pop-grid2 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
 }
 #${PLAYER_ROOT_ID} .bbt-im-amb-pop-grid3 {
     display: grid;
@@ -1418,7 +1431,11 @@ function createImmersiveMusicPlayer({
     let ambientCanvasSize = { w: 334, h: 36 };
     let ambientActiveFx = 'off';
     let ambientIsLightHost = false;
+    let ambientThemeFireflyRgbs = ['194, 186, 174', '226, 224, 219'];
+    let ambientThemeFireflyCoreRgb = '255, 255, 255';
+    let radioLyricPulse = 0;
     let ambientThemeObserver = null;
+    let ambientTopBarResizeObserver = null;
     let ambientThemeRefreshTimer = null;
     let coverAuraCache = new Map();
     let activeCoverAuraRgb = '';
@@ -1905,9 +1922,10 @@ function createImmersiveMusicPlayer({
                 if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
                 if (parseFloat(cs.opacity || '1') < 0.05) return false;
                 const rect = el.getBoundingClientRect();
-                if (rect.width < vw * 0.65) return false;
-                if (rect.height < 18 || rect.height > 76) return false;
-                if (rect.top > 6 || rect.bottom < 18 || rect.bottom > 82) return false;
+                if (rect.width < Math.min(180, vw * 0.32)) return false;
+                if (rect.height < 12 || rect.height > 96) return false;
+                // 兼容尚未下推（top≈0）与已被微条下推 22px（top≈22）两种状态，同时排除全屏上收隐藏（bottom<=4）
+                if (rect.bottom <= 4 || rect.top > 42 || rect.bottom > 116) return false;
                 return { el, top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) };
             } catch {
                 return null;
@@ -1933,15 +1951,8 @@ function createImmersiveMusicPlayer({
     }
 
     function computeAmbientDockTopPx() {
-        const dockMode = normalizeAmbientDockMode(getSettings()?.immersiveMusicAmbientDock);
-        if (dockMode === 'dock_top') {
-            return { top: 0, hostTopBar: null };
-        }
-        const hostTopBar = detectHostTopBar();
-        if (hostTopBar) {
-            return { top: Math.max(0, hostTopBar.bottom), hostTopBar };
-        }
-        return { top: 0, hostTopBar: null };
+        // 贴顶态始终固定在屏幕最顶端 0px（歌词在酒馆顶栏上方），确保全屏隐藏顶栏时上方绝不留空隙
+        return { top: 0, hostTopBar: detectHostTopBar() };
     }
 
     function clampPositionToViewport() {
@@ -1949,13 +1960,12 @@ function createImmersiveMusicPlayer({
         const s = getSettings();
         const skin = normalizeSkinMode(s?.immersiveMusicSkinMode);
 
-        // 贴顶通栏模式：100% 满宽贴死顶边或紧贴宿主顶栏底边，零左右缝隙、零顶边留白
+        // 贴顶通栏模式：始终 0px 贴死屏幕最顶边，并智能把可见的酒馆顶栏与阅读区整体下推 22px
         if (skin === 'ambient' && isAmbientDockedMode()) {
-            const { top } = computeAmbientDockTopPx();
             root.classList.add('is-amb-docked');
             root.style.left = '0px';
-            root.style.top = `${top}px`;
-            syncAmbientDockPush(top);
+            root.style.top = '0px';
+            syncAmbientDockPush();
             return;
         }
 
@@ -2500,43 +2510,187 @@ function createImmersiveMusicPlayer({
         document.getElementById(PLAYER_DOCK_PUSH_STYLE_ID)?.remove();
     }
 
-    function syncAmbientDockPush(dockTop = 0) {
+    function createsFixedContainingBlock(cs) {
+        if (!cs) return false;
+        const hasVal = v => Boolean(v && v !== 'none');
+        if (hasVal(cs.transform) || hasVal(cs.filter) || hasVal(cs.perspective)) return true;
+        if (hasVal(cs.backdropFilter) || hasVal(cs.webkitBackdropFilter)) return true;
+        const contain = String(cs.contain || '');
+        if (contain.includes('paint') || contain.includes('layout') || contain.includes('strict') || contain.includes('content')) {
+            return true;
+        }
+        const willChange = String(cs.willChange || '');
+        return /(?:^|,\s*)(?:transform|filter|perspective|backdrop-filter)(?:$|,|\s)/.test(willChange);
+    }
+
+    function syncAmbientDockPush() {
         if (typeof document === 'undefined' || typeof window === 'undefined') return;
         const s = getSettings();
-        if (!isAmbientDockedMode() || s?.immersiveMusicAmbientPushChat === false) {
+        const skin = normalizeSkinMode(s?.immersiveMusicSkinMode);
+        if (skin !== 'ambient' || !isAmbientDockedMode() || s?.immersiveMusicAmbientPushChat === false) {
             clearAmbientDockPush();
             return;
         }
-        // 先移除旧样式以读取宿主原始布局位置，避免累加偏移
+
+        // 先同步移除旧下推样式以读取宿主最真实的自然布局位置（同时识别全屏隐藏顶栏状态，避免累加偏移）
         clearAmbientDockPush();
+
+        const pushPx = AMBIENT_DOCK_BAR_HEIGHT;
+        const vw = window.innerWidth || 0;
+        const vh = window.innerHeight || 0;
+        const cssRules = [];
+
+        const inspectNaturalTopBar = (el) => {
+            if (!el || el === root || root?.contains(el)) return null;
+            const cs = window.getComputedStyle(el);
+            if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return null;
+            if (parseFloat(cs.opacity || '1') < 0.05) return null;
+            const rect = el.getBoundingClientRect();
+            // 全屏隐藏顶栏时（height:0、top:-40px 或 translateY(-100%)），rect.bottom <= 4，此时绝不下推以免把隐藏顶栏推出半截
+            if (rect.width < Math.min(160, vw * 0.28) || rect.height < 10) return null;
+            if (rect.bottom <= 4 || rect.top > 36) return null;
+            return { el, cs, rect };
+        };
+
+        const buildPushRuleForBar = (selector, info) => {
+            const pos = info.cs.position;
+            if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') {
+                const baseTop = parseFloat(info.cs.top);
+                if (Number.isFinite(baseTop)) {
+                    return `${selector} { top: ${Math.round(baseTop + pushPx)}px !important; }`;
+                }
+            }
+            const baseMarginTop = parseFloat(info.cs.marginTop || '0') || 0;
+            return `${selector} { margin-top: ${Math.round(baseMarginTop + pushPx)}px !important; }`;
+        };
+
+        const topBarEl = document.getElementById('top-bar');
+        const topHolderEl = document.getElementById('top-settings-holder');
+        const topBarInfo = inspectNaturalTopBar(topBarEl);
+        const topHolderInfo = (topHolderEl && (!topBarEl || !topBarEl.contains(topHolderEl)))
+            ? inspectNaturalTopBar(topHolderEl)
+            : null;
+
+        let naturalTopChromeBottom = 0;
+
+        if (topBarInfo) {
+            cssRules.push(buildPushRuleForBar('#top-bar', topBarInfo));
+            naturalTopChromeBottom = Math.max(naturalTopChromeBottom, topBarInfo.rect.bottom);
+        }
+        if (topHolderInfo) {
+            cssRules.push(buildPushRuleForBar('#top-settings-holder', topHolderInfo));
+            naturalTopChromeBottom = Math.max(naturalTopChromeBottom, topHolderInfo.rect.bottom);
+
+            // 若 #top-settings-holder 未创建 fixed 包含块，则其内部展开抽屉（如用户设置 .drawer-content）是相对视口 fixed 的，需同步下移 22px
+            const sampleDrawer = topHolderEl.querySelector(':scope > .drawer > .drawer-content')
+                || topHolderEl.querySelector('.drawer-content');
+            if (sampleDrawer) {
+                const drawerCs = window.getComputedStyle(sampleDrawer);
+                if (drawerCs.position === 'fixed' && !createsFixedContainingBlock(topHolderInfo.cs)) {
+                    const baseDrawerMargin = parseFloat(drawerCs.marginTop || '0') || 0;
+                    const safeDrawerMaxCut = Math.max(48, Math.round(naturalTopChromeBottom + pushPx + 6));
+                    cssRules.push(
+                        `#top-settings-holder > .drawer > .drawer-content { margin-top: ${Math.round(baseDrawerMargin + pushPx)}px !important; max-height: calc(100dvh - ${safeDrawerMaxCut}px) !important; }`,
+                    );
+                }
+            }
+        }
+
+        // 兼容部分美化主题自建的独立 fixed 顶栏（仅当原生顶栏不存在时）
+        if (!topBarInfo && !topHolderInfo) {
+            const customHeaders = document.querySelectorAll('header[id], [id*="top-bar"], [id*="topbar"]');
+            for (const cand of customHeaders) {
+                if (cand.id === 'top-bar' || cand.id === 'top-settings-holder' || cand === root || root?.contains(cand)) continue;
+                const candCs = window.getComputedStyle(cand);
+                if (candCs.position !== 'fixed' && candCs.position !== 'sticky') continue;
+                const info = inspectNaturalTopBar(cand);
+                if (info && cand.id && /^[A-Za-z0-9_-]+$/.test(cand.id)) {
+                    cssRules.push(buildPushRuleForBar(`#${cand.id}`, info));
+                    naturalTopChromeBottom = Math.max(naturalTopChromeBottom, info.rect.bottom);
+                    break;
+                }
+            }
+        }
+
+        // 左右侧固定导航抽屉（若处于顶栏下方视口固定定位，同步下移并收缩最大高度防止底部被裁）
+        if (naturalTopChromeBottom > 0) {
+            for (const navId of ['left-nav-panel', 'right-nav-panel']) {
+                const navEl = document.getElementById(navId);
+                if (!navEl) continue;
+                const navCs = window.getComputedStyle(navEl);
+                if (navCs.position !== 'fixed') continue;
+                const baseNavTop = parseFloat(navCs.top);
+                if (Number.isFinite(baseNavTop) && baseNavTop >= 0 && baseNavTop <= naturalTopChromeBottom + 16) {
+                    const nextNavTop = Math.round(baseNavTop + pushPx);
+                    cssRules.push(
+                        `#${navId} { top: ${nextNavTop}px !important; max-height: calc(100dvh - ${nextNavTop}px) !important; }`,
+                    );
+                }
+            }
+        }
+
+        // 实际占用顶区底边：顶栏可见时为 (原顶栏底边 + 22px)，全屏隐藏顶栏时仅为微条自身的 22px
+        const effectiveChromeBottom = naturalTopChromeBottom > 0
+            ? Math.round(naturalTopChromeBottom + pushPx)
+            : pushPx;
+
         const chatEl = document.getElementById('chat');
         const sheldEl = document.getElementById('sheld');
-        if (!chatEl) return;
 
-        const barBottom = dockTop + AMBIENT_DOCK_BAR_HEIGHT;
-        const chatRect = chatEl.getBoundingClientRect();
-        const delta = Math.max(0, Math.min(40, Math.ceil(barBottom - chatRect.top)));
-        if (delta <= 0) return;
+        if (sheldEl) {
+            const sheldCs = window.getComputedStyle(sheldEl);
+            const sheldRect = sheldEl.getBoundingClientRect();
+            const isSheldPositionedBelowTop = sheldRect.top >= 12;
+
+            if (isSheldPositionedBelowTop) {
+                const deltaSheld = Math.max(0, Math.min(48, Math.ceil(effectiveChromeBottom - sheldRect.top)));
+                if (deltaSheld > 0) {
+                    if (sheldCs.position === 'fixed' || sheldCs.position === 'absolute') {
+                        const baseSheldTop = Number.isFinite(parseFloat(sheldCs.top))
+                            ? parseFloat(sheldCs.top)
+                            : sheldRect.top;
+                        const nextSheldTop = Math.round(baseSheldTop + deltaSheld);
+                        const bottomGap = vh > 0 ? Math.max(0, Math.round(vh - sheldRect.bottom)) : 0;
+                        cssRules.push(
+                            `#sheld { top: ${nextSheldTop}px !important; height: calc(100dvh - ${nextSheldTop + bottomGap}px) !important; max-height: calc(100dvh - ${nextSheldTop}px) !important; }`,
+                        );
+                    } else {
+                        const origPadTop = parseFloat(sheldCs.paddingTop || '0') || 0;
+                        cssRules.push(
+                            `#sheld { padding-top: ${Math.round(origPadTop + deltaSheld)}px !important; box-sizing: border-box !important; }`,
+                        );
+                    }
+                }
+            } else if (chatEl) {
+                // 全屏沉浸底板（#sheld 从 top:0 铺满 100dvh，顶栏浮于其上）：只为 #chat 增加 padding-top，绝不把底部发送栏挤出屏幕
+                const chatCs = window.getComputedStyle(chatEl);
+                const chatRect = chatEl.getBoundingClientRect();
+                const origChatPadTop = parseFloat(chatCs.paddingTop || '0') || 0;
+                const naturalFirstLineTop = chatRect.top + origChatPadTop;
+                const deltaChat = Math.max(0, Math.min(64, Math.ceil(effectiveChromeBottom - naturalFirstLineTop)));
+                if (deltaChat > 0) {
+                    cssRules.push(
+                        `#chat { padding-top: ${Math.round(origChatPadTop + deltaChat)}px !important; box-sizing: border-box !important; }`,
+                    );
+                }
+            }
+        } else if (chatEl) {
+            const chatCs = window.getComputedStyle(chatEl);
+            const chatRect = chatEl.getBoundingClientRect();
+            const origChatPadTop = parseFloat(chatCs.paddingTop || '0') || 0;
+            const deltaChat = Math.max(0, Math.min(64, Math.ceil(effectiveChromeBottom - (chatRect.top + origChatPadTop))));
+            if (deltaChat > 0) {
+                cssRules.push(
+                    `#chat { padding-top: ${Math.round(origChatPadTop + deltaChat)}px !important; box-sizing: border-box !important; }`,
+                );
+            }
+        }
+
+        if (cssRules.length === 0) return;
 
         const style = document.createElement('style');
         style.id = PLAYER_DOCK_PUSH_STYLE_ID;
-
-        const chatCs = window.getComputedStyle(chatEl);
-        const canPushSheld = Boolean(
-            sheldEl
-            && sheldEl.contains(chatEl)
-            && chatCs.position !== 'fixed'
-            && chatCs.position !== 'absolute',
-        );
-
-        if (canPushSheld) {
-            const sheldCs = window.getComputedStyle(sheldEl);
-            const origPadTop = parseFloat(sheldCs.paddingTop || '0') || 0;
-            style.textContent = `#sheld { padding-top: ${Math.round(origPadTop + delta)}px !important; box-sizing: border-box !important; }`;
-        } else {
-            const origMarginTop = parseFloat(chatCs.marginTop || '0') || 0;
-            style.textContent = `#chat { margin-top: ${Math.round(origMarginTop + delta)}px !important; }`;
-        }
+        style.textContent = cssRules.join('\n');
         document.head.appendChild(style);
     }
 
@@ -2710,24 +2864,49 @@ function createImmersiveMusicPlayer({
                 borderCss = `rgba(${borderRgba[0]}, ${borderRgba[1]}, ${borderRgba[2]}, ${clampedBorderAlpha.toFixed(2)})`;
             }
 
-            // 进度丝与活跃点缀色跟随美化强调色（Quote / Em），保证可见对比度
-            const accentRgba = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeQuoteColor'))
-                || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeEmColor'))
+            // 进度丝与活跃点缀色跟随美化强调色（Quote / Em），同时提取次强调色供萤火粒子双色呼吸
+            const quoteRgba = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeQuoteColor'))
                 || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeQuoteColor'));
-            let accentRgb = accentRgba ? [accentRgba[0], accentRgba[1], accentRgba[2]] : inkRgb;
-            if (Math.abs(getRgbLuminance(accentRgb) - finalChromeLum) < 38) {
-                accentRgb = inkRgb;
-            }
+            const emRgba = parseCssRgba(rootStyle.getPropertyValue('--SmartThemeEmColor'))
+                || parseCssRgba(bodyStyle.getPropertyValue('--SmartThemeEmColor'))
+                || parseCssRgba(rootStyle.getPropertyValue('--SmartThemeUnderlineColor'));
+
+            const ensureGlowContrast = (rgb) => {
+                if (!rgb) return inkRgb;
+                let out = [rgb[0], rgb[1], rgb[2]];
+                if (Math.abs(getRgbLuminance(out) - finalChromeLum) < 42) {
+                    out = shiftRgbTone(out, finalIsLight ? -58 : 64);
+                }
+                if (Math.abs(getRgbLuminance(out) - finalChromeLum) < 34) {
+                    out = inkRgb;
+                }
+                return out;
+            };
+
+            const primaryCand = quoteRgba || emRgba;
+            const accentRgb = ensureGlowContrast(primaryCand ? [primaryCand[0], primaryCand[1], primaryCand[2]] : inkRgb);
+            const secondaryCand = (emRgba && quoteRgba)
+                ? [emRgba[0], emRgba[1], emRgba[2]]
+                : [
+                    Math.round(accentRgb[0] * 0.65 + inkRgb[0] * 0.35),
+                    Math.round(accentRgb[1] * 0.65 + inkRgb[1] * 0.35),
+                    Math.round(accentRgb[2] * 0.65 + inkRgb[2] * 0.35),
+                ];
+            const accentAltRgb = ensureGlowContrast(secondaryCand);
 
             return {
                 chromeRgb,
                 inkRgb,
                 borderCss,
                 accentRgb,
+                accentAltRgb,
                 isLight: finalIsLight,
             };
         } catch {
-            return fallbackDark;
+            return {
+                ...fallbackDark,
+                accentAltRgb: [226, 224, 219],
+            };
         }
     }
 
@@ -2744,6 +2923,14 @@ function createImmersiveMusicPlayer({
             }
             ambientThemeObserver = null;
         }
+        if (ambientTopBarResizeObserver) {
+            try {
+                ambientTopBarResizeObserver.disconnect();
+            } catch {
+                // ignore
+            }
+            ambientTopBarResizeObserver = null;
+        }
     }
 
     function setupAmbientThemeObserver() {
@@ -2758,7 +2945,7 @@ function createImmersiveMusicPlayer({
                 clampPositionToViewport();
                 applyAmbientCssVariables();
                 resizeAmbientCanvas();
-            }, 120);
+            }, 60);
         };
         ambientThemeObserver = new MutationObserver(scheduleRefresh);
         try {
@@ -2766,9 +2953,32 @@ function createImmersiveMusicPlayer({
                 attributes: true,
                 attributeFilter: ['style', 'class'],
             });
+            if (document.body) {
+                // 监听全屏模式 / 自动隐藏顶栏在 body 上切换 class 或 style
+                ambientThemeObserver.observe(document.body, {
+                    attributes: true,
+                    attributeFilter: ['style', 'class'],
+                });
+            }
+            for (const barId of ['top-bar', 'top-settings-holder']) {
+                const barEl = document.getElementById(barId);
+                if (barEl) {
+                    ambientThemeObserver.observe(barEl, {
+                        attributes: true,
+                        attributeFilter: ['style', 'class', 'hidden'],
+                    });
+                }
+            }
             const customStyleEl = document.getElementById('custom-style');
             if (customStyleEl) {
                 ambientThemeObserver.observe(customStyleEl, { childList: true, characterData: true, subtree: true });
+            }
+            if (typeof ResizeObserver !== 'undefined') {
+                ambientTopBarResizeObserver = new ResizeObserver(scheduleRefresh);
+                for (const barId of ['top-bar', 'top-settings-holder']) {
+                    const barEl = document.getElementById(barId);
+                    if (barEl) ambientTopBarResizeObserver.observe(barEl);
+                }
             }
         } catch {
             // ignore
@@ -2864,6 +3074,52 @@ function createImmersiveMusicPlayer({
         });
     }
 
+    function hslToRgbComma(hDeg, sNorm, lNorm) {
+        const h = (((hDeg % 360) + 360) % 360) / 360;
+        const s = Math.max(0, Math.min(1, sNorm));
+        const l = Math.max(0, Math.min(1, lNorm));
+        if (s === 0) {
+            const gray = Math.round(l * 255);
+            return `${gray}, ${gray}, ${gray}`;
+        }
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+        const p = 2 * l - q;
+        const hue2rgb = (tVal) => {
+            let t = tVal;
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1 / 6) return p + (q - p) * 6 * t;
+            if (t < 1 / 2) return q;
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+            return p;
+        };
+        const r = Math.round(hue2rgb(h + 1 / 3) * 255);
+        const g = Math.round(hue2rgb(h) * 255);
+        const b = Math.round(hue2rgb(h - 1 / 3) * 255);
+        return `${r}, ${g}, ${b}`;
+    }
+
+    function estimateRadioTempoBpm() {
+        if (!Array.isArray(parsedLyrics) || parsedLyrics.length < 4) return 108;
+        const center = activeLyricIndex >= 1 ? activeLyricIndex : Math.min(3, parsedLyrics.length - 1);
+        const start = Math.max(1, center - 3);
+        const end = Math.min(parsedLyrics.length - 1, center + 4);
+        let sumGap = 0;
+        let count = 0;
+        for (let i = start; i <= end; i += 1) {
+            const gap = (parsedLyrics[i]?.time || 0) - (parsedLyrics[i - 1]?.time || 0);
+            if (gap >= 0.8 && gap <= 8.5) {
+                sumGap += gap;
+                count += 1;
+            }
+        }
+        if (count === 0) return 108;
+        const avgGap = sumGap / count;
+        // 典型流行/电音 1 句约 4~8 拍：句距越密节奏越快（限制在 78~138 BPM 舒适视觉区间）
+        const derived = 60 * (4 / Math.max(1.75, Math.min(5.2, avgGap)));
+        return Math.max(78, Math.min(138, derived));
+    }
+
     function applyAmbientCssVariables() {
         if (!root) return;
         const wrap = root.querySelector('.bbt-im-amb-wrap');
@@ -2873,9 +3129,18 @@ function createImmersiveMusicPlayer({
         const { hostTopBar } = docked ? computeAmbientDockTopPx() : { hostTopBar: detectHostTopBar() };
         const palette = sampleHostThemePalette(hostTopBar);
         ambientIsLightHost = palette.isLight;
+        ambientThemeFireflyRgbs = [
+            palette.accentRgb.join(', '),
+            (palette.accentAltRgb || palette.inkRgb).join(', '),
+        ];
+        ambientThemeFireflyCoreRgb = shiftRgbTone(
+            palette.accentRgb,
+            palette.isLight ? -24 : 46,
+        ).join(', ');
 
         const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
         const sidePad = clampAmbientSidePad(s.immersiveMusicAmbientSidePad);
+        const density = normalizeAmbientDensity(s.immersiveMusicAmbientDensity);
         const blurPx = docked ? 0 : Math.round(opacity * 14);
         const borderAlpha = (0.08 + opacity * 0.16).toFixed(3);
         const shadowAlpha = (0.04 + opacity * 0.22).toFixed(3);
@@ -2883,6 +3148,7 @@ function createImmersiveMusicPlayer({
         const auraRgb = activeCoverAuraRgb || palette.accentRgb.join(', ');
 
         wrap.style.setProperty('--bbt-amb-side-pad', `${sidePad}px`);
+        wrap.style.setProperty('--bbt-amb-mist-mult', density === 'rich' ? '1.3' : '0.96');
         wrap.style.setProperty('--bbt-amb-chrome-bg', palette.chromeRgb.join(', '));
         wrap.style.setProperty('--bbt-amb-ink-rgb', palette.inkRgb.join(', '));
         wrap.style.setProperty('--bbt-amb-ink', `rgba(${palette.inkRgb.join(', ')}, 0.88)`);
@@ -2907,7 +3173,8 @@ function createImmersiveMusicPlayer({
         if (wrap.dataset.ambFx !== resolved.fx) {
             wrap.dataset.ambFx = resolved.fx;
         }
-        if (ambientActiveFx !== resolved.fx) {
+        const targetParticleCount = getAmbientTargetParticleCount(resolved.fx);
+        if (ambientActiveFx !== resolved.fx || ambientParticles.length !== targetParticleCount) {
             ambientActiveFx = resolved.fx;
             rebuildAmbientParticles();
         }
@@ -2925,7 +3192,7 @@ function createImmersiveMusicPlayer({
         if (fxName === 'snow') return Math.round(14 * mult);
         if (fxName === 'petals') return Math.round(11 * mult);
         if (fxName === 'fireflies') return Math.round(12 * mult);
-        if (fxName === 'embers') return Math.round(13 * mult);
+        if (fxName === 'radio') return density === 'rich' ? 22 : 16;
         return 0;
     }
 
@@ -2955,13 +3222,14 @@ function createImmersiveMusicPlayer({
             p.vrot = (Math.random() - 0.5) * 0.045;
         } else if (ambientActiveFx === 'fireflies') {
             p.y = 4 + Math.random() * Math.max(20, ch - 14);
-            p.r = 1.1 + Math.random() * 1.35;
+            p.r = 1.15 + Math.random() * 1.4;
             p.vx = (Math.random() - 0.5) * 0.2;
             p.vy = (Math.random() - 0.45) * 0.16;
-        } else if (ambientActiveFx === 'embers') {
-            p.r = 1.0 + Math.random() * 1.45;
-            p.vy = 0.32 + Math.random() * 0.44;
-            p.vx = (Math.random() - 0.35) * 0.34;
+            p.colorSlot = Math.random() < 0.64 ? 0 : 1;
+        } else if (ambientActiveFx === 'radio') {
+            p.freqMult = 0.75 + Math.random() * 1.15;
+            p.hueOffset = (Math.random() - 0.5) * 24;
+            p.energy = 0.25 + Math.random() * 0.35;
         }
         return p;
     }
@@ -3099,7 +3367,7 @@ function createImmersiveMusicPlayer({
                 ctx.restore();
             }
         } else if (ambientActiveFx === 'fireflies') {
-            const fireRgb = ambientIsLightHost ? '196, 138, 44' : '248, 220, 145';
+            // 萤火 100% 跟随当前酒馆美化的主/次强调色呼吸闪烁
             for (let i = 0; i < ambientParticles.length; i += 1) {
                 const p = ambientParticles[i];
                 p.phase += 0.05;
@@ -3108,33 +3376,85 @@ function createImmersiveMusicPlayer({
                 if (p.x < 6 || p.x > cw - 6 || p.y < 2 || p.y > ch - 4) {
                     spawnAmbientParticle(p, true);
                 }
-                const glowAlpha = (0.22 + (Math.sin(p.phase) * 0.5 + 0.5) * 0.68) * p.alpha;
-                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.8);
-                g.addColorStop(0, `rgba(${fireRgb}, ${glowAlpha})`);
+                const fireRgb = ambientThemeFireflyRgbs[p.colorSlot || 0] || ambientThemeFireflyRgbs[0];
+                const glowAlpha = (0.24 + (Math.sin(p.phase) * 0.5 + 0.5) * 0.72) * p.alpha;
+                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.9);
+                g.addColorStop(0, `rgba(${ambientThemeFireflyCoreRgb}, ${Math.min(1, glowAlpha * 0.95)})`);
+                g.addColorStop(0.32, `rgba(${fireRgb}, ${glowAlpha * 0.86})`);
                 g.addColorStop(1, `rgba(${fireRgb}, 0)`);
                 ctx.fillStyle = g;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, p.r * 2.8, 0, Math.PI * 2);
+                ctx.arc(p.x, p.y, p.r * 2.9, 0, Math.PI * 2);
                 ctx.fill();
             }
-        } else if (ambientActiveFx === 'embers') {
-            for (let i = 0; i < ambientParticles.length; i += 1) {
-                const p = ambientParticles[i];
-                p.phase += 0.045;
-                p.y += p.vy;
-                p.x += p.vx + Math.sin(p.phase) * 0.22;
-                if (p.y > ch || p.x < 4 || p.x > cw - 4) {
-                    spawnAmbientParticle(p, false);
-                }
-                const flicker = (0.55 + Math.sin(p.phase * 1.7) * 0.35) * p.alpha;
-                const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.3);
-                g.addColorStop(0, `rgba(255, 196, 128, ${flicker})`);
-                g.addColorStop(0.5, `rgba(226, 122, 64, ${flicker * 0.6})`);
-                g.addColorStop(1, 'rgba(226, 122, 64, 0)');
-                ctx.fillStyle = g;
+        } else if (ambientActiveFx === 'radio') {
+            // 律动电台：彩光光谱随歌曲节奏包络与换句瞬态脉冲平滑流转起伏
+            radioLyricPulse *= 0.89;
+            const songSec = (Number.isFinite(audio.currentTime) && audio.currentTime > 0)
+                ? audio.currentTime
+                : (now * 0.001);
+            const bpm = estimateRadioTempoBpm();
+            const beatOmega = songSec * (bpm / 60) * Math.PI * 2;
+            const bassKick = Math.pow(0.5 + 0.5 * Math.sin(beatOmega), 2.1);
+            const midPulse = Math.pow(0.5 + 0.5 * Math.sin(beatOmega * 2 + 1.15), 1.8);
+            const globalBeat = Math.min(1, 0.28 + bassKick * 0.44 + midPulse * 0.2 + radioLyricPulse * 0.34);
+
+            const isRich = normalizeAmbientDensity(getSettings()?.immersiveMusicAmbientDensity) === 'rich';
+            const alphaScale = (isRich ? 1.24 : 0.92) * (ambientIsLightHost ? 0.9 : 1);
+            const lightLevel = ambientIsLightHost ? 0.56 : 0.66;
+            const baseHue = (songSec * 28) % 360;
+
+            // 1) 顶边柔和流转的 3 团多彩电台氛围极光云（随节拍呼吸舒展）
+            for (let c = 0; c < 3; c += 1) {
+                const drift = Math.sin(songSec * (0.55 + c * 0.17) + c * 2.1) * 0.13;
+                const cx = cw * (0.2 + c * 0.3 + drift);
+                const radiusX = cw * (0.28 + globalBeat * 0.12);
+                const radiusY = ch * (0.62 + globalBeat * 0.36);
+                const cloudRgb = hslToRgbComma(baseHue + c * 112, 0.86, lightLevel);
+                const cloudAlpha = Math.min(0.52, (0.16 + globalBeat * 0.2) * alphaScale);
+
+                ctx.save();
+                ctx.translate(cx, 0);
+                ctx.scale(1, Math.max(0.18, radiusY / Math.max(12, radiusX)));
+                const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusX);
+                cg.addColorStop(0, `rgba(${cloudRgb}, ${cloudAlpha})`);
+                cg.addColorStop(0.55, `rgba(${cloudRgb}, ${cloudAlpha * 0.42})`);
+                cg.addColorStop(1, `rgba(${cloudRgb}, 0)`);
+                ctx.fillStyle = cg;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, p.r * 2.3, 0, Math.PI * 2);
+                ctx.arc(0, 0, radiusX, 0, Math.PI * 2);
                 ctx.fill();
+                ctx.restore();
+            }
+
+            // 2) 顶缘细腻的电台彩光频谱律动光柱（平滑跟拍起伏并向下渐隐融化）
+            const bandCount = ambientParticles.length;
+            const bandSlotW = cw / Math.max(1, bandCount);
+            const barW = Math.max(4, bandSlotW * 0.68);
+            for (let i = 0; i < bandCount; i += 1) {
+                const p = ambientParticles[i];
+                const ratio = i / Math.max(1, bandCount - 1);
+                const centerWeight = 1 - Math.abs(ratio - 0.5) * 0.42;
+                const waveA = 0.5 + 0.5 * Math.sin(beatOmega * (p.freqMult || 1) + p.phase);
+                const waveB = 0.5 + 0.5 * Math.sin(beatOmega * 0.5 - i * 0.55 + p.phase * 0.6);
+                const targetEnergy = Math.min(
+                    1,
+                    (0.18 + waveA * 0.46 + waveB * 0.22 + bassKick * 0.2 + radioLyricPulse * 0.26) * centerWeight,
+                );
+                p.energy = (p.energy ?? 0.3) * 0.64 + targetEnergy * 0.36;
+
+                const bandH = Math.max(4, ch * (0.16 + p.energy * 0.78));
+                const bx = i * bandSlotW + (bandSlotW - barW) * 0.5;
+                const bandHue = baseHue + ratio * 165 + (p.hueOffset || 0);
+                const bandRgb = hslToRgbComma(bandHue, 0.88, lightLevel);
+                const bandAlpha = Math.min(0.66, (0.18 + p.energy * 0.36) * alphaScale);
+
+                const bg = ctx.createLinearGradient(bx, 0, bx, bandH);
+                bg.addColorStop(0, `rgba(${bandRgb}, ${bandAlpha})`);
+                bg.addColorStop(0.55, `rgba(${bandRgb}, ${bandAlpha * 0.38})`);
+                bg.addColorStop(1, `rgba(${bandRgb}, 0)`);
+                ctx.fillStyle = bg;
+                ctx.fillRect(bx, 0, barW, bandH);
             }
         }
     }
@@ -3487,6 +3807,7 @@ function createImmersiveMusicPlayer({
         const nextIdx = findActiveLyricIndex(parsedLyrics, currentTime);
         if (nextIdx !== activeLyricIndex) {
             activeLyricIndex = nextIdx;
+            radioLyricPulse = 1;
             const { singleLine, floatingMain, floatingSub } = resolveCompactLyricDisplay(activeLyricIndex);
 
             const pillSub = root.querySelector('.bbt-im-pill-sub');
@@ -4650,10 +4971,10 @@ function createImmersiveMusicPlayer({
             const pop = document.createElement('div');
             pop.className = 'bbt-im-amb-pop';
 
-            // 1) 贴顶形态快切：融顶栏（实色满宽） / 贴屏顶（0px实色） / 自由悬浮
+            // 1) 贴顶形态快切：贴顶融栏（始终居最顶 0px · 自动下推可见顶栏 / 全屏无缝） / 自由悬浮
             const dockGrid = document.createElement('div');
-            dockGrid.className = 'bbt-im-amb-pop-grid3';
-            for (const dkKey of ['dock_auto', 'dock_top', 'float']) {
+            dockGrid.className = 'bbt-im-amb-pop-grid2';
+            for (const dkKey of ['dock_auto', 'float']) {
                 const chip = document.createElement('button');
                 chip.type = 'button';
                 chip.className = `bbt-im-amb-pop-chip${ambDock === dkKey ? ' is-active' : ''}`;
@@ -4768,7 +5089,7 @@ function createImmersiveMusicPlayer({
             // 4) 8 档情景微特效快切
             const fxGrid = document.createElement('div');
             fxGrid.className = 'bbt-im-amb-pop-grid4';
-            for (const fxKey of ['auto', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist', 'off']) {
+            for (const fxKey of ['auto', 'snow', 'rain', 'petals', 'fireflies', 'radio', 'mist', 'off']) {
                 const chip = document.createElement('button');
                 chip.type = 'button';
                 chip.className = `bbt-im-amb-pop-chip${ambFxSetting === fxKey ? ' is-active' : ''}`;

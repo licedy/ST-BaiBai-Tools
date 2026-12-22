@@ -11,8 +11,8 @@
 const IMMERSIVE_MUSIC_PROMPT_KEY = 'bai_bai_toolkit_immersive_music';
 const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'ambient', 'full']);
 const IMMERSIVE_MUSIC_AMBIENT_STYLES = new Set(['vision', 'editorial', 'acoustic', 'aura']);
-const IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES = new Set(['dock_auto', 'dock_top', 'float']);
-const IMMERSIVE_MUSIC_AMBIENT_FX_MODES = new Set(['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'embers', 'mist']);
+const IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES = new Set(['dock_auto', 'float']);
+const IMMERSIVE_MUSIC_AMBIENT_FX_MODES = new Set(['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'radio', 'mist']);
 const IMMERSIVE_MUSIC_AMBIENT_DENSITIES = new Set(['subtle', 'rich']);
 const IMMERSIVE_MUSIC_PLAY_MODES = new Set(['list', 'single', 'shuffle']);
 const IMMERSIVE_MUSIC_API_MODES = new Set(['builtin', 'netease', 'meting', 'local']);
@@ -40,9 +40,8 @@ const IMMERSIVE_MUSIC_AMBIENT_STYLE_META = {
 };
 
 const IMMERSIVE_MUSIC_AMBIENT_DOCK_META = {
-    dock_auto: { label: '融入顶栏（实色满宽 · 自动接顶栏）', shortLabel: '融顶栏' },
-    dock_top: { label: '紧贴屏顶（实色满宽 · 0px 贴顶）', shortLabel: '贴屏顶' },
-    float: { label: '自由悬浮（可拖拽 · 可调透明）', shortLabel: '悬浮' },
+    dock_auto: { label: '贴顶融栏（居最顶 0px · 自动下推可见顶栏 / 全屏无缝）', shortLabel: '贴顶融栏' },
+    float: { label: '自由悬浮（可拖拽 · 可调透明）', shortLabel: '自由悬浮' },
 };
 
 const IMMERSIVE_MUSIC_AMBIENT_FX_META = {
@@ -50,9 +49,9 @@ const IMMERSIVE_MUSIC_AMBIENT_FX_META = {
     snow: { label: '初雪落絮', shortLabel: '初雪' },
     rain: { label: '细雨微澜', shortLabel: '细雨' },
     petals: { label: '落花微尘', shortLabel: '落花' },
-    fireflies: { label: '星尘萤火', shortLabel: '萤火' },
-    embers: { label: '暖烬浮光', shortLabel: '暖烬' },
-    mist: { label: '声波雾霭', shortLabel: '雾霭' },
+    fireflies: { label: '星尘萤火（跟随美化）', shortLabel: '萤火' },
+    radio: { label: '律动电台（彩光随节奏流转）', shortLabel: '电台' },
+    mist: { label: '纯白雾霭', shortLabel: '雾霭' },
     off: { label: '关闭特效', shortLabel: '无' },
 };
 
@@ -362,11 +361,13 @@ function normalizeAmbientStyle(style) {
 
 function normalizeAmbientDockMode(dock) {
     const val = String(dock || 'dock_auto').trim().toLowerCase();
+    if (val === 'dock_top') return 'dock_auto';
     return IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES.has(val) ? val : 'dock_auto';
 }
 
 function normalizeAmbientFxMode(fx) {
     const val = String(fx || 'auto').trim().toLowerCase();
+    if (val === 'embers') return 'radio';
     return IMMERSIVE_MUSIC_AMBIENT_FX_MODES.has(val) ? val : 'auto';
 }
 
@@ -393,9 +394,9 @@ const AMBIENT_SCENE_FX_RULES = [
         re: /(?:雪|初雪|暴风雪|冰|寒冬|霜|冬夜|银装|白头|富士山)/i,
     },
     {
-        fx: 'embers',
-        auraRgb: '222, 162, 108',
-        re: /(?:酒吧|酒馆|吧台|微醺|威士忌|红酒|炉火|壁炉|篝火|咖啡|午后|拿铁|燃|战斗|决战|刀光|硝烟|烬)/i,
+        fx: 'radio',
+        auraRgb: '186, 138, 246',
+        re: /(?:电台|夜店|迪斯科|蹦迪|舞池|DJ|律动|电子|摇滚|酒吧|酒馆|吧台|微醺|威士忌|红酒|炉火|壁炉|篝火|咖啡|午后|拿铁|燃|战斗|决战|刀光|硝烟|霓虹|赛博)/i,
     },
     {
         fx: 'petals',
@@ -405,7 +406,7 @@ const AMBIENT_SCENE_FX_RULES = [
     {
         fx: 'fireflies',
         auraRgb: '164, 196, 236',
-        re: /(?:星|夜空|月光|海边|海浪|晚风|夏夜|萤火|兜风|公路|霓虹|赛博|太空|星际|光年|梦境|治愈)/i,
+        re: /(?:星|夜空|月光|海边|海浪|晚风|夏夜|萤火|兜风|公路|太空|星际|光年|梦境|治愈)/i,
     },
 ];
 
@@ -414,8 +415,8 @@ const DEFAULT_FX_AURA_MAP = {
     rain: '126, 168, 224',
     petals: '226, 156, 178',
     fireflies: '172, 202, 238',
-    embers: '222, 162, 108',
-    mist: '158, 184, 224',
+    radio: '186, 138, 246',
+    mist: '255, 255, 255',
     off: '164, 182, 214',
 };
 

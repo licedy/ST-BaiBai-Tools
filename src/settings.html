@@ -783,12 +783,11 @@
                                             style="display: none; gap: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(128, 128, 145, 0.08); border: 1px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.22));">
                                             <label class="flex-container alignItemCenter flexGap5"
                                                 for="bai_bai_toolkit_immersive_music_ambient_dock"
-                                                title="「融入顶栏」与「紧贴屏顶」均为 100% 满宽实色顶边条（无毛玻璃透字、左右 0px 贴边），直接跟随当前酒馆美化配色；向下拖拽可脱附为悬浮微条。">
+                                                title="贴顶态始终 100% 满宽实色固定在屏幕最顶边 0px（歌词在酒馆顶栏上方）：顶栏可见时自动将酒馆顶栏与展开抽屉下推 22px 零遮挡，全屏隐藏顶栏时无缝贴顶不留空隙；向下拖拽可脱附为自由悬浮微条。">
                                                 <span style="min-width: 72px; font-size: 0.92em;">贴附形态</span>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_dock" class="text_pole" style="flex: 1;">
-                                                    <option value="dock_auto">融入顶栏（实色满宽 · 有顶栏自动接在正下方）</option>
-                                                    <option value="dock_top">紧贴屏顶（实色满宽 · 始终 0px 贴屏幕最顶边）</option>
-                                                    <option value="float">自由悬浮（可拖拽 · 拖至顶边自动磁吸融顶栏）</option>
+                                                    <option value="dock_auto">贴顶融栏（居最顶 0px · 自动下推可见顶栏 / 全屏无缝）</option>
+                                                    <option value="float">自由悬浮（可拖拽 · 拖至顶边自动磁吸贴顶）</option>
                                                 </select>
                                             </label>
                                             <label class="flex-container alignItemCenter flexGap5"
@@ -806,13 +805,13 @@
                                                 title="特效严格限制在窄条正下方 36px 渐隐遮罩内，30fps 省电节流且完全穿透点击，绝不遮挡或卡顿正文。">
                                                 <span style="min-width: 72px; font-size: 0.92em;">渐隐特效</span>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_fx" class="text_pole" style="flex: 1;">
-                                                    <option value="auto">随剧情情景自动联动（雨夜细雨 / 冬夜初雪 / 酒吧暖烬）</option>
+                                                    <option value="auto">随剧情情景自动联动（雨夜细雨 / 冬夜初雪 / 酒吧电台）</option>
                                                     <option value="snow">初雪落絮</option>
                                                     <option value="rain">细雨微澜（含微水晕涟漪）</option>
                                                     <option value="petals">落花微尘</option>
-                                                    <option value="fireflies">星尘萤火</option>
-                                                    <option value="embers">暖烬浮光</option>
-                                                    <option value="mist">声波雾霭（纯 CSS 零粒子轻雾）</option>
+                                                    <option value="fireflies">星尘萤火（颜色跟随当前美化）</option>
+                                                    <option value="radio">律动电台（彩光随节奏渐变流转）</option>
+                                                    <option value="mist">纯白雾霭（纯粹白色轻雾弥漫）</option>
                                                     <option value="off">关闭微特效（纯极细顶边歌词条）</option>
                                                 </select>
                                                 <select id="bai_bai_toolkit_immersive_music_ambient_density" class="text_pole" style="width: 96px; flex-shrink: 0;" title="微特效粒子克制度">
@@ -824,9 +823,9 @@
                                                 id="bai_bai_toolkit_immersive_music_ambient_push_row"
                                                 for="bai_bai_toolkit_immersive_music_ambient_push_chat"
                                                 style="align-items: center; font-size: 0.92em;"
-                                                title="贴顶通栏态下自动为聊天阅读区增加 22px 顶部安全让位，正文从微条底边线下方干净起行，零遮挡、关闭即无痕恢复。">
+                                                title="开启后：酒馆顶栏可见时自动将顶栏、展开抽屉与聊天区下推 22px 防止重叠；全屏隐藏顶栏时仅让位微条自身的 22px，关闭即无痕恢复。">
                                                 <input id="bai_bai_toolkit_immersive_music_ambient_push_chat" type="checkbox" class="checkbox">
-                                                <span>贴顶时聊天阅读区自动让位（彻底不遮正文）</span>
+                                                <span>贴顶时自动下推酒馆顶栏与聊天阅读区（全屏隐藏顶栏自动适配）</span>
                                             </label>
                                             <div id="bai_bai_toolkit_immersive_music_ambient_side_pad_row"
                                                 class="flex-container alignItemCenter flexGap5"
