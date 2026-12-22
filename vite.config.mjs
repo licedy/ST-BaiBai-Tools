@@ -49,7 +49,6 @@ function createReleasePreviewPlugin() {
       const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
       const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifest.json'), 'utf8'));
       const distJsPath = path.join(__dirname, 'bundle/index.js');
-      const distCssPath = path.join(__dirname, 'bundle/index.css');
       const distReady = fs.existsSync(distJsPath);
 
       let changelogText = '暂无更新日志';
@@ -66,7 +65,6 @@ function createReleasePreviewPlugin() {
         .replaceAll('__PREVIEW_MANIFEST_JS__', escapeHtml(manifest.js || 'bundle/index.js'))
         .replaceAll('__PREVIEW_DIST_STATUS__', distReady ? '产物已就绪' : '待构建')
         .replaceAll('__PREVIEW_DIST_JS_SIZE__', escapeHtml(formatFileSize(distJsPath)))
-        .replaceAll('__PREVIEW_DIST_CSS_SIZE__', escapeHtml(formatFileSize(distCssPath)))
         .replaceAll('__PREVIEW_CHANGELOG__', escapeHtml(changelogText));
     },
   };
@@ -89,8 +87,6 @@ export default defineConfig(({ command, mode }) => {
 
     define: {
       __BBT_VERSION__: JSON.stringify(package_version),
-      // 内置柏宝砚(src/pen)沿用的版本常量,随柏宝箱版本走
-      __BBY_VERSION__: JSON.stringify(package_version),
       'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
       __VUE_OPTIONS_API__: 'true',
       __VUE_PROD_DEVTOOLS__: 'false',
@@ -120,17 +116,6 @@ export default defineConfig(({ command, mode }) => {
       },
     ],
 
-    resolve: {
-      alias: {
-        // 内置柏宝砚的源码根;刻意不用宽泛的 `@`,免得和柏宝箱其他模块混淆
-        '@pen': path.resolve(__dirname, 'src/pen'),
-      },
-    },
-
-    test: {
-      include: ['src/pen/**/*.test.ts'],
-    },
-
     build: {
       rollupOptions: {
         input: 'src/index.js',
@@ -140,9 +125,9 @@ export default defineConfig(({ command, mode }) => {
           chunkFileNames: '[name].[hash].chunk.js',
           assetFileNames: '[name].[ext]',
           globals,
-          // 全部打进单个 index.js:云端/高延迟环境下,一个大文件(gzip 后一次
-          // 请求)比十来个懒加载 chunk 的多次往返加载得更快;Vue/CodeMirror 等
-          // 动态 import 会被内联,import() 调用点原样保留、立即 resolve。
+          // 全部打进单个 index.js:云端/高延迟环境下,一个单文件(gzip 后一次
+          // 请求)比多个懒加载 chunk 的多次往返加载得更快;Vue 等动态 import 会
+          // 被内联,import() 调用点原样保留、立即 resolve。
           inlineDynamicImports: true,
         },
         external: id => id in globals,

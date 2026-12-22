@@ -1,7 +1,5 @@
 import { schedulePromptManagerTokenRefresh } from './tokenizer.js';
 
-const PRESET_PROMPT_CODEMIRROR_EDITOR_KEY = '__baiBaiToolkitPresetPromptCodeMirrorEditor';
-const PRESET_PROMPT_CODEMIRROR_EDITOR_STYLE_ID = 'bai_bai_toolkit_preset_prompt_codemirror_editor_style';
 const PRESET_BACKUP_PREVIEW_UI_STYLE_ID = 'bai_bai_toolkit_preset_backup_preview_ui_style';
 const PRESET_INTERFACE_COLLAPSE_STYLE_ID = 'bai_bai_toolkit_preset_interface_collapse_style';
 const PRESET_SCROLL_STYLE_ID = 'bai_bai_toolkit_preset_scroll_style';
@@ -130,16 +128,6 @@ const PRESET_BACKUP_PREVIEW_CLOSING_CLASS = 'bai-bai-preset-backup-closing';
 const PRESET_PROMPT_MANAGER_LIST_SELECTOR = '#completion_prompt_manager_list';
 const PRESET_VUE_GROUP_DROP_SURFACE_SELECTOR = `${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-group-body, ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-group-body-inner, ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-group-list`;
 const PRESET_PROMPT_MANAGER_SAVE_SELECTOR = '#completion_prompt_manager_popup_entry_form_save';
-const PRESET_PROMPT_MANAGER_RESET_SELECTOR = '#completion_prompt_manager_popup_entry_form_reset';
-const PRESET_PROMPT_MANAGER_CLOSE_SELECTOR = '#completion_prompt_manager_popup_entry_form_close, #completion_prompt_manager_popup_close_button';
-const PRESET_PROMPT_EDITOR_SOURCE_ID = 'completion_prompt_manager_popup_entry_form_prompt';
-const PRESET_PROMPT_EDITOR_SOURCE_SELECTOR = '#completion_prompt_manager_popup_entry_form_prompt';
-const PRESET_PROMPT_MAXIMIZED_SOURCE_SELECTOR = 'textarea.maximized_textarea[data-for="completion_prompt_manager_popup_entry_form_prompt"]';
-const PRESET_PROMPT_CODEMIRROR_EDITOR_ID = 'bai_bai_preset_prompt_codemirror_editor';
-const PRESET_PROMPT_CODEMIRROR_EDITOR_CLASS = 'bai-bai-toolkit-preset-prompt-codemirror-editor';
-const PRESET_PROMPT_SOURCE_HIDDEN_CLASS = 'bai-bai-toolkit-preset-prompt-source-hidden';
-const PRESET_PROMPT_CODEMIRROR_READONLY_CLASS = 'bai-bai-toolkit-preset-prompt-readonly';
-const PRESET_PROMPT_CODEMIRROR_MAXIMIZED_CLASS = 'bai-bai-toolkit-preset-prompt-maximized';
 const PRESET_DRAG_INTERACTIVE_SELECTOR = '.prompt_manager_prompt_controls, .bai-bai-preset-prompt-actions-hint, .bai-bai-preset-prompt-actions, .bai-bai-preset-prompt-action-button, [data-preset-prompt-action], .prompt-manager-detach-action, .prompt-manager-inspect-action, .prompt-manager-edit-action, .prompt-manager-toggle-action, .bai-bai-preset-group-actions, .bai-bai-preset-group-toggle, a, button, input, select, textarea, [contenteditable="true"]';
 const BAIBAOKU_TOKENIZER_BULK_COUNT_URL = '';
 const OPENAI_TOKENIZER_BULK_BRIDGE_KEY = '__baibaokuTokenizerBulkBridge';
@@ -307,22 +295,10 @@ export {
     PRESET_PENDING_CHANGES_LIFECYCLE_HANDLER_KEY,
     PRESET_PENDING_CHANGES_VISIBILITY_CHECK_DELAY_MS,
     PRESET_PENDING_CHANGES_VISIBILITY_FALLBACK_DELAY_MS,
-    PRESET_PROMPT_CODEMIRROR_EDITOR_CLASS,
-    PRESET_PROMPT_CODEMIRROR_EDITOR_ID,
-    PRESET_PROMPT_CODEMIRROR_EDITOR_KEY,
-    PRESET_PROMPT_CODEMIRROR_EDITOR_STYLE_ID,
-    PRESET_PROMPT_CODEMIRROR_MAXIMIZED_CLASS,
-    PRESET_PROMPT_CODEMIRROR_READONLY_CLASS,
     PRESET_PROMPT_DELETE_CHOICE_DELETE,
     PRESET_PROMPT_DELETE_CHOICE_DETACH,
-    PRESET_PROMPT_EDITOR_SOURCE_ID,
-    PRESET_PROMPT_EDITOR_SOURCE_SELECTOR,
-    PRESET_PROMPT_MANAGER_CLOSE_SELECTOR,
     PRESET_PROMPT_MANAGER_LIST_SELECTOR,
-    PRESET_PROMPT_MANAGER_RESET_SELECTOR,
     PRESET_PROMPT_MANAGER_SAVE_SELECTOR,
-    PRESET_PROMPT_MAXIMIZED_SOURCE_SELECTOR,
-    PRESET_PROMPT_SOURCE_HIDDEN_CLASS,
     PRESET_RENAME_SAVE_GATE_TIMEOUT_MS,
     PRESET_SAVE_HANDLER_KEY,
     PRESET_SAVE_URL,

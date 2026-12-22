@@ -1,5 +1,4 @@
 import { saveSettings } from '@sillytavern/script';
-import { applyPresetPromptCodeMirrorEditorOptimization } from './codeMirror.js';
 import { LINKED_PRESET_OPTIMIZATION_OPTIONS } from './constants.js';
 import { applyPresetDragOptimization, cancelPromptManagerCustomDragPending, finishPromptManagerCustomDrag } from './dragCustom.js';
 import { bindPresetEntryStatesSettings } from './entryStates.js';
@@ -12,8 +11,6 @@ import { applyPresetGrouping, rebuildPresetVuePromptListDraggable, refreshPreset
 let settings = {};
 let extensionState = {};
 let LOG_PREFIX = '[BaiBaiToolkit]';
-let loadCodeMirrorModules = null;
-let codeMirrorHistoryMaxLength = 12000;
 let savePresetOptimizationSettings = null;
 
 function configurePresetOptimizations(context = {}) {
@@ -21,8 +18,6 @@ function configurePresetOptimizations(context = {}) {
     delete settings.presetPromptGroups;
     extensionState = context.extensionState ?? extensionState;
     LOG_PREFIX = context.logPrefix ?? LOG_PREFIX;
-    loadCodeMirrorModules = context.loadCodeMirrorModules ?? loadCodeMirrorModules;
-    codeMirrorHistoryMaxLength = context.codeMirrorHistoryMaxLength ?? codeMirrorHistoryMaxLength;
     savePresetOptimizationSettings = context.saveSettings ?? savePresetOptimizationSettings;
 }
 
@@ -84,14 +79,6 @@ function bindPresetOptimizationSettings({ saveSettings } = {}) {
             refreshPresetVuePromptListControlsLayout();
         });
 
-    $('#bai_bai_toolkit_preset_prompt_codemirror_editor_enabled')
-        .prop('checked', settings.presetPromptCodeMirrorEditorEnabled)
-        .on('input', function () {
-            settings.presetPromptCodeMirrorEditorEnabled = Boolean($(this).prop('checked'));
-            persistSettings();
-            applyPresetPromptCodeMirrorEditorOptimization();
-        });
-
     $('#bai_bai_toolkit_preset_auto_save_after_prompt_edit_enabled')
         .prop('checked', settings.presetAutoSaveAfterPromptEditEnabled)
         .on('input', function () {
@@ -136,10 +123,8 @@ export {
     LOG_PREFIX,
     applyLinkedPresetOptimizationSettings,
     bindPresetOptimizationSettings,
-    codeMirrorHistoryMaxLength,
     configurePresetOptimizations,
     extensionState,
-    loadCodeMirrorModules,
     savePresetOptimizationSettings,
     settings,
     syncLinkedPresetOptimizationCheckboxes,

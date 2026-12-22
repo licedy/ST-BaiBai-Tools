@@ -2,6 +2,21 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.4.0] - 2026-12-22
+### 架构瘦身与彻底移除未使用模块
+- **彻底剥离「声临其境（Immersive Music）」**（已独立为单独插件）：
+  - 删除 `src/features/immersiveMusic*.js`（6 个模块）及 `scripts/test-immersive-music.mjs`，移除设置面板卡片与快速回复栏入口，并将全部 48 个旧配置键加入启动自动清理列表（`legacySettingsKeys`）。
+- **彻底移除 CodeMirror 6 编辑器与「切换美化优化」**：
+  - 删除 `src/features/descEditor.js`、`src/preset/codeMirror.js`、`src/features/customCss.js`、`src/features/theme.js`，移除角色描述 / 预设内容 / 自定义 CSS 的 CodeMirror 替换逻辑以及可能导致美化样式混叠的自定义 CSS Shadow Property / 切换美化优化拦截。
+  - 从 `package.json` 卸载全部 `@codemirror/*` 与 `@lezer/highlight` 依赖，保留酒馆原生 textarea 与美化切换行为。
+- **彻底移除新旧楼层管理器与内置柏宝砚**：
+  - 删除 `src/floorManager.js`、`src/floorDirectory.js`、`src/pen/`、`src/vendor/snapdom.*`、`tsconfig.json` 及 `bundle/index.css`，不再向魔法棒菜单注入楼层管理器入口；卸载 `jsonrepair`、`vitest`、`vue-tsc`、`typescript` 依赖。
+- **清理隐藏调试模块与历史冗余文件**：
+  - 删除隐藏性能追踪模块 `src/features/perfTrace.js` 及隐藏的 `perf_trace` HTML 块。
+  - 彻底删除根目录不再参与构建的旧版未编译文件（`index.js`、`presetOptimizations.js`、`chatOptimizations.js`、`settings.html`、`bootstrap.js`、`saveGenerateDisplay.js`、`worldInfoPageOptimization.js`、`vendor/`）及本地截图缓存 `public/assets/aistudio/`（并将 `public/` 加入 `.gitignore`）。
+  - 精简 `preview/index.html` 为轻量级柏宝箱构建与版本预览页，同步更新 `vite.config.mjs`、`DEV_RULES.md` 与 `README.md`。
+- **完整保留全部核心优化功能**：聊天渲染与触控优化、提示音、重试/黑名单/截断续写、预设分组/条目状态管理/快速开关保存、世界书原版优化与 Vue 新布局/查找替换、正则 Vue 分组管理器、头像懒加载与扩展面板分栏均 100% 完好保留。
+
 ## [1.3.12] - 2026-12-22
 ### 新增功能与视觉交互优化
 - **「律动电台（`radio`）」特效重构为连绵机箱 ARGB 流光灯带 + 二次点击切换「七彩 / 跟随当前美化单色」**：

@@ -1,6 +1,5 @@
 // 预设优化功能的公共出口(由原 presetOptimizations.js 拆分而来)
 export { applyPresetAutoBackup, setPresetAutoBackupBackendAvailable } from './autoBackup.js';
-export { applyPresetPromptCodeMirrorEditorOptimization } from './codeMirror.js';
 export { applyPresetDragOptimization, cancelPromptManagerCustomDragPending, finishPromptManagerCustomDrag } from './dragCustom.js';
 export { applyPresetEntryStates, bindPresetEntryStatesSettings, openEntryStatesModal } from './entryStates.js';
 export { applyPresetInterfaceCollapse } from './interfaceCollapse.js';

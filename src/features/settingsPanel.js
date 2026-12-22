@@ -1,25 +1,19 @@
 import * as chatOptimizations from '../chat/index.js';
 import * as presetOptimizations from '../preset/index.js';
-import { bindFloorManagerSettings } from '../floorManager.js';
 import settingsTemplateHtml from '../settings.html?raw';
 import * as worldInfoPageOptimization from '../worldinfo/index.js';
 import { renderExtensionTemplateAsync } from '@sillytavern/scripts/extensions';
 import { applyCharacterListAvatarLazyLoadOptimization, applyCharacterSearchInputOptimization } from './characterList.js';
 import { EXTENSION_VERSION, LOG_PREFIX } from './constants.js';
-import { applyCustomCssInputOptimization } from './customCss.js';
-import { applyDescriptionCodeMirrorEditorOptimization } from './descEditor.js';
 import { applyExtensionPanelSort, bindExtensionPanelSortSettings } from './extensionPanelSort.js';
 import { bindGenerateBlacklistRetrySettings } from './generateBlacklistRetry.js';
 import { bindGenerateRetrySettings } from './generateRetry.js';
 import { bindGenerateTruncationContinueSettings } from './generateTruncationContinue.js';
-import { applyImmersiveMusic, bindImmersiveMusicSettings } from './immersiveMusic.js';
 import { applyTranslateMessageUpdatedOptimization, patchAutoCompletePositioning, patchPowerUserResizeHandler, restoreAutoCompletePositioning, restorePowerUserResizeHandler } from './miscPatches.js';
-import { startPerformanceTrace, stopPerformanceTraceAndExport, updatePerformanceTraceControls } from './perfTrace.js';
 import { applyReasoningBinding, bindReasoningBindingSettings } from './reasoningBinding.js';
 import { applyRegexQuickOperationOptimization } from './regexQuickOps.js';
 import { isChatLossMitigationSupported } from './reloadGuard.js';
 import { MODULE_NAME, saveExtensionSettings, settings } from './state.js';
-import { installThemeSwitchPointerdownPrewarm } from './theme.js';
 
 const FEATURE_TAB_STYLE_ID = 'bai_bai_toolkit_feature_tab_style';
 
@@ -215,42 +209,6 @@ async function renderSettingsPanel() {
         .find('span')
         .text(chatLossMitigationSupported ? '缓解酒馆丢失聊天问题' : '缓解酒馆丢失聊天问题（1.16 及以上版本可用）');
 
-    $('#bai_bai_toolkit_description_codemirror_editor_enabled')
-        .prop('checked', settings.descriptionCodeMirrorEditorEnabled)
-        .on('input', function () {
-            settings.descriptionCodeMirrorEditorEnabled = Boolean($(this).prop('checked'));
-            saveExtensionSettings();
-            applyDescriptionCodeMirrorEditorOptimization();
-        });
-
-    $('#bai_bai_toolkit_custom_css_input_optimization_enabled')
-        .prop('checked', settings.customCssInputOptimizationEnabled)
-        .on('input', function () {
-            settings.customCssInputOptimizationEnabled = Boolean($(this).prop('checked'));
-
-            if (!settings.customCssInputOptimizationEnabled && settings.customCssShadowPropertyEnabled) {
-                settings.customCssShadowPropertyEnabled = false;
-                $('#bai_bai_toolkit_custom_css_shadow_property_enabled').prop('checked', false);
-            }
-
-            saveExtensionSettings();
-            applyCustomCssInputOptimization();
-        });
-
-    $('#bai_bai_toolkit_custom_css_shadow_property_enabled')
-        .prop('checked', settings.customCssShadowPropertyEnabled)
-        .on('input', function () {
-            settings.customCssShadowPropertyEnabled = Boolean($(this).prop('checked'));
-
-            if (settings.customCssShadowPropertyEnabled && !settings.customCssInputOptimizationEnabled) {
-                settings.customCssInputOptimizationEnabled = true;
-                $('#bai_bai_toolkit_custom_css_input_optimization_enabled').prop('checked', true);
-            }
-
-            saveExtensionSettings();
-            applyCustomCssInputOptimization();
-        });
-
     $('#bai_bai_toolkit_world_info_drawer_optimization_enabled')
         .prop('checked', settings.worldInfoDrawerOptimizationEnabled || settings.worldInfoPageOptimizationEnabled)
         .on('input', function () {
@@ -304,7 +262,6 @@ async function renderSettingsPanel() {
 
     chatOptimizations.bindChatOptimizationSettings({ saveSettings: saveExtensionSettings });
     bindGenerateRetrySettings({ saveSettings: saveExtensionSettings });
-    bindFloorManagerSettings();
     bindGenerateBlacklistRetrySettings({ saveSettings: saveExtensionSettings });
     bindGenerateTruncationContinueSettings({ saveSettings: saveExtensionSettings });
     bindReasoningBindingSettings({ saveSettings: saveExtensionSettings });
@@ -312,7 +269,6 @@ async function renderSettingsPanel() {
     if (settings.extensionPanelSortEnabled === true) {
         applyExtensionPanelSort();
     }
-    bindImmersiveMusicSettings({ saveSettings: saveExtensionSettings });
 
     $('#bai_bai_toolkit_translate_message_updated_optimization_enabled')
         .prop('checked', settings.translateMessageUpdatedOptimizationEnabled)
@@ -321,24 +277,6 @@ async function renderSettingsPanel() {
             saveExtensionSettings();
             applyTranslateMessageUpdatedOptimization();
         });
-
-    $('#bai_bai_toolkit_perf_trace_start')
-        .on('click', function () {
-            if ($(this).hasClass('disabled')) {
-                return;
-            }
-            startPerformanceTrace();
-        });
-
-    $('#bai_bai_toolkit_perf_trace_stop')
-        .on('click', function () {
-            if ($(this).hasClass('disabled')) {
-                return;
-            }
-            stopPerformanceTraceAndExport();
-        });
-
-    updatePerformanceTraceControls();
 
     presetOptimizations.bindPresetOptimizationSettings({ saveSettings: saveExtensionSettings });
 
@@ -370,8 +308,6 @@ function applyFeatureSettings() {
     worldInfoPageOptimization.applyWorldInfoListOptimization();
     applyCharacterSearchInputOptimization();
     applyCharacterListAvatarLazyLoadOptimization();
-    applyDescriptionCodeMirrorEditorOptimization();
-    applyCustomCssInputOptimization();
     presetOptimizations.applyPresetScrollOptimization();
     presetOptimizations.applyPresetInterfaceCollapse();
     presetOptimizations.applyPresetDragOptimization();
@@ -379,7 +315,6 @@ function applyFeatureSettings() {
     presetOptimizations.applyPresetAutoBackup();
     presetOptimizations.applyPresetSwitchOptimization();
     presetOptimizations.applyPresetToggleOptimization();
-    presetOptimizations.applyPresetPromptCodeMirrorEditorOptimization();
     presetOptimizations.applyPresetSaveOptimization();
     presetOptimizations.applyPresetEntryStates();
     applyRegexQuickOperationOptimization();
@@ -400,8 +335,6 @@ function applyFeatureSettings() {
     chatOptimizations.applyMessageCompletionSound();
     applyReasoningBinding();
     applyExtensionPanelSort();
-    applyImmersiveMusic();
-    installThemeSwitchPointerdownPrewarm();
 }
 
 export {

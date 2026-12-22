@@ -11,3 +11,4 @@ dist/*.map
 bundle/*.map
 .preview/
 docs/
+public/

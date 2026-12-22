@@ -2,7 +2,6 @@ import { t } from '@sillytavern/scripts/i18n';
 import { promptManager } from '@sillytavern/scripts/openai';
 import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
 import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
-import { schedulePresetPromptCodeMirrorEditorRefresh } from './codeMirror.js';
 import { PRESET_PROMPT_DELETE_CHOICE_DELETE, PRESET_PROMPT_DELETE_CHOICE_DETACH, PRESET_PROMPT_MANAGER_LIST_SELECTOR, refreshPromptManagerTokensDebounced } from './constants.js';
 import { preparePromptManagerCustomDragList } from './dragCustom.js';
 import { getCurrentPresetPromptFavorites, removeCurrentPresetPromptFavorite, setCurrentPresetPromptFavorites, toggleCurrentPresetPromptFavorite } from './favorites.js';
@@ -225,7 +224,6 @@ async function handlePresetPromptActionButtonClick(event, action = null) {
             markPresetPromptServiceSettingsSavePending();
             markOpenAiPresetSavePending();
         }
-        schedulePresetPromptCodeMirrorEditorRefresh(undefined, { forceFromSource: true });
     } catch (error) {
         console.debug(`${LOG_PREFIX} Failed to handle prompt manager list action`, error);
     } finally {
@@ -315,7 +313,6 @@ async function deleteCurrentPresetPromptEntry(promptId) {
     markPresetPromptServiceSettingsSavePending();
     markOpenAiPresetSavePending();
     refreshPresetPromptListAfterMutation();
-    schedulePresetPromptCodeMirrorEditorRefresh(undefined, { forceFromSource: true });
     refreshPromptManagerTokensDebounced();
     void flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false }).catch(error => {
         console.debug(`${LOG_PREFIX} Failed to save deleted preset prompt changes`, error);
@@ -417,7 +414,6 @@ async function deletePresetPromptEntriesBatch(promptIds, { skipGroupCleanup = fa
     markPresetPromptServiceSettingsSavePending();
     markOpenAiPresetSavePending();
     refreshPresetPromptListAfterMutation();
-    schedulePresetPromptCodeMirrorEditorRefresh(undefined, { forceFromSource: true });
     refreshPromptManagerTokensDebounced();
     void flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false }).catch(error => {
         console.debug(`${LOG_PREFIX} Failed to save batch-deleted preset prompt changes`, error);

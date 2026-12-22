@@ -6,8 +6,15 @@ import { power_user } from '@sillytavern/scripts/power-user';
 import { favsToHotswap, isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { debounce } from '@sillytavern/scripts/utils';
 import { LOG_PREFIX, TRANSLATE_MESSAGE_UPDATED_OPTIMIZATION_KEY } from './constants.js';
-import { getFunctionSource } from './perfTrace.js';
 import { extensionState, settings } from './state.js';
+
+function getFunctionSource(fn) {
+    try {
+        return Function.prototype.toString.call(fn).slice(0, 1600);
+    } catch {
+        return '';
+    }
+}
 
 function applyTranslateMessageUpdatedOptimization() {
     if (settings.translateMessageUpdatedOptimizationEnabled) {
