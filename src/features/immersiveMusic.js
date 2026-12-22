@@ -32,6 +32,7 @@ import {
     normalizeAmbientDensity,
     normalizeAmbientDockMode,
     normalizeAmbientFxMode,
+    normalizeAmbientRadioColor,
     normalizeAmbientStyle,
     normalizeApiBaseUrl,
     normalizeApiMode,
@@ -66,6 +67,9 @@ import { extensionState, saveExtensionSettings, settings } from './state.js';
 const IMMERSIVE_MUSIC_STATE_KEY = '__baiBaiToolkitImmersiveMusic';
 const DEFAULT_STORY_AUTO_COOLDOWN_SEC = 60;
 const STREAM_BGM_CHECK_THROTTLE_MS = 480;
+const QR_TOGGLE_STYLE_ID = 'bbt-immersive-music-qr-style';
+const QR_TOGGLE_WRAP_ID = 'bbt-im-qr-entry-wrap';
+const QR_TOGGLE_BTN_ID = 'bbt-im-qr-toggle-btn';
 
 function getImmersiveMusicState() {
     return extensionState[IMMERSIVE_MUSIC_STATE_KEY] ??= {
@@ -79,6 +83,11 @@ function getImmersiveMusicState() {
         lastStreamBgmCheckAt: 0,
         subApiPickingInFlight: false,
         sharedChannelListenerBound: false,
+        qrBarObserver: null,
+        qrObservedSendForm: null,
+        qrObservedBar: null,
+        qrReadyHookBound: false,
+        slashCommandRegistered: false,
         lastInjectedPrompt: '',
         refreshPanelUi: null,
     };
@@ -679,6 +688,7 @@ function ensurePlayerInstance() {
             },
             onAmbientSettingsChange: () => {
                 refreshPromptPreview();
+                getImmersiveMusicState().refreshPanelUi?.();
             },
             onRequestStorySearch: () => handleManualDrawerStorySearch(),
             onOpenImportPlaylist: () => {
@@ -692,10 +702,221 @@ function ensurePlayerInstance() {
     return state.player;
 }
 
+function ensureQrToggleStyle() {
+    if (typeof document === 'undefined' || document.getElementById(QR_TOGGLE_STYLE_ID)) {
+        return;
+    }
+    const style = document.createElement('style');
+    style.id = QR_TOGGLE_STYLE_ID;
+    style.textContent = `
+#${QR_TOGGLE_WRAP_ID} {
+    display: inline-flex;
+    align-items: center;
+}
+#${QR_TOGGLE_WRAP_ID}.is-fallback-bar {
+    display: flex;
+    width: 100%;
+    padding: 2px 4px 0;
+    box-sizing: border-box;
+}
+#${QR_TOGGLE_BTN_ID} {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: opacity 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+#${QR_TOGGLE_BTN_ID}:not(.is-im-on) {
+    opacity: 0.66;
+}
+#${QR_TOGGLE_BTN_ID}:not(.is-im-on):hover {
+    opacity: 0.92;
+}
+#${QR_TOGGLE_BTN_ID}.is-im-on {
+    opacity: 1;
+    border-color: var(--SmartThemeQuoteColor, rgba(135, 185, 255, 0.58));
+}
+#${QR_TOGGLE_BTN_ID}.is-im-on i {
+    color: var(--SmartThemeQuoteColor, inherit);
+}
+`;
+    document.head.appendChild(style);
+}
+
+function removeQrQuickToggleDom() {
+    if (typeof document === 'undefined') return;
+    const state = getImmersiveMusicState();
+    if (state.qrBarObserver) {
+        state.qrBarObserver.disconnect();
+        state.qrBarObserver = null;
+    }
+    state.qrObservedSendForm = null;
+    state.qrObservedBar = null;
+    document.getElementById(QR_TOGGLE_WRAP_ID)?.remove();
+    document.getElementById(QR_TOGGLE_STYLE_ID)?.remove();
+}
+
+function setImmersiveMusicEnabledState(nextEnabled, { showToast = true } = {}) {
+    const normalized = Boolean(nextEnabled);
+    if (Boolean(settings.immersiveMusicEnabled) === normalized) {
+        return normalized;
+    }
+    settings.immersiveMusicEnabled = normalized;
+    saveExtensionSettings();
+    if (typeof $ === 'function') {
+        $('#bai_bai_toolkit_immersive_music_enabled').prop('checked', normalized);
+    }
+    applyImmersiveMusic();
+    getImmersiveMusicState().refreshPanelUi?.();
+    if (showToast) {
+        globalThis.toastr?.info(
+            normalized ? '已开启声临其境' : '已关闭声临其境（悬浮条与注入已清除）',
+            '声临其境',
+            { timeOut: 1400 },
+        );
+    }
+    return normalized;
+}
+
+function updateQrToggleButtonVisual(btn) {
+    if (!btn) return;
+    const isOn = settings.immersiveMusicEnabled === true;
+    btn.classList.toggle('is-im-on', isOn);
+    btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+    btn.title = isOn
+        ? '声临其境：已开启（点击一键关闭）'
+        : '声临其境：已关闭（点击一键开启）';
+}
+
+function registerImmersiveMusicSlashCommand() {
+    const state = getImmersiveMusicState();
+    if (state.slashCommandRegistered) return;
+    try {
+        const ctx = getContext();
+        const parser = ctx?.SlashCommandParser;
+        const cmdCls = ctx?.SlashCommand;
+        if (parser && cmdCls && typeof parser.addCommandObject === 'function' && typeof cmdCls.fromProps === 'function') {
+            if (!parser.commands?.['immersive-music']) {
+                parser.addCommandObject(cmdCls.fromProps({
+                    name: 'immersive-music',
+                    aliases: ['声临其境'],
+                    helpString: '一键切换「声临其境（沉浸听歌）」开关（可选参数：on / off / toggle）',
+                    callback: (_namedArgs, unnamedArgs) => {
+                        const arg = String(unnamedArgs || '').trim().toLowerCase();
+                        if (arg === 'on' || arg === 'true' || arg === '1' || arg === '开' || arg === '开启') {
+                            setImmersiveMusicEnabledState(true);
+                        } else if (arg === 'off' || arg === 'false' || arg === '0' || arg === '关' || arg === '关闭') {
+                            setImmersiveMusicEnabledState(false);
+                        } else {
+                            setImmersiveMusicEnabledState(!(settings.immersiveMusicEnabled === true));
+                        }
+                        return '';
+                    },
+                }));
+            }
+            state.slashCommandRegistered = true;
+        }
+    } catch {
+        // 忽略斜杠命令注册异常
+    }
+}
+
+function syncImmersiveMusicQrQuickToggle() {
+    if (typeof document === 'undefined') return;
+    registerImmersiveMusicSlashCommand();
+
+    if (settings.immersiveMusicQrQuickToggle === false) {
+        removeQrQuickToggleDom();
+        return;
+    }
+
+    const sendForm = document.getElementById('send_form');
+    const qrBar = document.getElementById('qr--bar');
+    if (!sendForm && !qrBar) {
+        const state = getImmersiveMusicState();
+        if (!state.qrReadyHookBound && typeof jQuery === 'function') {
+            state.qrReadyHookBound = true;
+            jQuery(() => {
+                getImmersiveMusicState().qrReadyHookBound = false;
+                syncImmersiveMusicQrQuickToggle();
+            });
+        }
+        return;
+    }
+
+    ensureQrToggleStyle();
+    const hostContainer = qrBar || sendForm;
+    const isFallback = !qrBar;
+
+    let wrap = document.getElementById(QR_TOGGLE_WRAP_ID);
+    let btn = document.getElementById(QR_TOGGLE_BTN_ID);
+    if (!wrap || !btn) {
+        wrap?.remove();
+        wrap = document.createElement('div');
+        wrap.id = QR_TOGGLE_WRAP_ID;
+        wrap.className = 'qr--buttons';
+
+        btn = document.createElement('div');
+        btn.id = QR_TOGGLE_BTN_ID;
+        btn.className = 'qr--button menu_button interactable';
+        btn.setAttribute('role', 'button');
+        btn.tabIndex = 0;
+        btn.innerHTML = '<i class="fa-solid fa-headphones"></i><span>声临其境</span>';
+
+        const onTrigger = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setImmersiveMusicEnabledState(!(settings.immersiveMusicEnabled === true));
+        };
+        btn.addEventListener('click', onTrigger);
+        btn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                onTrigger(e);
+            }
+        });
+        wrap.appendChild(btn);
+    }
+
+    wrap.classList.toggle('is-fallback-bar', isFallback);
+    if (wrap.parentElement !== hostContainer) {
+        if (qrBar) {
+            qrBar.appendChild(wrap);
+        } else if (sendForm) {
+            sendForm.insertBefore(wrap, sendForm.firstChild);
+        }
+    }
+    updateQrToggleButtonVisual(btn);
+
+    const state = getImmersiveMusicState();
+    if (typeof MutationObserver !== 'undefined') {
+        if (!state.qrBarObserver) {
+            state.qrBarObserver = new MutationObserver(() => {
+                if (settings.immersiveMusicQrQuickToggle === false) return;
+                const curWrap = document.getElementById(QR_TOGGLE_WRAP_ID);
+                const curQrBar = document.getElementById('qr--bar');
+                if (!curWrap || (curQrBar && curWrap.parentElement !== curQrBar)) {
+                    syncImmersiveMusicQrQuickToggle();
+                }
+            });
+        }
+        if (sendForm && state.qrObservedSendForm !== sendForm) {
+            state.qrBarObserver.observe(sendForm, { childList: true });
+            state.qrObservedSendForm = sendForm;
+        }
+        if (qrBar && state.qrObservedBar !== qrBar) {
+            state.qrBarObserver.observe(qrBar, { childList: true });
+            state.qrObservedBar = qrBar;
+        }
+    }
+}
+
 /**
  * 启停总入口：
  * - 开启：挂载悬浮播放器、安装事件监听、按当前设置同步提示词；
- * - 关闭：彻底停止播放、销毁播放器 DOM/样式、卸载事件监听、清空提示词槽，零残留。
+ * - 关闭：彻底停止播放、销毁播放器 DOM/样式、卸载事件监听、清空提示词槽，零残留；
+ * - 同步维护快速回复栏（#qr--bar）中的「声临其境」一键开关按钮状态。
  */
 function applyImmersiveMusic() {
     const state = getImmersiveMusicState();
@@ -717,6 +938,7 @@ function applyImmersiveMusic() {
         state.lastSubApiContextKey = '';
         clearImmersiveMusicPrompt();
     }
+    syncImmersiveMusicQrQuickToggle();
 }
 
 async function openNeteaseQrLoginPopup(onLoggedIn) {
@@ -1117,6 +1339,7 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     settings.immersiveMusicAmbientOpacity = clampAmbientOpacity(settings.immersiveMusicAmbientOpacity);
     settings.immersiveMusicAmbientSidePad = clampAmbientSidePad(settings.immersiveMusicAmbientSidePad);
     settings.immersiveMusicAmbientFx = normalizeAmbientFxMode(settings.immersiveMusicAmbientFx);
+    settings.immersiveMusicAmbientRadioColor = normalizeAmbientRadioColor(settings.immersiveMusicAmbientRadioColor);
     settings.immersiveMusicAmbientDensity = normalizeAmbientDensity(settings.immersiveMusicAmbientDensity);
     settings.immersiveMusicImmersionLevel = normalizeImmersionLevel(settings.immersiveMusicImmersionLevel);
     settings.immersiveMusicLyricMode = normalizeLyricMode(settings.immersiveMusicLyricMode);
@@ -1133,6 +1356,7 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     settings.immersiveMusicQuality = normalizeQuality(settings.immersiveMusicQuality);
 
     const enabledEl = $('#bai_bai_toolkit_immersive_music_enabled');
+    const qrToggleEl = $('#bai_bai_toolkit_immersive_music_qr_toggle');
     const bodyPanel = $('#bai_bai_toolkit_immersive_music_options');
     const skinEl = $('#bai_bai_toolkit_immersive_music_skin_mode');
     const focusBtn = $('#bai_bai_toolkit_immersive_music_focus_player');
@@ -1140,6 +1364,8 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
     const ambientDockEl = $('#bai_bai_toolkit_immersive_music_ambient_dock');
     const ambientStyleEl = $('#bai_bai_toolkit_immersive_music_ambient_style');
     const ambientFxEl = $('#bai_bai_toolkit_immersive_music_ambient_fx');
+    const ambientRadioColorRow = $('#bai_bai_toolkit_immersive_music_ambient_radio_color_row');
+    const ambientRadioColorEl = $('#bai_bai_toolkit_immersive_music_ambient_radio_color');
     const ambientDensityEl = $('#bai_bai_toolkit_immersive_music_ambient_density');
     const ambientPushRow = $('#bai_bai_toolkit_immersive_music_ambient_push_row');
     const ambientPushChatEl = $('#bai_bai_toolkit_immersive_music_ambient_push_chat');
@@ -1238,12 +1464,19 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
 
         const skinMode = normalizeSkinMode(settings.immersiveMusicSkinMode);
         const ambDockMode = normalizeAmbientDockMode(settings.immersiveMusicAmbientDock);
+        const ambFxMode = normalizeAmbientFxMode(settings.immersiveMusicAmbientFx);
+        const ambRadioColor = normalizeAmbientRadioColor(settings.immersiveMusicAmbientRadioColor);
         const ambIsDocked = ambDockMode !== 'float';
         const ambOpacityPct = Math.round(clampAmbientOpacity(settings.immersiveMusicAmbientOpacity) * 100);
         const ambSidePadPx = clampAmbientSidePad(settings.immersiveMusicAmbientSidePad);
 
+        enabledEl.prop('checked', enabled);
+        if (qrToggleEl.length) {
+            qrToggleEl.prop('checked', settings.immersiveMusicQrQuickToggle !== false);
+        }
         bodyPanel.toggle(enabled);
         ambientBox.toggle(skinMode === 'ambient');
+        ambientRadioColorRow.toggle(ambFxMode === 'radio' || ambFxMode === 'auto');
         ambientPushRow.toggle(ambIsDocked);
         ambientSidePadRow.toggle(ambIsDocked);
         ambientOpacityRow.toggle(!ambIsDocked);
@@ -1264,7 +1497,10 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             ambientStyleEl.val(normalizeAmbientStyle(settings.immersiveMusicAmbientStyle));
         }
         if (ambientFxEl.length) {
-            ambientFxEl.val(normalizeAmbientFxMode(settings.immersiveMusicAmbientFx));
+            ambientFxEl.val(ambFxMode);
+        }
+        if (ambientRadioColorEl.length) {
+            ambientRadioColorEl.val(ambRadioColor);
         }
         if (ambientDensityEl.length) {
             ambientDensityEl.val(normalizeAmbientDensity(settings.immersiveMusicAmbientDensity));
@@ -1351,6 +1587,15 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
             renderPanelDynamic();
         });
 
+    qrToggleEl
+        .prop('checked', settings.immersiveMusicQrQuickToggle !== false)
+        .off('input.baiBaiToolkitImmersiveMusic')
+        .on('input.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicQrQuickToggle = Boolean($(this).prop('checked'));
+            persist();
+            syncImmersiveMusicQrQuickToggle();
+        });
+
     skinEl
         .val(normalizeSkinMode(settings.immersiveMusicSkinMode))
         .off('change.baiBaiToolkitImmersiveMusic')
@@ -1385,6 +1630,16 @@ function bindImmersiveMusicSettings({ saveSettings = saveExtensionSettings } = {
         .off('change.baiBaiToolkitImmersiveMusic')
         .on('change.baiBaiToolkitImmersiveMusic', function () {
             settings.immersiveMusicAmbientFx = normalizeAmbientFxMode($(this).val());
+            persist();
+            renderPanelDynamic();
+            getImmersiveMusicState().player?.render();
+        });
+
+    ambientRadioColorEl
+        .val(normalizeAmbientRadioColor(settings.immersiveMusicAmbientRadioColor))
+        .off('change.baiBaiToolkitImmersiveMusic')
+        .on('change.baiBaiToolkitImmersiveMusic', function () {
+            settings.immersiveMusicAmbientRadioColor = normalizeAmbientRadioColor($(this).val());
             persist();
             getImmersiveMusicState().player?.render();
         });

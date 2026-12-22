@@ -755,6 +755,12 @@
                                         <input id="bai_bai_toolkit_immersive_music_enabled" type="checkbox" class="checkbox">
                                         <span>启用声临其境（关闭即彻底清除播放器与注入）</span>
                                     </label>
+                                    <label class="checkbox_label" for="bai_bai_toolkit_immersive_music_qr_toggle"
+                                        style="align-items: center; font-size: 0.92em; opacity: 0.92;"
+                                        title="开启后在聊天输入框上方的快速回复栏（#qr--bar）显示「声临其境」快捷开关，无需展开扩展菜单即可一键关闭或开启声临其境（也可用斜杠命令 /声临其境）。">
+                                        <input id="bai_bai_toolkit_immersive_music_qr_toggle" type="checkbox" class="checkbox">
+                                        <span>在快速回复栏显示「声临其境」快捷开关入口</span>
+                                    </label>
                                     <div id="bai_bai_toolkit_immersive_music_options"
                                         class="flex-container flexFlowColumn"
                                         style="display: none; gap: 8px; padding-left: 8px; border-left: 2px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.35));">
@@ -810,7 +816,7 @@
                                                     <option value="rain">细雨微澜（含微水晕涟漪）</option>
                                                     <option value="petals">落花微尘</option>
                                                     <option value="fireflies">星尘萤火（颜色跟随当前美化）</option>
-                                                    <option value="radio">律动电台（彩光随节奏渐变流转）</option>
+                                                    <option value="radio">律动电台（连绵流光灯带 · 再点切七彩/单色）</option>
                                                     <option value="mist">纯白雾霭（纯粹白色轻雾弥漫）</option>
                                                     <option value="off">关闭微特效（纯极细顶边歌词条）</option>
                                                 </select>
@@ -819,6 +825,16 @@
                                                     <option value="rich">沉浸氛围</option>
                                                 </select>
                                             </div>
+                                            <label class="flex-container alignItemCenter flexGap5"
+                                                id="bai_bai_toolkit_immersive_music_ambient_radio_color_row"
+                                                for="bai_bai_toolkit_immersive_music_ambient_radio_color"
+                                                title="律动电台采用机箱 ARGB 连绵流光灯带；在微条右上角速调面板中已启用「电台」时再点一下「电台」，也可直接切换七彩与跟随当前美化单色。">
+                                                <span style="min-width: 72px; font-size: 0.92em;">电台灯色</span>
+                                                <select id="bai_bai_toolkit_immersive_music_ambient_radio_color" class="text_pole" style="flex: 1;">
+                                                    <option value="rgb">七彩幻彩流光（机箱 ARGB 连绵渐变）</option>
+                                                    <option value="theme">跟随当前美化单色（同色系流光呼吸）</option>
+                                                </select>
+                                            </label>
                                             <label class="checkbox_label"
                                                 id="bai_bai_toolkit_immersive_music_ambient_push_row"
                                                 for="bai_bai_toolkit_immersive_music_ambient_push_chat"

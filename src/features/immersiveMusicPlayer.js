@@ -10,6 +10,7 @@
 import {
     IMMERSIVE_MUSIC_AMBIENT_DOCK_META,
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
+    IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META,
     IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_LEVEL_META,
     IMMERSIVE_MUSIC_LYRIC_TRANS_META,
@@ -32,6 +33,7 @@ import {
     normalizeAmbientDockMode,
     normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
+    normalizeAmbientRadioColor,
     normalizeAmbientStyle,
     normalizeImmersionLevel,
     normalizeLyricMode,
@@ -1433,6 +1435,8 @@ function createImmersiveMusicPlayer({
     let ambientIsLightHost = false;
     let ambientThemeFireflyRgbs = ['194, 186, 174', '226, 224, 219'];
     let ambientThemeFireflyCoreRgb = '255, 255, 255';
+    let ambientThemeAccentRgbArr = [194, 186, 174];
+    let ambientThemeCoreRgbArr = [255, 255, 255];
     let radioLyricPulse = 0;
     let ambientThemeObserver = null;
     let ambientTopBarResizeObserver = null;
@@ -3129,14 +3133,17 @@ function createImmersiveMusicPlayer({
         const { hostTopBar } = docked ? computeAmbientDockTopPx() : { hostTopBar: detectHostTopBar() };
         const palette = sampleHostThemePalette(hostTopBar);
         ambientIsLightHost = palette.isLight;
+        ambientThemeAccentRgbArr = palette.accentRgb.slice(0, 3);
         ambientThemeFireflyRgbs = [
             palette.accentRgb.join(', '),
             (palette.accentAltRgb || palette.inkRgb).join(', '),
         ];
-        ambientThemeFireflyCoreRgb = shiftRgbTone(
+        const coreTone = shiftRgbTone(
             palette.accentRgb,
             palette.isLight ? -24 : 46,
-        ).join(', ');
+        );
+        ambientThemeCoreRgbArr = coreTone.slice(0, 3);
+        ambientThemeFireflyCoreRgb = coreTone.join(', ');
 
         const opacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
         const sidePad = clampAmbientSidePad(s.immersiveMusicAmbientSidePad);
@@ -3192,7 +3199,7 @@ function createImmersiveMusicPlayer({
         if (fxName === 'snow') return Math.round(14 * mult);
         if (fxName === 'petals') return Math.round(11 * mult);
         if (fxName === 'fireflies') return Math.round(12 * mult);
-        if (fxName === 'radio') return density === 'rich' ? 22 : 16;
+        if (fxName === 'radio') return 1;
         return 0;
     }
 
@@ -3388,74 +3395,102 @@ function createImmersiveMusicPlayer({
                 ctx.fill();
             }
         } else if (ambientActiveFx === 'radio') {
-            // 律动电台：彩光光谱随歌曲节奏包络与换句瞬态脉冲平滑流转起伏
+            // 律动电台：机箱 ARGB 连绵流光导光条（无缝全宽流淌，无竖条断层；支持七彩流光 / 跟随当前美化单色）
             radioLyricPulse *= 0.89;
             const songSec = (Number.isFinite(audio.currentTime) && audio.currentTime > 0)
                 ? audio.currentTime
                 : (now * 0.001);
             const bpm = estimateRadioTempoBpm();
             const beatOmega = songSec * (bpm / 60) * Math.PI * 2;
-            const bassKick = Math.pow(0.5 + 0.5 * Math.sin(beatOmega), 2.1);
-            const midPulse = Math.pow(0.5 + 0.5 * Math.sin(beatOmega * 2 + 1.15), 1.8);
-            const globalBeat = Math.min(1, 0.28 + bassKick * 0.44 + midPulse * 0.2 + radioLyricPulse * 0.34);
+            const bassKick = Math.pow(0.5 + 0.5 * Math.sin(beatOmega), 2.0);
+            const midPulse = Math.pow(0.5 + 0.5 * Math.sin(beatOmega * 2 + 1.15), 1.7);
+            const globalBeat = Math.min(1, 0.3 + bassKick * 0.42 + midPulse * 0.18 + radioLyricPulse * 0.32);
 
-            const isRich = normalizeAmbientDensity(getSettings()?.immersiveMusicAmbientDensity) === 'rich';
-            const alphaScale = (isRich ? 1.24 : 0.92) * (ambientIsLightHost ? 0.9 : 1);
-            const lightLevel = ambientIsLightHost ? 0.56 : 0.66;
-            const baseHue = (songSec * 28) % 360;
+            const sCur = getSettings();
+            const isRich = normalizeAmbientDensity(sCur?.immersiveMusicAmbientDensity) === 'rich';
+            const radioColorMode = normalizeAmbientRadioColor(sCur?.immersiveMusicAmbientRadioColor);
+            const alphaScale = (isRich ? 1.24 : 0.96) * (ambientIsLightHost ? 0.92 : 1);
+            const lightBase = ambientIsLightHost ? 0.53 : 0.61;
+            const [ar, ag, ab] = ambientThemeAccentRgbArr;
+            const [cr, cg, cb] = ambientThemeCoreRgbArr;
 
-            // 1) 顶边柔和流转的 3 团多彩电台氛围极光云（随节拍呼吸舒展）
-            for (let c = 0; c < 3; c += 1) {
-                const drift = Math.sin(songSec * (0.55 + c * 0.17) + c * 2.1) * 0.13;
-                const cx = cw * (0.2 + c * 0.3 + drift);
-                const radiusX = cw * (0.28 + globalBeat * 0.12);
-                const radiusY = ch * (0.62 + globalBeat * 0.36);
-                const cloudRgb = hslToRgbComma(baseHue + c * 112, 0.86, lightLevel);
-                const cloudAlpha = Math.min(0.52, (0.16 + globalBeat * 0.2) * alphaScale);
+            const sampleStripStop = (u) => {
+                const wave = 0.5 + 0.5 * (
+                    Math.sin(u * Math.PI * 2.2 - songSec * 2.35 + Math.sin(beatOmega * 0.5) * 0.45) * 0.68
+                    + Math.sin(u * Math.PI * 4.4 + songSec * 1.45) * 0.32
+                );
+                if (radioColorMode === 'theme') {
+                    const mix = Math.pow(wave, 1.35) * (0.55 + globalBeat * 0.35);
+                    const r = Math.round(ar + (cr - ar) * mix);
+                    const g = Math.round(ag + (cg - ag) * mix);
+                    const b = Math.round(ab + (cb - ab) * mix);
+                    return {
+                        rgb: `${r}, ${g}, ${b}`,
+                        intensity: 0.44 + wave * 0.56,
+                    };
+                }
+                const hue = (songSec * 52 - u * 265 + Math.sin(u * Math.PI * 2 + songSec * 1.3) * 20) % 360;
+                const light = Math.min(0.76, lightBase + wave * 0.08 + globalBeat * 0.04);
+                return {
+                    rgb: hslToRgbComma(hue, 0.92, light),
+                    intensity: 0.72 + wave * 0.28,
+                };
+            };
 
+            const stopCount = 12;
+            const glowH = Math.max(14, ch * (0.58 + globalBeat * 0.4));
+            const sheetBaseAlpha = (0.34 + globalBeat * 0.26) * alphaScale;
+
+            // 1) 全宽无缝连绵流光渐变幕 + 宽幅漫游波腹 + 垂直柔和羽化遮罩
+            ctx.save();
+            const hGrad = ctx.createLinearGradient(0, 0, cw, 0);
+            const coreGrad = ctx.createLinearGradient(0, 0, cw, 0);
+            for (let i = 0; i <= stopCount; i += 1) {
+                const u = i / stopCount;
+                const { rgb, intensity } = sampleStripStop(u);
+                const aSheet = Math.min(0.78, sheetBaseAlpha * intensity);
+                const aCore = Math.min(0.96, (0.56 + globalBeat * 0.34) * alphaScale * (0.64 + intensity * 0.36));
+                hGrad.addColorStop(u, `rgba(${rgb}, ${aSheet})`);
+                coreGrad.addColorStop(u, `rgba(${rgb}, ${aCore})`);
+            }
+            ctx.fillStyle = hGrad;
+            ctx.fillRect(0, 0, cw, glowH);
+
+            for (let c = 0; c < 2; c += 1) {
+                const uCenter = 0.26 + c * 0.48 + Math.sin(songSec * (0.62 + c * 0.21) + c * 2.2) * 0.2;
+                const cx = cw * uCenter;
+                const radiusX = cw * (0.34 + globalBeat * 0.12);
+                const radiusY = glowH * 0.95;
+                const { rgb } = sampleStripStop(Math.max(0, Math.min(1, uCenter)));
+                const bloomAlpha = Math.min(0.42, (0.14 + globalBeat * 0.18) * alphaScale);
                 ctx.save();
                 ctx.translate(cx, 0);
-                ctx.scale(1, Math.max(0.18, radiusY / Math.max(12, radiusX)));
-                const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusX);
-                cg.addColorStop(0, `rgba(${cloudRgb}, ${cloudAlpha})`);
-                cg.addColorStop(0.55, `rgba(${cloudRgb}, ${cloudAlpha * 0.42})`);
-                cg.addColorStop(1, `rgba(${cloudRgb}, 0)`);
-                ctx.fillStyle = cg;
+                ctx.scale(1, Math.max(0.14, radiusY / Math.max(16, radiusX)));
+                const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusX);
+                rg.addColorStop(0, `rgba(${rgb}, ${bloomAlpha})`);
+                rg.addColorStop(0.55, `rgba(${rgb}, ${bloomAlpha * 0.4})`);
+                rg.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.fillStyle = rg;
                 ctx.beginPath();
                 ctx.arc(0, 0, radiusX, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.restore();
             }
 
-            // 2) 顶缘细腻的电台彩光频谱律动光柱（平滑跟拍起伏并向下渐隐融化）
-            const bandCount = ambientParticles.length;
-            const bandSlotW = cw / Math.max(1, bandCount);
-            const barW = Math.max(4, bandSlotW * 0.68);
-            for (let i = 0; i < bandCount; i += 1) {
-                const p = ambientParticles[i];
-                const ratio = i / Math.max(1, bandCount - 1);
-                const centerWeight = 1 - Math.abs(ratio - 0.5) * 0.42;
-                const waveA = 0.5 + 0.5 * Math.sin(beatOmega * (p.freqMult || 1) + p.phase);
-                const waveB = 0.5 + 0.5 * Math.sin(beatOmega * 0.5 - i * 0.55 + p.phase * 0.6);
-                const targetEnergy = Math.min(
-                    1,
-                    (0.18 + waveA * 0.46 + waveB * 0.22 + bassKick * 0.2 + radioLyricPulse * 0.26) * centerWeight,
-                );
-                p.energy = (p.energy ?? 0.3) * 0.64 + targetEnergy * 0.36;
+            ctx.globalCompositeOperation = 'destination-in';
+            const vMask = ctx.createLinearGradient(0, 0, 0, glowH);
+            vMask.addColorStop(0, 'rgba(0, 0, 0, 1)');
+            vMask.addColorStop(0.36, 'rgba(0, 0, 0, 0.64)');
+            vMask.addColorStop(0.74, 'rgba(0, 0, 0, 0.18)');
+            vMask.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = vMask;
+            ctx.fillRect(0, 0, cw, glowH + 2);
+            ctx.restore();
 
-                const bandH = Math.max(4, ch * (0.16 + p.energy * 0.78));
-                const bx = i * bandSlotW + (bandSlotW - barW) * 0.5;
-                const bandHue = baseHue + ratio * 165 + (p.hueOffset || 0);
-                const bandRgb = hslToRgbComma(bandHue, 0.88, lightLevel);
-                const bandAlpha = Math.min(0.66, (0.18 + p.energy * 0.36) * alphaScale);
-
-                const bg = ctx.createLinearGradient(bx, 0, bx, bandH);
-                bg.addColorStop(0, `rgba(${bandRgb}, ${bandAlpha})`);
-                bg.addColorStop(0.55, `rgba(${bandRgb}, ${bandAlpha * 0.38})`);
-                bg.addColorStop(1, `rgba(${bandRgb}, 0)`);
-                ctx.fillStyle = bg;
-                ctx.fillRect(bx, 0, barW, bandH);
-            }
+            // 2) 紧贴微条底沿的 ~2px 机箱 ARGB 高亮导光芯线
+            const coreH = isRich ? 2.4 : 1.9;
+            ctx.fillStyle = coreGrad;
+            ctx.fillRect(0, 0, cw, coreH);
         }
     }
 
@@ -4684,6 +4719,7 @@ function createImmersiveMusicPlayer({
             const ambDock = normalizeAmbientDockMode(s.immersiveMusicAmbientDock);
             const isDocked = ambDock !== 'float';
             const ambFxSetting = normalizeAmbientFxMode(s.immersiveMusicAmbientFx);
+            const ambRadioColor = normalizeAmbientRadioColor(s.immersiveMusicAmbientRadioColor);
             const ambDensity = normalizeAmbientDensity(s.immersiveMusicAmbientDensity);
             const ambOpacity = clampAmbientOpacity(s.immersiveMusicAmbientOpacity);
             const ambSidePad = clampAmbientSidePad(s.immersiveMusicAmbientSidePad);
@@ -5086,17 +5122,37 @@ function createImmersiveMusicPlayer({
                 midControlWrap.append(opRow);
             }
 
-            // 4) 8 档情景微特效快切
+            // 4) 8 档情景微特效快切（已启用「电台」时再点一下切换七彩 / 跟随当前美化单色）
             const fxGrid = document.createElement('div');
             fxGrid.className = 'bbt-im-amb-pop-grid4';
             for (const fxKey of ['auto', 'snow', 'rain', 'petals', 'fireflies', 'radio', 'mist', 'off']) {
                 const chip = document.createElement('button');
                 chip.type = 'button';
-                chip.className = `bbt-im-amb-pop-chip${ambFxSetting === fxKey ? ' is-active' : ''}`;
-                chip.textContent = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].shortLabel;
-                chip.title = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].label;
+                const isCurrentFx = ambFxSetting === fxKey;
+                chip.className = `bbt-im-amb-pop-chip${isCurrentFx ? ' is-active' : ''}`;
+                if (fxKey === 'radio') {
+                    chip.textContent = isCurrentFx
+                        ? IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META[ambRadioColor].shortLabel
+                        : IMMERSIVE_MUSIC_AMBIENT_FX_META.radio.shortLabel;
+                    chip.title = isCurrentFx
+                        ? `当前：${IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META[ambRadioColor].label}（再点一下切换七彩 / 跟随当前美化单色）`
+                        : IMMERSIVE_MUSIC_AMBIENT_FX_META.radio.label;
+                } else {
+                    chip.textContent = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].shortLabel;
+                    chip.title = IMMERSIVE_MUSIC_AMBIENT_FX_META[fxKey].label;
+                }
                 chip.addEventListener('click', () => {
-                    s.immersiveMusicAmbientFx = fxKey;
+                    if (fxKey === 'radio' && ambFxSetting === 'radio') {
+                        const nextColor = ambRadioColor === 'rgb' ? 'theme' : 'rgb';
+                        s.immersiveMusicAmbientRadioColor = nextColor;
+                        globalThis.toastr?.info(
+                            nextColor === 'theme' ? '电台灯带已切为：跟随当前美化单色' : '电台灯带已切为：七彩幻彩流光',
+                            '声临其境',
+                            { timeOut: 1400 },
+                        );
+                    } else {
+                        s.immersiveMusicAmbientFx = fxKey;
+                    }
                     saveSettings?.();
                     onAmbientSettingsChange?.();
                     render();

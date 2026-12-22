@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META,
     buildImmersiveMusicPrompt,
     buildSubApiSongPickerMessages,
     clampAmbientDrawerHeight,
@@ -27,6 +28,7 @@ import {
     normalizeAmbientDockMode,
     normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
+    normalizeAmbientRadioColor,
     normalizeAmbientStyle,
     normalizeApiMode,
     normalizeLyricTransMode,
@@ -669,6 +671,15 @@ test('Quick copy formatters, bilingual display modes, prompt injection, and layo
     assert.equal(clampAmbientDrawerHeight(undefined), 196);
     assert.equal(clampAmbientDrawerHeight(40), 96);
     assert.equal(clampAmbientDrawerHeight(900), 500);
+
+    // Radio continuous ARGB color mode normalizer & metadata
+    assert.equal(normalizeAmbientRadioColor(''), 'rgb');
+    assert.equal(normalizeAmbientRadioColor('rgb'), 'rgb');
+    assert.equal(normalizeAmbientRadioColor('theme'), 'theme');
+    assert.equal(normalizeAmbientRadioColor('mono'), 'theme');
+    assert.equal(normalizeAmbientRadioColor('invalid'), 'rgb');
+    assert.equal(IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META.rgb.shortLabel, '电台·彩');
+    assert.equal(IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META.theme.shortLabel, '电台·单');
 });
 
 

@@ -13,6 +13,7 @@ const IMMERSIVE_MUSIC_SKIN_MODES = new Set(['pill', 'vinyl', 'lyrics', 'ambient'
 const IMMERSIVE_MUSIC_AMBIENT_STYLES = new Set(['vision', 'editorial', 'acoustic', 'aura']);
 const IMMERSIVE_MUSIC_AMBIENT_DOCK_MODES = new Set(['dock_auto', 'float']);
 const IMMERSIVE_MUSIC_AMBIENT_FX_MODES = new Set(['auto', 'off', 'snow', 'rain', 'petals', 'fireflies', 'radio', 'mist']);
+const IMMERSIVE_MUSIC_AMBIENT_RADIO_COLORS = new Set(['rgb', 'theme']);
 const IMMERSIVE_MUSIC_AMBIENT_DENSITIES = new Set(['subtle', 'rich']);
 const IMMERSIVE_MUSIC_PLAY_MODES = new Set(['list', 'single', 'shuffle']);
 const IMMERSIVE_MUSIC_API_MODES = new Set(['builtin', 'netease', 'meting', 'local']);
@@ -50,9 +51,14 @@ const IMMERSIVE_MUSIC_AMBIENT_FX_META = {
     rain: { label: '细雨微澜', shortLabel: '细雨' },
     petals: { label: '落花微尘', shortLabel: '落花' },
     fireflies: { label: '星尘萤火（跟随美化）', shortLabel: '萤火' },
-    radio: { label: '律动电台（彩光随节奏流转）', shortLabel: '电台' },
+    radio: { label: '律动电台（连绵流光灯带 · 再点一下切换七彩/美化单色）', shortLabel: '电台' },
     mist: { label: '纯白雾霭', shortLabel: '雾霭' },
     off: { label: '关闭特效', shortLabel: '无' },
+};
+
+const IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META = {
+    rgb: { label: '七彩幻彩流光（机箱 ARGB 灯带）', shortLabel: '电台·彩' },
+    theme: { label: '跟随当前美化单色流光', shortLabel: '电台·单' },
 };
 
 const IMMERSIVE_MUSIC_LEVEL_META = {
@@ -369,6 +375,12 @@ function normalizeAmbientFxMode(fx) {
     const val = String(fx || 'auto').trim().toLowerCase();
     if (val === 'embers') return 'radio';
     return IMMERSIVE_MUSIC_AMBIENT_FX_MODES.has(val) ? val : 'auto';
+}
+
+function normalizeAmbientRadioColor(color) {
+    const val = String(color || 'rgb').trim().toLowerCase();
+    if (val === 'mono') return 'theme';
+    return IMMERSIVE_MUSIC_AMBIENT_RADIO_COLORS.has(val) ? val : 'rgb';
 }
 
 function normalizeAmbientDensity(density) {
@@ -1978,6 +1990,8 @@ export {
     IMMERSIVE_MUSIC_AMBIENT_DRAWER_TABS,
     IMMERSIVE_MUSIC_AMBIENT_FX_META,
     IMMERSIVE_MUSIC_AMBIENT_FX_MODES,
+    IMMERSIVE_MUSIC_AMBIENT_RADIO_COLORS,
+    IMMERSIVE_MUSIC_AMBIENT_RADIO_COLOR_META,
     IMMERSIVE_MUSIC_AMBIENT_STYLES,
     IMMERSIVE_MUSIC_AMBIENT_STYLE_META,
     IMMERSIVE_MUSIC_API_MODES,
@@ -2023,6 +2037,7 @@ export {
     normalizeAmbientDockMode,
     normalizeAmbientDrawerTab,
     normalizeAmbientFxMode,
+    normalizeAmbientRadioColor,
     normalizeAmbientStyle,
     normalizeApiBaseUrl,
     normalizeApiMode,
