@@ -12,16 +12,26 @@ import {
     STATUS_BAR_RENDER_GUARD_AUTO_RECOVER_DELAYS,
     STATUS_BAR_RENDER_GUARD_MAX_NATIVE_RETRIES,
     STATUS_BAR_RENDER_GUARD_MAX_OPEN_HIDDEN_IFRAMES,
+    STATUS_BAR_RENDER_GUARD_POST_GENERATION_GRACE_MS,
     STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS,
     STATUS_BAR_RENDER_GUARD_PRE_PROBING_CLASS,
+    STATUS_BAR_RENDER_GUARD_RECENT_GENERATION_NO_EMIT_MS,
     STATUS_BAR_RENDER_GUARD_RESIZE_MSG_TYPE,
     STATUS_BAR_RENDER_GUARD_SHELL_CLASS,
     STATUS_BAR_RENDER_GUARD_STATE_KEY,
+    STATUS_BAR_RENDER_GUARD_STREAM_ACTIVITY_WINDOW_MS,
     STATUS_BAR_RENDER_GUARD_STYLE_ID,
     STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS,
     STREAMING_REGEX_DEFER_REPLACE_MARKER,
 } from './constants.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
+import {
+    isRenderedGraphicDescriptor,
+    normalizeMessageId,
+    resolveGenerationLockState,
+    shouldAllowNativeRenderEmit,
+    shouldSkipMessageForGeneration,
+} from './statusBarRenderGuardCore.js';
 import { isWelcomePageDisplayed } from './welcomeRecent.js';
 
 const ALLOWED_FRONTEND_CODE_LANGS = new Set([
@@ -144,6 +154,11 @@ function getGuardState() {
         stagedTimers: new Set(),
         retryMap: new Map(),
         emittingInternalEvent: false,
+        generationActive: false,
+        activeGenerationMesId: null,
+        lastStreamActivityAt: 0,
+        lastGenerationEndedAt: 0,
+        recentlyGeneratedMesId: null,
         frameSeq: 0,
         iframesById: new Map(),
         openHiddenRenderedShells: [],
@@ -197,36 +212,99 @@ function installStatusBarRenderGuard() {
 
         const handleChatLifecycle = () => {
             state.retryMap.clear();
+            state.generationActive = false;
+            state.activeGenerationMesId = null;
+            state.lastStreamActivityAt = 0;
+            state.lastGenerationEndedAt = 0;
+            state.recentlyGeneratedMesId = null;
             pruneDisconnectedIframes(state);
             pruneDisconnectedOpenHiddenShells(state);
             ensureChatMutationObserver(state);
-            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 80 });
+            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 220 });
         };
 
-        const handleMessageLifecycle = () => {
+        const handleGenerationStarted = () => {
+            state.generationActive = true;
+            state.lastStreamActivityAt = Date.now();
+            const processor = getActiveStreamingProcessor();
+            state.activeGenerationMesId = normalizeMessageId(processor?.messageId);
+            clearTimeout(state.scanTimer);
+            state.scanTimer = null;
+            clearStagedRecoveryTimers();
+        };
+
+        const handleStreamTokenReceived = () => {
+            state.generationActive = true;
+            state.lastStreamActivityAt = Date.now();
+            const processor = getActiveStreamingProcessor();
+            const activeMesId = normalizeMessageId(processor?.messageId);
+            if (activeMesId !== null) {
+                state.activeGenerationMesId = activeMesId;
+            }
+            clearStagedRecoveryTimers();
+        };
+
+        const handleGenerationEnded = () => {
+            const processor = getActiveStreamingProcessor();
+            const latestMesId = getLatestChatMessageId();
+            const endedMesId = normalizeMessageId(processor?.messageId)
+                ?? normalizeMessageId(state.activeGenerationMesId)
+                ?? latestMesId;
+
+            state.generationActive = false;
+            state.activeGenerationMesId = null;
+            state.lastStreamActivityAt = 0;
+            state.lastGenerationEndedAt = Date.now();
+            state.recentlyGeneratedMesId = endedMesId;
+
+            // 生成刚结束时让出充足缓冲窗口给酒馆助手与其他前端/图表插件完成原生渲染，避免抢跑与双份
+            scheduleGuardScan({
+                stagedRecovery: isAutoRecoverEnabled(),
+                delay: STATUS_BAR_RENDER_GUARD_POST_GENERATION_GRACE_MS,
+            });
+        };
+
+        const handleMessageLifecycle = (mesId) => {
             if (state.emittingInternalEvent) {
                 return;
             }
-            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 100 });
+            const lock = getGenerationLock(state);
+            if (lock.locked) {
+                return;
+            }
+            const normalizedMesId = normalizeMessageId(mesId);
+            const now = Date.now();
+            const inGrace = state.lastGenerationEndedAt > 0
+                && now - state.lastGenerationEndedAt < STATUS_BAR_RENDER_GUARD_POST_GENERATION_GRACE_MS;
+            const isRecent = inGrace && (
+                normalizedMesId === null
+                || normalizedMesId === state.recentlyGeneratedMesId
+                || normalizedMesId === getLatestChatMessageId()
+            );
+            scheduleGuardScan({
+                stagedRecovery: isAutoRecoverEnabled(),
+                delay: isRecent ? STATUS_BAR_RENDER_GUARD_POST_GENERATION_GRACE_MS : 260,
+            });
         };
 
         register(eventTypes.APP_READY, handleChatLifecycle);
         register(eventTypes.CHAT_CHANGED, handleChatLifecycle);
         register(eventTypes.CHAT_LOADED, handleChatLifecycle);
         register(eventTypes.MORE_MESSAGES_LOADED, () => {
-            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 100 });
+            if (getGenerationLock(state).locked) {
+                return;
+            }
+            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 240 });
         });
+        register(eventTypes.GENERATION_STARTED, handleGenerationStarted);
+        register(eventTypes.STREAM_TOKEN_RECEIVED, handleStreamTokenReceived);
         register(eventTypes.CHARACTER_MESSAGE_RENDERED, handleMessageLifecycle);
         register(eventTypes.USER_MESSAGE_RENDERED, handleMessageLifecycle);
         register(eventTypes.MESSAGE_UPDATED, handleMessageLifecycle);
         register(eventTypes.MESSAGE_EDITED, handleMessageLifecycle);
         register(eventTypes.MESSAGE_SWIPED, handleMessageLifecycle);
-        register(eventTypes.GENERATION_ENDED, () => {
-            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 150 });
-        });
-        register(eventTypes.GENERATION_STOPPED, () => {
-            scheduleGuardScan({ stagedRecovery: isAutoRecoverEnabled(), delay: 150 });
-        });
+        register(eventTypes.GENERATION_ENDED, handleGenerationEnded);
+        register(eventTypes.GENERATION_STOPPED, handleGenerationEnded);
     }
 
     state.installed = true;
@@ -259,6 +337,11 @@ function teardownStatusBarRenderGuard() {
     state.retryMap.clear();
     state.iframesById.clear();
     state.openHiddenRenderedShells = [];
+    state.generationActive = false;
+    state.activeGenerationMesId = null;
+    state.lastStreamActivityAt = 0;
+    state.lastGenerationEndedAt = 0;
+    state.recentlyGeneratedMesId = null;
 
     document.getElementById(STATUS_BAR_RENDER_GUARD_STYLE_ID)?.remove();
 }
@@ -486,6 +569,7 @@ function ensureChatMutationObserver(state) {
 
         let relevant = false;
         let sawUnhiddenChange = false;
+        const generationLocked = getGenerationLock(state).locked;
 
         for (const mutation of mutations) {
             if (isMutationOwnedByGuard(mutation)) {
@@ -497,6 +581,11 @@ function ensureChatMutationObserver(state) {
                 if (mutation.target instanceof HTMLElement && mutation.target.getAttribute('is_system') !== 'true') {
                     sawUnhiddenChange = true;
                 }
+                continue;
+            }
+
+            // 流式生成期间严禁由 .mes_text DOM 变动触发补救扫描，彻底杜绝流式半途介入
+            if (generationLocked) {
                 continue;
             }
 
@@ -513,8 +602,8 @@ function ensureChatMutationObserver(state) {
 
         if (relevant) {
             scheduleGuardScan({
-                stagedRecovery: sawUnhiddenChange && isAutoRecoverEnabled(),
-                delay: 120,
+                stagedRecovery: sawUnhiddenChange && isAutoRecoverEnabled() && !generationLocked,
+                delay: generationLocked ? 220 : 240,
             });
         }
     });
@@ -617,6 +706,9 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
     pruneDisconnectedOpenHiddenShells(state);
 
     const messages = chatEl.querySelectorAll('.mes[mesid]');
+    const generationLock = getGenerationLock(state);
+    const latestMesId = getLatestChatMessageId();
+    const now = Date.now();
     let remainingUnhiddenUnrendered = 0;
 
     for (const mesEl of messages) {
@@ -629,7 +721,7 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
             continue;
         }
 
-        if (isMessageEditing(mesEl) || isMessageActivelyStreaming(mesId)) {
+        if (isMessageEditing(mesEl)) {
             continue;
         }
 
@@ -638,10 +730,22 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
             continue;
         }
 
-        const hidden = isMessageHidden(mesEl, mesId);
-
-        // 仅当酒馆助手真正生成了 iframe 时，清理旧兜底节点，避免出现双份状态栏
+        // 无论是否处于缓冲期，只要宿主或第三方插件已经产出真实渲染结果，就立即清理旧兜底节点，杜绝双份
         reconcileHostRenderedBlocks(state, mesText);
+
+        if (shouldSkipMessageForGeneration({
+            mesId,
+            latestMesId,
+            generationLock,
+            now,
+            lastGenerationEndedAt: state.lastGenerationEndedAt,
+            recentlyGeneratedMesId: state.recentlyGeneratedMesId,
+            postGenerationGraceMs: STATUS_BAR_RENDER_GUARD_POST_GENERATION_GRACE_MS,
+        })) {
+            continue;
+        }
+
+        const hidden = isMessageHidden(mesEl, mesId);
 
         if (hidden) {
             restoreUnhiddenFallbackFramesInScope(state, mesText);
@@ -654,7 +758,8 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
         } else {
             restoreHiddenFloorShellsInScope(state, mesText);
 
-            if (isAutoRecoverEnabled()) {
+            // 只要全局正在流式生成，未隐藏楼层不做自动补救（避免广播事件或误补影响正在生成的会话）
+            if (isAutoRecoverEnabled() && !generationLock.locked) {
                 const stillUnrendered = recoverUnhiddenFloorFrontendBlocks(
                     state,
                     mesEl,
@@ -672,16 +777,57 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
     return remainingUnhiddenUnrendered;
 }
 
-function isMessageEditing(mesEl) {
-    return Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
+function getStContext() {
+    try {
+        return globalThis.SillyTavern?.getContext?.() || null;
+    } catch {
+        return null;
+    }
 }
 
-function isMessageActivelyStreaming(mesId) {
-    const processor = scriptModule.streamingProcessor;
-    if (!processor || processor.isFinished || processor.isStopped) {
-        return false;
+function getActiveStreamingProcessor() {
+    return scriptModule.streamingProcessor || getStContext()?.streamingProcessor || null;
+}
+
+function getLatestChatMessageId() {
+    const chatList = Array.isArray(scriptModule.chat) ? scriptModule.chat : getStContext()?.chat;
+    if (Array.isArray(chatList) && chatList.length > 0) {
+        return chatList.length - 1;
     }
-    return Number(processor.messageId) === mesId;
+    return null;
+}
+
+function getGenerationLock(state) {
+    let hostIsGenerating = false;
+    try {
+        if (typeof scriptModule.isGenerating === 'function') {
+            hostIsGenerating = Boolean(scriptModule.isGenerating());
+        } else {
+            const ctx = getStContext();
+            if (typeof ctx?.isGenerating === 'function') {
+                hostIsGenerating = Boolean(ctx.isGenerating());
+            }
+        }
+    } catch {
+        hostIsGenerating = false;
+    }
+
+    const isSendPress = Boolean(scriptModule.is_send_press || getStContext()?.is_send_press);
+
+    return resolveGenerationLockState({
+        stateGenerationActive: Boolean(state?.generationActive),
+        hostIsGenerating,
+        isSendPress,
+        processor: getActiveStreamingProcessor(),
+        trackedMessageId: state?.activeGenerationMesId ?? null,
+        now: Date.now(),
+        lastStreamActivityAt: Number(state?.lastStreamActivityAt || 0),
+        streamActivityWindowMs: STATUS_BAR_RENDER_GUARD_STREAM_ACTIVITY_WINDOW_MS,
+    });
+}
+
+function isMessageEditing(mesEl) {
+    return Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
 }
 
 function isMessageHidden(mesEl, mesId) {
@@ -693,24 +839,122 @@ function isMessageHidden(mesEl, mesId) {
     return Boolean(chatList[mesId]?.is_system === true);
 }
 
-// 严格只认真正的宿主渲染 iframe；酒馆助手的「显示前端代码块」按钮不算已渲染！
-function isHostRenderedElement(el) {
+function isNonIconRenderedSvg(svgEl) {
+    if (!(svgEl instanceof Element) || svgEl.tagName.toLowerCase() !== 'svg') {
+        return false;
+    }
+    if (svgEl.classList.contains('svg-inline--fa') || svgEl.closest('button, .menu_button, .mes_button')) {
+        return false;
+    }
+    const widthAttr = Number.parseFloat(svgEl.getAttribute('width') || '0');
+    const heightAttr = Number.parseFloat(svgEl.getAttribute('height') || '0');
+    if ((Number.isFinite(widthAttr) && widthAttr >= 36) || (Number.isFinite(heightAttr) && heightAttr >= 36)) {
+        return true;
+    }
+    const rect = svgEl.getBoundingClientRect?.();
+    if (rect && (rect.width >= 36 || rect.height >= 36)) {
+        return true;
+    }
+    if (svgEl.hasAttribute('viewBox') && svgEl.querySelector('path, rect, circle, ellipse, polygon, polyline, g, foreignObject, text')) {
+        return true;
+    }
+    return false;
+}
+
+function hasOpenShadowRootDeep(el) {
     if (!(el instanceof HTMLElement)) {
+        return false;
+    }
+    if (el.shadowRoot) {
+        return true;
+    }
+    let checked = 0;
+    for (const child of el.querySelectorAll('*')) {
+        if (child instanceof HTMLElement && child.shadowRoot) {
+            return true;
+        }
+        checked += 1;
+        if (checked >= 24) {
+            break;
+        }
+    }
+    return false;
+}
+
+// 识别酒馆助手原生 iframe 以及第三方前端/图表/图片渲染插件的真实渲染产物；
+// 酒馆助手的「显示前端代码块」折叠按钮仍严格不算已渲染！
+function isHostRenderedElement(el) {
+    if (!(el instanceof Element)) {
         return false;
     }
 
     if (
         el.classList.contains(STATUS_BAR_RENDER_GUARD_SHELL_CLASS)
         || el.classList.contains(STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS)
+        || isHostCollapseCodeButton(el)
     ) {
         return false;
+    }
+
+    if (el.tagName.toLowerCase() === 'svg') {
+        return isNonIconRenderedSvg(el);
     }
 
     if (el.tagName === 'IFRAME') {
         return !el.classList.contains('bbt-sbrg-iframe');
     }
 
-    return Boolean(el.querySelector('iframe:not(.bbt-sbrg-iframe)'));
+    const hasNonGuardIframe = Boolean(el.querySelector('iframe:not(.bbt-sbrg-iframe)'));
+    if (hasNonGuardIframe) {
+        return true;
+    }
+
+    const hasCanvas = el.tagName === 'CANVAS' || Boolean(el.querySelector('canvas'));
+    const hasRenderedSvg = Array.from(el.querySelectorAll('svg')).some(isNonIconRenderedSvg);
+    const hasShadowRoot = hasOpenShadowRootDeep(el);
+    const hasRenderedDataAttr = el.getAttribute('data-rendered') === 'true'
+        || el.hasAttribute('data-th-rendered')
+        || el.hasAttribute('data-bbt-rendered')
+        || (el.classList.contains('mermaid') && !el.querySelector('code'));
+
+    const candidateImgs = el.tagName === 'IMG' ? [el] : Array.from(el.querySelectorAll('img[src]'));
+    let hasNonEmojiImg = false;
+    let isDataOrBlobImg = false;
+    let imgSrc = '';
+    for (const img of candidateImgs) {
+        const src = String(img.getAttribute('src') || '').trim();
+        if (!src) {
+            continue;
+        }
+        const imgClass = String(img.getAttribute('class') || '').toLowerCase();
+        if (imgClass.includes('emoji') || imgClass.includes('avatar') || img.closest('.avatar')) {
+            continue;
+        }
+        hasNonEmojiImg = true;
+        imgSrc = src;
+        if (/^(?:data:image\/|blob:)/i.test(src)) {
+            isDataOrBlobImg = true;
+        }
+        break;
+    }
+
+    const classText = `${el.getAttribute('class') || ''} ${el.id || ''}`.toLowerCase();
+    const hasRendererClassHint = /(?:render|mermaid|chart|echarts|diagram|svg|card|status|widget|preview|th-)/i.test(classText);
+
+    return isRenderedGraphicDescriptor({
+        tagName: el.tagName,
+        classNames: el.getAttribute('class') || '',
+        src: imgSrc,
+        hasShadowRoot,
+        hasNonGuardIframe,
+        hasCanvas,
+        hasRenderedSvg,
+        hasRenderedDataAttr,
+        hasNonEmojiImg,
+        isInsideParagraph: el.tagName === 'P',
+        isDataOrBlobImg,
+        hasRendererClassHint,
+    });
 }
 
 // 识别酒馆助手为超深楼层生成的「显示前端代码块」折叠按钮（未真正渲染状态栏）
@@ -842,15 +1086,15 @@ function hasHostRenderedSibling(pre) {
     }
 
     const hostRenderAncestor = pre.closest('.TH-render, [id^="TH-message--"]');
-    if (hostRenderAncestor instanceof HTMLElement && hostRenderAncestor.querySelector('iframe:not(.bbt-sbrg-iframe)')) {
+    if (hostRenderAncestor instanceof HTMLElement && isHostRenderedElement(hostRenderAncestor)) {
         return true;
     }
 
-    const checkNeighbor = (startNode, direction) => {
+    const checkNeighbor = (startNode, direction, maxSteps = 3) => {
         let node = startNode;
         let steps = 0;
-        while (node && steps < 3) {
-            if (node instanceof HTMLElement) {
+        while (node && steps < maxSteps) {
+            if (node instanceof Element) {
                 if (
                     node.classList.contains(STATUS_BAR_RENDER_GUARD_SHELL_CLASS)
                     || node.classList.contains(STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS)
@@ -871,7 +1115,24 @@ function hasHostRenderedSibling(pre) {
         return false;
     };
 
-    return checkNeighbor(pre.nextElementSibling, 'next') || checkNeighbor(pre.previousElementSibling, 'prev');
+    if (checkNeighbor(pre.nextElementSibling, 'next') || checkNeighbor(pre.previousElementSibling, 'prev')) {
+        return true;
+    }
+
+    // 兼容部分插件把 <pre> 包在独立容器里、把渲染结果插在该容器前后紧邻位置的结构
+    const parent = pre.parentElement;
+    if (
+        parent instanceof HTMLElement
+        && !parent.classList.contains('mes_text')
+        && !parent.classList.contains('mes_block')
+        && !parent.classList.contains('mes')
+    ) {
+        if (checkNeighbor(parent.nextElementSibling, 'next', 1) || checkNeighbor(parent.previousElementSibling, 'prev', 1)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function isPreHiddenByNonCollapseHost(pre) {
@@ -882,21 +1143,28 @@ function isPreHiddenByNonCollapseHost(pre) {
         return false;
     }
 
-    // 若 pre 是被酒馆助手的「显示前端代码块」按钮收起的（且无真实 iframe），仍视为未渲染代码块，应由本模块接管
+    // 若 pre 是被酒馆助手的「显示前端代码块」按钮收起的（且无真实渲染产物），仍视为未渲染代码块，应由本模块接管
     if (findHostCollapseButtonsNearPre(pre).length > 0) {
         return false;
     }
 
-    if (pre.classList.contains('hidden') || pre.hidden) {
+    if (
+        pre.classList.contains('hidden')
+        || pre.classList.contains('rendered')
+        || pre.hidden
+        || pre.dataset.rendered === 'true'
+        || pre.hasAttribute('data-rendered')
+    ) {
         return true;
     }
 
-    if (pre.style.display === 'none') {
+    if (pre.style.display === 'none' || pre.style.visibility === 'hidden') {
         return true;
     }
 
     try {
-        return getComputedStyle(pre).display === 'none';
+        const computed = getComputedStyle(pre);
+        return computed.display === 'none' || computed.visibility === 'hidden';
     } catch {
         return false;
     }
@@ -1059,13 +1327,21 @@ function recoverUnhiddenFloorFrontendBlocks(state, mesEl, mesText, mesId, allowF
     const record = state.retryMap.get(retryKey) || { attempts: 0, lastAt: 0 };
     const now = Date.now();
 
-    if (record.attempts < STATUS_BAR_RENDER_GUARD_MAX_NATIVE_RETRIES) {
-        if (now - record.lastAt >= 280) {
-            record.attempts += 1;
-            record.lastAt = now;
-            state.retryMap.set(retryKey, record);
-            emitNativeRenderForMessage(state, mesId);
-        }
+    if (shouldAllowNativeRenderEmit({
+        mesId,
+        now,
+        recentlyGeneratedMesId: state.recentlyGeneratedMesId,
+        lastGenerationEndedAt: state.lastGenerationEndedAt,
+        recentGenerationNoEmitMs: STATUS_BAR_RENDER_GUARD_RECENT_GENERATION_NO_EMIT_MS,
+        attempts: record.attempts,
+        maxNativeRetries: STATUS_BAR_RENDER_GUARD_MAX_NATIVE_RETRIES,
+        lastAttemptAt: record.lastAt,
+        minRetryIntervalMs: 600,
+    })) {
+        record.attempts += 1;
+        record.lastAt = now;
+        state.retryMap.set(retryKey, record);
+        emitNativeRenderForMessage(state, mesId);
         return true;
     }
 

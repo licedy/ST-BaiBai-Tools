@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "test:preset-search": "node --experimental-vm-modules --test scripts/test-preset-entry-search.mjs",
     "test:preset-entry-states": "node --test scripts/test-preset-entry-states.mjs",
     "test:preset-upgrade-migrate": "node --test scripts/test-preset-upgrade-migrate.mjs",
+    "test:status-bar-render-guard": "node --test scripts/test-status-bar-render-guard.mjs",
     "test:reasoning-binding": "node --test scripts/test-reasoning-binding.mjs",
     "test:paragraph-edit": "node --test scripts/test-paragraph-edit.mjs",
     "test:generation-swipe-preview": "node --test scripts/test-generation-swipe-preview.mjs",

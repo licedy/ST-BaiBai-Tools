@@ -2,6 +2,20 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.2] - 2026-12-23
+### 状态栏渲染守护防冲突与双份渲染修复
+- **彻底加固「未隐藏楼层状态栏自动补救渲染」（`src/chat/statusBarRenderGuard.js` / `statusBarRenderGuardCore.js`）**：
+  - **流式生成期间严格锁死不介入**：新增监听 `GENERATION_STARTED` / `STREAM_TOKEN_RECEIVED`，并联合检查 `isGenerating()`、`is_send_press`、`streamingProcessor`（兼容 `SillyTavern.getContext()`）与近期流式活跃窗口；流式期间立即清空补救定时器、忽略 `.mes_text` 变动扫描，生成结束后增加 `1400ms` 静默缓冲期让宿主与第三方插件先完成渲染，彻底杜绝流式半途或刚结束时的抢跑介入。
+  - **杜绝重复广播 `CHARACTER_MESSAGE_RENDERED` 引发双份渲染**：刚生成完成的楼层（15 秒内）严禁再次向全局补发 `CHARACTER_MESSAGE_RENDERED`；冷启动 / 切对话场景的原生唤醒上限也由 3 次收紧为最多 1 次，防止其他未做去重的渲染插件反复触发生成两份内容。
+  - **兼容非 `<iframe>` 第三方渲染产物防误补**：除酒馆助手原生 `<iframe>` 外，同步识别紧邻代码块或包裹容器旁由第三方插件生成的真实 `<svg>`、`<canvas>`、渲染图 `<img>`、Shadow DOM 与常见渲染标记（仍严格区分普通正文段落、表情/头像图标与酒馆助手「显示前端代码块」折叠按钮），避免误判漏渲染并补插第二份内置框；若宿主/插件晚到渲染，立即自动清理旧兜底框。
+  - 新增纯逻辑单元测试 `scripts/test-status-bar-render-guard.mjs`（`npm run test:status-bar-render-guard`）。
+
+## [1.6.1] - 2026-12-23
+### 存储空间紧急修复（彻底释放 `localStorage` 配额）
+- **修复 `bai-bai-toolkit:preset-upgrade-baselines:baselines` 占用数 MB `localStorage` 空间导致存储爆满的 Bug**：
+  - 修正 `src/preset/globalLibrary.js` 中 `localPresetGlobalPromptLibraryDatabase.set()` 在 IndexedDB 已写入成功的情况下仍重复镜像写入 `localStorage` 的缺陷，改为仅存 IndexedDB、绝不重复占 `localStorage`（预设留底即使在 IndexedDB 不可用时也严禁写入 `localStorage`）。
+  - 启动打开 IndexedDB 后自动将历史遗留在 `localStorage` 中的 `bai-bai-toolkit:preset-upgrade-baselines:baselines` 与 `bai-bai-toolkit:global-prompt-library:default` 无损迁移并彻底清理，更新刷新后立即释放全部 `localStorage` 空间且已存留底与全局库零丢失。
+
 ## [1.6.0] - 2026-12-23
 ### 全局库按同系列预设记忆位置一键插回 & 暂不自动存盘
 - **全局库新增「按预设系列记住位置 → 新版一键插回原位并启用」**：

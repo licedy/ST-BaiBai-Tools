@@ -1,7 +1,7 @@
 import { t } from '@sillytavern/scripts/i18n';
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import { uuidv4 } from '@sillytavern/scripts/utils';
-import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_UPGRADE_BASELINE_STORE, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
+import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_UPGRADE_BASELINE_KEY, PRESET_UPGRADE_BASELINE_STORE, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
 import { getPresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { closePresetPromptActionMenus, createUniquePresetPromptIdentifier, handlePresetPromptActionButtonClick, refreshPresetPromptListAfterCopy } from './listActions.js';
 import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
@@ -891,9 +891,85 @@ function normalizePresetGlobalPromptLibraryName(name) {
 }
 
 let localGlobalLibraryIdbPromise = null;
+let legacyLocalStorageMirrorsPurged = false;
+const LOCAL_STORAGE_FALLBACK_MAX_CHARS = 512 * 1024;
 
 function getPresetGlobalLibraryLocalStorageFallbackKey(storeName = PRESET_GLOBAL_LIBRARY_STORE, key = PRESET_GLOBAL_LIBRARY_KEY) {
     return `${PRESET_GLOBAL_LIBRARY_DATABASE}:${storeName}:${key}`;
+}
+
+function removeLegacyLocalStorageFallbackKey(storeName, key) {
+    if (typeof localStorage === 'undefined') {
+        return;
+    }
+
+    try {
+        localStorage.removeItem(getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key));
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to remove legacy localStorage key`, error);
+    }
+}
+
+async function idbGetKey(db, storeName, key) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const req = store.get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB get failed'));
+    });
+}
+
+async function idbPutKey(db, storeName, key, value) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
+        const req = store.put(value, key);
+        tx.oncomplete = () => resolve(req.result);
+        tx.onerror = () => reject(tx.error || req.error || new Error('IndexedDB put failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+}
+
+async function migrateAndPurgeLegacyLocalStorageKey(db, storeName, key) {
+    if (!db || typeof localStorage === 'undefined') {
+        return;
+    }
+
+    const storageKey = getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key);
+    let raw = null;
+    try {
+        raw = localStorage.getItem(storageKey);
+    } catch {
+        return;
+    }
+
+    if (raw === null) {
+        return;
+    }
+
+    try {
+        const existing = await idbGetKey(db, storeName, key);
+        if (existing === undefined) {
+            const parsed = JSON.parse(raw);
+            await idbPutKey(db, storeName, key, parsed);
+        }
+        removeLegacyLocalStorageFallbackKey(storeName, key);
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to migrate/purge legacy localStorage mirror "${storageKey}"`, error);
+    }
+}
+
+function schedulePurgeLegacyLocalStorageMirrors(db) {
+    if (!db || legacyLocalStorageMirrorsPurged || typeof localStorage === 'undefined') {
+        return;
+    }
+
+    legacyLocalStorageMirrorsPurged = true;
+    void Promise.all([
+        migrateAndPurgeLegacyLocalStorageKey(db, PRESET_UPGRADE_BASELINE_STORE, PRESET_UPGRADE_BASELINE_KEY),
+        migrateAndPurgeLegacyLocalStorageKey(db, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_KEY),
+    ]).catch(() => {});
 }
 
 function openPresetGlobalPromptLibraryIndexedDb() {
@@ -925,6 +1001,7 @@ function openPresetGlobalPromptLibraryIndexedDb() {
                     db.close();
                     localGlobalLibraryIdbPromise = null;
                 };
+                schedulePurgeLegacyLocalStorageMirrors(db);
                 resolve(db);
             };
 
@@ -954,15 +1031,10 @@ const localPresetGlobalPromptLibraryDatabase = {
 
         if (db) {
             try {
-                const idbResult = await new Promise((resolve, reject) => {
-                    const tx = db.transaction(storeName, 'readonly');
-                    const store = tx.objectStore(storeName);
-                    const req = store.get(key);
-                    req.onsuccess = () => resolve(req.result);
-                    req.onerror = () => reject(req.error || new Error('IndexedDB get failed'));
-                });
+                const idbResult = await idbGetKey(db, storeName, key);
 
                 if (idbResult !== undefined) {
+                    removeLegacyLocalStorageFallbackKey(storeName, key);
                     return { exists: true, value: idbResult };
                 }
             } catch (error) {
@@ -974,7 +1046,16 @@ const localPresetGlobalPromptLibraryDatabase = {
             try {
                 const raw = localStorage.getItem(getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key));
                 if (raw !== null) {
-                    return { exists: true, value: JSON.parse(raw) };
+                    const parsed = JSON.parse(raw);
+                    if (db) {
+                        try {
+                            await idbPutKey(db, storeName, key, parsed);
+                            removeLegacyLocalStorageFallbackKey(storeName, key);
+                        } catch {
+                            // keep localStorage copy if IndexedDB write fails
+                        }
+                    }
+                    return { exists: true, value: parsed };
                 }
             } catch (error) {
                 console.debug(`${LOG_PREFIX} localStorage read failed for global prompt library`, error);
@@ -993,34 +1074,37 @@ const localPresetGlobalPromptLibraryDatabase = {
 
         if (db) {
             try {
-                await new Promise((resolve, reject) => {
-                    const tx = db.transaction(storeName, 'readwrite');
-                    const store = tx.objectStore(storeName);
-                    const req = store.put(serializableValue, key);
-                    tx.oncomplete = () => resolve(req.result);
-                    tx.onerror = () => reject(tx.error || req.error || new Error('IndexedDB put failed'));
-                    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
-                });
+                await idbPutKey(db, storeName, key, serializableValue);
                 savedToIndexedDb = true;
+                // IndexedDB 写入成功后绝不再镜像写入 localStorage，并自动清理历史残留键释放配额
+                removeLegacyLocalStorageFallbackKey(storeName, key);
             } catch (error) {
-                console.debug(`${LOG_PREFIX} IndexedDB write failed for global prompt library, using localStorage fallback`, error);
+                console.debug(`${LOG_PREFIX} IndexedDB write failed for global prompt library`, error);
             }
+        }
+
+        if (savedToIndexedDb) {
+            return { ok: true };
+        }
+
+        // 预设原厂留底体积较大，禁止写入 5~10MB 限额的 localStorage 以防挤爆网页存储
+        if (storeName === PRESET_UPGRADE_BASELINE_STORE) {
+            removeLegacyLocalStorageFallbackKey(storeName, key);
+            return { ok: false, skippedLocalStorage: true };
         }
 
         if (typeof localStorage !== 'undefined') {
-            try {
+            const serialized = JSON.stringify(serializableValue);
+            if (serialized.length <= LOCAL_STORAGE_FALLBACK_MAX_CHARS) {
                 localStorage.setItem(
                     getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key),
-                    JSON.stringify(serializableValue),
+                    serialized,
                 );
-            } catch (error) {
-                if (!savedToIndexedDb) {
-                    throw error;
-                }
+                return { ok: true };
             }
         }
 
-        return { ok: true };
+        throw new Error('IndexedDB unavailable and payload exceeds safe localStorage fallback limit');
     },
 };
 
