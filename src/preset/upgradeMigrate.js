@@ -24,6 +24,8 @@ import {
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import {
     buildPresetUpgradeMigrationPlan,
+    compactBaselineSnapshot,
+    compactBaselinesMap,
     createPresetSnapshot,
     scorePresetCandidateSimilarity,
 } from './upgradeMigrateCore.js';
@@ -153,19 +155,7 @@ function buildPresetSnapshotByName(presetName) {
 }
 
 function normalizeBaselinesMap(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return {};
-    }
-
-    const map = {};
-    for (const [presetName, snapshot] of Object.entries(raw)) {
-        const key = String(presetName || '').trim();
-        if (!key || !snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.entries)) {
-            continue;
-        }
-        map[key] = snapshot;
-    }
-    return map;
+    return compactBaselinesMap(raw);
 }
 
 function pruneBaselinesMap(map) {
@@ -259,19 +249,26 @@ async function captureBaselineForPreset(presetName, { forceOverwrite = false, sn
         return false;
     }
 
-    snapshot.presetName = name;
-    snapshot.capturedAt = Date.now();
-    snapshot.lastUsedAt = snapshot.capturedAt;
+    const compactSnapshot = compactBaselineSnapshot({
+        ...snapshot,
+        presetName: name,
+        capturedAt: Date.now(),
+        lastUsedAt: Date.now(),
+    }, name);
+
+    if (!compactSnapshot) {
+        return false;
+    }
 
     try {
         await mutatePresetUpgradeBaselines(draft => {
             if (!forceOverwrite && draft[name]) {
                 return false;
             }
-            draft[name] = snapshot;
+            draft[name] = compactSnapshot;
             return true;
         });
-        console.debug(`${LOG_PREFIX} Captured preset baseline snapshot for "${name}" (${snapshot.entries.length} entries)`);
+        console.debug(`${LOG_PREFIX} Captured compact preset baseline snapshot for "${name}" (${compactSnapshot.entries.length} entries)`);
         return true;
     } catch (error) {
         console.debug(`${LOG_PREFIX} Failed to save preset baseline for "${name}"`, error);
@@ -1078,7 +1075,24 @@ async function openPresetUpgradeMigrateModal() {
     const expandedDiffIds = new Set();
     const collapsedSectionKeys = new Set();
 
+    let resetBaselineArmed = false;
+    let resetBaselineArmTimer = null;
+    const defaultResetBtnHtml = '<i class="fa-solid fa-camera"></i> 记录原厂底子';
+    const disarmResetBaselineButton = () => {
+        resetBaselineArmed = false;
+        if (resetBaselineArmTimer) {
+            clearTimeout(resetBaselineArmTimer);
+            resetBaselineArmTimer = null;
+        }
+        if (resetBaselineBtn) {
+            resetBaselineBtn.innerHTML = defaultResetBtnHtml;
+            resetBaselineBtn.style.borderColor = '';
+            resetBaselineBtn.style.color = '';
+        }
+    };
+
     const closeModal = () => {
+        disarmResetBaselineButton();
         document.removeEventListener('keydown', onKeydown, true);
         backdrop.remove();
         if (state.activeModalClose === closeModal) {
@@ -1109,9 +1123,20 @@ async function openPresetUpgradeMigrateModal() {
     });
 
     resetBaselineBtn?.addEventListener('click', async () => {
+        if (!resetBaselineArmed) {
+            resetBaselineArmed = true;
+            resetBaselineBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 再次点击确认覆盖底子';
+            resetBaselineBtn.style.borderColor = '#e67e22';
+            resetBaselineBtn.style.color = '#e67e22';
+            toastr.info('注意：只有刚导入且尚未修改的作者原版才需要重记底子；若已在当前预设上魔改过请勿点击。5 秒内再次点击确认。');
+            resetBaselineArmTimer = setTimeout(disarmResetBaselineButton, 5000);
+            return;
+        }
+
+        disarmResetBaselineButton();
         const ok = await captureBaselineForPreset(currentPresetName, { forceOverwrite: true });
         if (ok) {
-            toastr.success(`已将「${currentPresetName}」此刻状态记录为原厂底子（仅建议在刚导入未改动时使用）。`);
+            toastr.success(`已将「${currentPresetName}」此刻状态记录为原厂底子。`);
         } else {
             toastr.warning('记录原厂底子失败，请稍后重试。');
         }

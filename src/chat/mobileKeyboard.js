@@ -1,10 +1,12 @@
 import { event_types, eventSource } from '@sillytavern/script';
 import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
-import { CHAT_MESSAGE_EDIT_SELECTOR, MOBILE_AUTO_KEYBOARD_DIRECT_FOCUS_WINDOW_MS, MOBILE_AUTO_KEYBOARD_FOCUS_PATCH_KEY, MOBILE_AUTO_KEYBOARD_HANDLER_KEY, MOBILE_AUTO_KEYBOARD_JQUERY_FOCUS_PATCH_KEY, MOBILE_AUTO_KEYBOARD_JQUERY_TRIGGER_PATCH_KEY, MOBILE_AUTO_KEYBOARD_TARGET_SELECTOR, MOBILE_CHAT_ENTRY_KEYBOARD_TARGET_SELECTOR, MOBILE_DIRECT_KEYBOARD_TARGET_SELECTOR, MOBILE_MESSAGE_EDIT_CARET_CONTEXT_LINES, MOBILE_MESSAGE_EDIT_CARET_VISIBLE_PADDING, MOBILE_MESSAGE_EDIT_EDITOR_SCROLL_INTENT_MS, MOBILE_MESSAGE_EDIT_SCROLL_RESTORE_DELAYS, MOBILE_MESSAGE_EDIT_SCROLL_RESTORE_TOLERANCE, MOBILE_MESSAGE_EDIT_SCROLL_TOP_PATCH_KEY, MOBILE_MESSAGE_EDIT_SELECTOR } from './constants.js';
+import { CHAT_MESSAGE_EDIT_SELECTOR, MOBILE_AUTO_KEYBOARD_BLUR_PATCH_KEY, MOBILE_AUTO_KEYBOARD_DIRECT_FOCUS_WINDOW_MS, MOBILE_AUTO_KEYBOARD_FOCUS_PATCH_KEY, MOBILE_AUTO_KEYBOARD_HANDLER_KEY, MOBILE_AUTO_KEYBOARD_JQUERY_BLUR_PATCH_KEY, MOBILE_AUTO_KEYBOARD_JQUERY_FOCUS_PATCH_KEY, MOBILE_AUTO_KEYBOARD_JQUERY_TRIGGER_PATCH_KEY, MOBILE_AUTO_KEYBOARD_TARGET_SELECTOR, MOBILE_CHAT_ENTRY_KEYBOARD_TARGET_SELECTOR, MOBILE_DIRECT_KEYBOARD_TARGET_SELECTOR, MOBILE_MESSAGE_EDIT_CARET_CONTEXT_LINES, MOBILE_MESSAGE_EDIT_CARET_VISIBLE_PADDING, MOBILE_MESSAGE_EDIT_EDITOR_SCROLL_INTENT_MS, MOBILE_MESSAGE_EDIT_SCROLL_RESTORE_DELAYS, MOBILE_MESSAGE_EDIT_SCROLL_RESTORE_TOLERANCE, MOBILE_MESSAGE_EDIT_SCROLL_TOP_PATCH_KEY, MOBILE_MESSAGE_EDIT_SELECTOR, MOBILE_PLUGIN_KEYBOARD_BLUR_PROTECT_WINDOW_MS, MOBILE_PLUGIN_KEYBOARD_FOCUS_PROTECT_WINDOW_MS } from './constants.js';
+import { isEditableInputDescriptor, shouldBlockProgrammaticFocusSteal, shouldBlockSpuriousEditableBlur, shouldProtectEditableFocusDuringKeyboardOpen } from './mobileKeyboardCore.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 
 function applyMobileAutoKeyboardSuppression() {
     patchMobileAutoKeyboardFocus();
+    patchMobileAutoKeyboardBlur();
     patchMobileAutoKeyboardJQueryFocus();
 
     if (extensionState[MOBILE_AUTO_KEYBOARD_HANDLER_KEY]) {
@@ -23,6 +25,9 @@ function applyMobileAutoKeyboardSuppression() {
     const focusOutHandler = (event) => {
         handleMobileAutoKeyboardFocusOut(event);
     };
+    const keydownHandler = (event) => {
+        handleMobileAutoKeyboardKeydown(event);
+    };
     const pageLifecycleHandler = (event) => {
         handleMobileAutoKeyboardPageLifecycle(event);
     };
@@ -35,6 +40,7 @@ function applyMobileAutoKeyboardSuppression() {
         pointerUpHandler,
         focusInHandler,
         focusOutHandler,
+        keydownHandler,
         pageLifecycleHandler,
         chatChangedHandler,
     };
@@ -47,6 +53,7 @@ function applyMobileAutoKeyboardSuppression() {
     document.addEventListener('mouseup', pointerUpHandler, true);
     document.addEventListener('focusin', focusInHandler, true);
     document.addEventListener('focusout', focusOutHandler, true);
+    document.addEventListener('keydown', keydownHandler, true);
     document.addEventListener('visibilitychange', pageLifecycleHandler, true);
     window.addEventListener('pagehide', pageLifecycleHandler, false);
     window.addEventListener('pageshow', pageLifecycleHandler, false);
@@ -793,6 +800,145 @@ function isMobileMessageEditScrollGuardEnabled() {
     return Boolean(settings.mobileMessageEditScrollGuardEnabled);
 }
 
+function isGeneralEditableElement(element) {
+    if (!(element instanceof HTMLElement)) {
+        return false;
+    }
+
+    return isEditableInputDescriptor({
+        tagName: element.tagName,
+        type: element instanceof HTMLInputElement ? element.type : '',
+        contentEditable: element.isContentEditable ? 'true' : element.getAttribute('contenteditable'),
+        disabled: Boolean(element.disabled),
+        readOnly: Boolean(element.readOnly),
+    });
+}
+
+function findContentEditableHost(element) {
+    if (!(element instanceof HTMLElement) || !element.isContentEditable) {
+        return null;
+    }
+
+    let current = element;
+    while (current.parentElement instanceof HTMLElement && current.parentElement.isContentEditable) {
+        current = current.parentElement;
+    }
+    return current;
+}
+
+function resolveGeneralEditableTarget(target) {
+    if (!(target instanceof Element)) {
+        return null;
+    }
+
+    if (target instanceof HTMLElement && target.isContentEditable) {
+        const host = findContentEditableHost(target);
+        if (host && isGeneralEditableElement(host)) {
+            return host;
+        }
+    }
+
+    if (isGeneralEditableElement(target)) {
+        return target;
+    }
+
+    const editableAncestor = target.closest('textarea, input, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]');
+    if (editableAncestor instanceof HTMLElement) {
+        const resolved = editableAncestor.isContentEditable
+            ? findContentEditableHost(editableAncestor)
+            : editableAncestor;
+        if (resolved && isGeneralEditableElement(resolved)) {
+            return resolved;
+        }
+    }
+
+    const label = target.closest('label');
+    if (label instanceof HTMLLabelElement && label.control instanceof HTMLElement && isGeneralEditableElement(label.control)) {
+        return label.control;
+    }
+
+    return null;
+}
+
+function runWithMobileKeyboardInternalBlur(callback) {
+    const previous = Boolean(extensionState.mobileKeyboardInternalBlurActive);
+    extensionState.mobileKeyboardInternalBlurActive = true;
+    try {
+        return callback();
+    } finally {
+        extensionState.mobileKeyboardInternalBlurActive = previous;
+    }
+}
+
+function isProtectedEditableFocusWindowActive(element) {
+    const protectedTarget = extensionState.mobileProtectedEditableTarget;
+    if (!(protectedTarget instanceof HTMLElement) || protectedTarget !== element) {
+        return false;
+    }
+
+    return shouldProtectEditableFocusDuringKeyboardOpen({
+        isMobileDevice: isMobile(),
+        enabled: Boolean(settings.mobileAutoKeyboardSuppressionEnabled),
+        protectedTargetExists: true,
+        protectedTargetConnected: protectedTarget.isConnected,
+        protectedAt: Number(extensionState.mobileProtectedEditableAt || 0),
+        now: Date.now(),
+        windowMs: MOBILE_PLUGIN_KEYBOARD_FOCUS_PROTECT_WINDOW_MS,
+        explicitlyDismissed: Boolean(extensionState.mobileProtectedEditableDismissed),
+    });
+}
+
+function shouldBlockMobileEditableFocusSteal(incomingElement) {
+    const protectedTarget = extensionState.mobileProtectedEditableTarget;
+    if (!(protectedTarget instanceof HTMLElement)) {
+        return false;
+    }
+
+    const now = Date.now();
+    const isSameTarget = incomingElement === protectedTarget;
+    const isRecentlyTapped = incomingElement === extensionState.mobileAutoKeyboardDirectFocusTarget
+        && now - Number(extensionState.mobileAutoKeyboardDirectFocusAt || 0) <= MOBILE_AUTO_KEYBOARD_DIRECT_FOCUS_WINDOW_MS;
+
+    return shouldBlockProgrammaticFocusSteal({
+        isMobileDevice: isMobile(),
+        enabled: Boolean(settings.mobileAutoKeyboardSuppressionEnabled),
+        hasProtectedEditable: true,
+        protectedTargetConnected: protectedTarget.isConnected,
+        protectedAt: Number(extensionState.mobileProtectedEditableAt || 0),
+        now,
+        windowMs: MOBILE_PLUGIN_KEYBOARD_FOCUS_PROTECT_WINDOW_MS,
+        explicitlyDismissed: Boolean(extensionState.mobileProtectedEditableDismissed),
+        incomingIsSameTarget: isSameTarget,
+        incomingIsRecentlyTapped: isRecentlyTapped,
+    });
+}
+
+function shouldBlockMobileSpuriousEditableBlur(element) {
+    const protectedTarget = extensionState.mobileProtectedEditableTarget;
+    if (!(element instanceof HTMLElement) || !(protectedTarget instanceof HTMLElement)) {
+        return false;
+    }
+
+    return shouldBlockSpuriousEditableBlur({
+        isMobileDevice: isMobile(),
+        enabled: Boolean(settings.mobileAutoKeyboardSuppressionEnabled),
+        isInternalBlur: Boolean(extensionState.mobileKeyboardInternalBlurActive),
+        isProtectedTarget: element === protectedTarget,
+        targetConnected: element.isConnected,
+        targetDisabledOrReadOnly: Boolean(element.disabled || element.readOnly),
+        protectedAt: Number(extensionState.mobileProtectedEditableAt || 0),
+        now: Date.now(),
+        windowMs: MOBILE_PLUGIN_KEYBOARD_BLUR_PROTECT_WINDOW_MS,
+        explicitlyDismissed: Boolean(extensionState.mobileProtectedEditableDismissed),
+    });
+}
+
+function dismissMobileProtectedEditableWindow() {
+    extensionState.mobileProtectedEditableDismissed = true;
+    extensionState.mobileProtectedEditableTarget = null;
+    extensionState.mobileProtectedEditableAt = 0;
+}
+
 function patchMobileAutoKeyboardFocus() {
     const originalFocus = HTMLElement.prototype.focus;
 
@@ -805,12 +951,41 @@ function patchMobileAutoKeyboardFocus() {
             return undefined;
         }
 
+        if (shouldBlockMobileEditableFocusSteal(this)) {
+            return undefined;
+        }
+
+        // 移动端软键盘弹起保护窗口内，若目标输入框已处于聚焦态，跳过重复 .focus() 避免 WebView 反复重排回弹键盘
+        if (this === document.activeElement && isProtectedEditableFocusWindowActive(this)) {
+            return undefined;
+        }
+
         return originalFocus.apply(this, args);
     }
 
     guardedFocus[MOBILE_AUTO_KEYBOARD_FOCUS_PATCH_KEY] = true;
     guardedFocus.__baiBaiToolkitOriginalFocus = originalFocus;
     HTMLElement.prototype.focus = guardedFocus;
+}
+
+function patchMobileAutoKeyboardBlur() {
+    const originalBlur = HTMLElement.prototype.blur;
+
+    if (typeof originalBlur !== 'function' || originalBlur[MOBILE_AUTO_KEYBOARD_BLUR_PATCH_KEY]) {
+        return;
+    }
+
+    function guardedBlur(...args) {
+        if (shouldBlockMobileSpuriousEditableBlur(this)) {
+            return undefined;
+        }
+
+        return originalBlur.apply(this, args);
+    }
+
+    guardedBlur[MOBILE_AUTO_KEYBOARD_BLUR_PATCH_KEY] = true;
+    guardedBlur.__baiBaiToolkitOriginalBlur = originalBlur;
+    HTMLElement.prototype.blur = guardedBlur;
 }
 
 function patchMobileAutoKeyboardJQueryFocus() {
@@ -823,8 +998,19 @@ function patchMobileAutoKeyboardJQueryFocus() {
     const originalFocus = jQueryPrototype.focus;
     if (typeof originalFocus === 'function' && !originalFocus[MOBILE_AUTO_KEYBOARD_JQUERY_FOCUS_PATCH_KEY]) {
         function guardedJQueryFocus(...args) {
-            if (args.length === 0 && shouldSuppressMobileAutoKeyboardJQueryCollection(this)) {
-                return this;
+            if (args.length === 0) {
+                if (shouldSuppressMobileAutoKeyboardJQueryCollection(this)) {
+                    return this;
+                }
+
+                const firstElement = this?.[0];
+                if (firstElement instanceof HTMLElement && shouldBlockMobileEditableFocusSteal(firstElement)) {
+                    return this;
+                }
+
+                if (firstElement instanceof HTMLElement && firstElement === document.activeElement && isProtectedEditableFocusWindowActive(firstElement)) {
+                    return this;
+                }
             }
 
             // PC Auto-Scroll Guard: Inject {preventScroll: true} for `#curEditTextarea` on PC or Mobile
@@ -838,6 +1024,24 @@ function patchMobileAutoKeyboardJQueryFocus() {
         guardedJQueryFocus[MOBILE_AUTO_KEYBOARD_JQUERY_FOCUS_PATCH_KEY] = true;
         guardedJQueryFocus.__baiBaiToolkitOriginalFocus = originalFocus;
         jQueryPrototype.focus = guardedJQueryFocus;
+    }
+
+    const originalBlur = jQueryPrototype.blur;
+    if (typeof originalBlur === 'function' && !originalBlur[MOBILE_AUTO_KEYBOARD_JQUERY_BLUR_PATCH_KEY]) {
+        function guardedJQueryBlur(...args) {
+            if (args.length === 0) {
+                const firstElement = this?.[0];
+                if (firstElement instanceof HTMLElement && shouldBlockMobileSpuriousEditableBlur(firstElement)) {
+                    return this;
+                }
+            }
+
+            return originalBlur.apply(this, args);
+        }
+
+        guardedJQueryBlur[MOBILE_AUTO_KEYBOARD_JQUERY_BLUR_PATCH_KEY] = true;
+        guardedJQueryBlur.__baiBaiToolkitOriginalBlur = originalBlur;
+        jQueryPrototype.blur = guardedJQueryBlur;
     }
 
     const originalTrigger = jQueryPrototype.trigger;
@@ -901,9 +1105,28 @@ function markMobileAutoKeyboardDirectFocusIntent(event) {
         return;
     }
 
+    const now = Date.now();
+    const generalEditableTarget = resolveGeneralEditableTarget(event.target);
+
+    if (generalEditableTarget instanceof HTMLElement) {
+        extensionState.mobileProtectedEditableTarget = generalEditableTarget;
+        extensionState.mobileProtectedEditableAt = now;
+        extensionState.mobileProtectedEditableDismissed = false;
+        extensionState.mobileLastEditableTapAt = now;
+        extensionState.mobileAutoKeyboardNeedsResumeBlur = false;
+    } else if (keyboardTarget instanceof HTMLElement) {
+        extensionState.mobileProtectedEditableTarget = keyboardTarget;
+        extensionState.mobileProtectedEditableAt = now;
+        extensionState.mobileProtectedEditableDismissed = false;
+        extensionState.mobileLastEditableTapAt = now;
+    } else {
+        // 用户主动点在输入框外部区域，立即解除软键盘保护窗，确保收起键盘或点击按钮零延迟
+        dismissMobileProtectedEditableWindow();
+    }
+
     if (keyboardTarget instanceof HTMLElement && shouldTrackMobileAutoKeyboardDirectFocusIntent(keyboardTarget)) {
         extensionState.mobileAutoKeyboardDirectFocusTarget = keyboardTarget;
-        extensionState.mobileAutoKeyboardDirectFocusAt = Date.now();
+        extensionState.mobileAutoKeyboardDirectFocusAt = now;
         extensionState.mobileAutoKeyboardNeedsResumeBlur = false;
     }
 }
@@ -980,6 +1203,17 @@ function handleMobileAutoKeyboardFocusIn(event) {
         extensionState.mobileAutoKeyboardAuthorizedTarget = target;
     }
 
+    if (
+        isMobile()
+        && isGeneralEditableElement(target)
+        && target === extensionState.mobileProtectedEditableTarget
+        && !extensionState.mobileProtectedEditableDismissed
+    ) {
+        const now = Date.now();
+        extensionState.mobileProtectedEditableAt = now;
+        extensionState.mobileLastEditableTapAt = now;
+    }
+
     if (!shouldSuppressMobileAutoKeyboardFocus(target)) {
         return;
     }
@@ -998,14 +1232,29 @@ function handleMobileAutoKeyboardFocusOut(event) {
     }
 }
 
+function handleMobileAutoKeyboardKeydown(event) {
+    if (!isMobile()) {
+        return;
+    }
+
+    if (event.key === 'Escape') {
+        dismissMobileProtectedEditableWindow();
+        return;
+    }
+
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+        dismissMobileProtectedEditableWindow();
+    }
+}
+
 function blurMobileAutoKeyboardTarget(target) {
     if (document.activeElement === target) {
-        target.blur();
+        runWithMobileKeyboardInternalBlur(() => target.blur());
     }
 
     const blurAgain = () => {
         if (document.activeElement === target && shouldSuppressMobileAutoKeyboardFocus(target)) {
-            target.blur();
+            runWithMobileKeyboardInternalBlur(() => target.blur());
         }
     };
 
@@ -1115,8 +1364,23 @@ function scheduleMobileChatEntryKeyboardBlur() {
 
 function blurMobileChatEntryKeyboardTargetIfNeeded() {
     const target = document.activeElement;
-    if (target instanceof HTMLElement && target.matches(MOBILE_CHAT_ENTRY_KEYBOARD_TARGET_SELECTOR) && shouldSuppressMobileAutoKeyboardFocus(target)) {
-        target.blur();
+    if (!(target instanceof HTMLElement)) {
+        return;
+    }
+
+    if (target.matches(MOBILE_CHAT_ENTRY_KEYBOARD_TARGET_SELECTOR) && shouldSuppressMobileAutoKeyboardFocus(target)) {
+        runWithMobileKeyboardInternalBlur(() => target.blur());
+        return;
+    }
+
+    // 切后台返回时，若残留聚焦在任意第三方插件输入框且用户切回后未重新点击它，也自动失焦防止软键盘意外弹起
+    if (
+        settings.mobileAutoKeyboardSuppressionEnabled
+        && isMobile()
+        && isGeneralEditableElement(target)
+        && extensionState.mobileProtectedEditableTarget !== target
+    ) {
+        runWithMobileKeyboardInternalBlur(() => target.blur());
     }
 }
 
@@ -1124,6 +1388,7 @@ function clearMobileAutoKeyboardDirectFocusIntent() {
     extensionState.mobileAutoKeyboardDirectFocusTarget = null;
     extensionState.mobileAutoKeyboardDirectFocusAt = 0;
     extensionState.mobileAutoKeyboardAuthorizedTarget = null;
+    dismissMobileProtectedEditableWindow();
 }
 
 export {

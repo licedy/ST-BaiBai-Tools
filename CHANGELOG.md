@@ -2,6 +2,26 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.4] - 2026-12-23
+### 预设原厂留底「指纹瘦身」跨设备自动同步 & 防误点保护
+- **预设原厂留底支持随 `data` 配置文件跨设备自动同步（体积瘦身 50 倍以上，且零占用 10MB 网页小存储）**：
+  - 在 `src/preset/upgradeMigrateCore.js` 新增双哈希内容指纹（`computePromptContentHash`）与精简快照格式（`compactBaselineSnapshot` / `compactBaselinesMap`），仅保存条目标识、名称、开关状态、非默认属性与短指纹，不保存整篇数万字原文；`comparePromptPayloads` 无缝兼容指纹模式与全文模式，三方升级合并、魔改识别、作者更新保护与红绿正文对比效果与原先 100% 一致。
+  - 在 `src/preset/globalLibrarySyncCore.js` 与 `src/preset/globalLibrary.js` 新增逐套预设跨端合并逻辑（`mergePresetUpgradeBaselinesMaps`），将精简指纹留底同步存入酒馆随 `data` 同步的配置文件（`extension_settings.baiBaiToolkit.presetUpgradeBaselines`）并保留本机大仓库备份；电脑端刷新一次即自动把原有本机全文留底无损瘦身并写回同步配置，手机端同步后自动获得完整原厂留底。
+- **「记录原厂底子」按钮增加两步防误点确认**：
+  - 在 `src/preset/upgradeMigrate.js` 中将手动「记录原厂底子」按钮改为 5 秒内二次点击确认并提示仅适用于刚导入且尚未修改的作者原版预设，防止在已魔改预设上误点覆盖原始对比基准。
+- 补充指纹留底三方等价性测试与跨端合并测试（`scripts/test-preset-upgrade-migrate.mjs`、`scripts/test-global-library-sync.mjs`）。
+
+## [1.6.3] - 2026-12-23
+### 全局库跨设备同步修复 & 移动端全插件软键盘防回弹防卡顿
+- **恢复并升级预设全局库跨设备同步（电脑 ↔ 手机同步无损，且零占用 10MB 网页小存储）**：
+  - 将预设全局库条目（`presetGlobalPromptLibrary`）主存储迁入酒馆原生随 `data` 目录同步的扩展配置文件（`extension_settings.baiBaiToolkit` / `settings.json`），同时保留本机大仓库备份，彻底避免占用 10MB `localStorage` 配额。
+  - 新增纯逻辑版本合并核心 `src/preset/globalLibrarySyncCore.js` 与启动静默回填（`hydratePresetGlobalPromptLibrarySyncOnStartup`）：电脑端刷新一次即可自动把本机大仓库里原有的全局库条目无损写回同步配置，手机端同步后自动完整显示；「预设原厂留底」仍严格保留在本机大仓库，不挤占配置文件与网页存储。
+- **移动端软键盘防反复弹出/收起与防卡顿全插件覆盖**：
+  - 新增纯逻辑判定核心 `src/chat/mobileKeyboardCore.js`，将 `src/chat/mobileKeyboard.js` 的移动端软键盘守护从酒馆正文/聊天输入框扩展至**所有第三方插件面板与弹窗中的可编辑控件**（`<input>`、`<textarea>`、`[contenteditable]`）：在点击输入后软键盘弹起保护窗口内（650ms / 500ms），拦截插件弹窗或宿主触发的误 `.blur()`、非输入容器抢占焦点与重复 `.focus()`；用户主动点外部、按 `Escape` 或单行回车则瞬间解除保护；从后台切回时一并清理残留聚焦的插件输入框。
+  - 在 `src/features/miscPatches.js` 新增移动端纯竖向键盘 `window.resize` 风暴合并器（宽度不变仅高度抖动时拦截中间动画帧、停稳 180ms 后统一补发 1 次 `resize`，横竖屏旋转立即放行），避免第三方插件在键盘弹出瞬间反复重排卡顿与触发键盘回弹。
+  - 扩展 `src/chat/keyboardScanReduction.js` 在移动端下跳过全页面冗余 `.custom_interactable` 键盘焦点扫描（桌面端仍仅限 `#chat`），并将 `src/preset/dragCustom.js` 移动端全局 `touchstart` 监听改为 `passive: true`，消除点击第三方插件输入框前的触控阻塞。
+- 新增单元测试 `scripts/test-global-library-sync.mjs` 与 `scripts/test-mobile-keyboard-guard.mjs`。
+
 ## [1.6.2] - 2026-12-23
 ### 状态栏渲染守护防冲突与双份渲染修复
 - **彻底加固「未隐藏楼层状态栏自动补救渲染」（`src/chat/statusBarRenderGuard.js` / `statusBarRenderGuardCore.js`）**：

@@ -51,7 +51,7 @@ function installPresetDragOptimizationHandlers() {
 
     document.addEventListener('pointerdown', handlers.pointerdown, true);
     document.addEventListener('mousedown', handlers.mousedown, true);
-    document.addEventListener('touchstart', handlers.touchstart, { capture: true, passive: false });
+    document.addEventListener('touchstart', handlers.touchstart, { capture: true, passive: isMobile() });
     document.addEventListener('click', handlers.click, true);
     extensionState[PRESET_DRAG_HANDLER_KEY] = handlers;
 }

@@ -37,6 +37,133 @@ function normalizeNewlines(value) {
     return String(value ?? '').replace(/\r\n?/g, '\n');
 }
 
+function computePromptContentHash(content) {
+    const text = normalizeNewlines(content);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        h1 ^= code;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= (code + ((i + 1) & 0xff));
+        h2 = Math.imul(h2, 0x85ebca6b);
+    }
+
+    h1 ^= h1 >>> 16;
+    h1 = Math.imul(h1, 0x7feb352d);
+    h1 ^= h1 >>> 15;
+    h2 ^= h2 >>> 13;
+    h2 = Math.imul(h2, 0xc2b2ae35);
+    h2 ^= h2 >>> 16;
+
+    return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+function compactBaselineEntry(entry) {
+    if (!entry || typeof entry !== 'object') {
+        return null;
+    }
+
+    const identifier = String(entry.identifier || '').trim();
+    if (!identifier) {
+        return null;
+    }
+
+    const compact = {
+        identifier,
+        name: String(entry.name ?? '').trim() || identifier,
+        enabled: entry.enabled !== false,
+        contentHash: typeof entry.contentHash === 'string' && entry.contentHash
+            ? entry.contentHash
+            : computePromptContentHash(entry.content),
+    };
+
+    const role = normalizeRole(entry.role);
+    if (role !== 'system') {
+        compact.role = role;
+    }
+
+    const position = normalizeInjectionPosition(entry.injection_position);
+    if (position === 1) {
+        compact.injection_position = 1;
+        const depth = normalizeFiniteNumber(entry.injection_depth, 4);
+        const order = normalizeFiniteNumber(entry.injection_order, 100);
+        if (depth !== 4) {
+            compact.injection_depth = depth;
+        }
+        if (order !== 100) {
+            compact.injection_order = order;
+        }
+    }
+
+    const triggers = normalizeInjectionTrigger(entry.injection_trigger);
+    if (triggers.length > 0) {
+        compact.injection_trigger = triggers;
+    }
+
+    if (Boolean(entry.forbid_overrides)) {
+        compact.forbid_overrides = true;
+    }
+    if (Boolean(entry.marker)) {
+        compact.marker = true;
+    }
+    if (Boolean(entry.system_prompt)) {
+        compact.system_prompt = true;
+    }
+
+    return compact;
+}
+
+function compactBaselineSnapshot(snapshot, fallbackName = '') {
+    if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.entries)) {
+        return null;
+    }
+
+    const entries = [];
+    for (const entry of snapshot.entries) {
+        const compacted = compactBaselineEntry(entry);
+        if (compacted) {
+            entries.push(compacted);
+        }
+    }
+
+    if (entries.length === 0) {
+        return null;
+    }
+
+    const capturedAt = Number(snapshot.capturedAt || 0) || Date.now();
+    const lastUsedAt = Number(snapshot.lastUsedAt || 0) || capturedAt;
+
+    return {
+        version: 2,
+        compact: true,
+        presetName: String(snapshot.presetName || fallbackName || '').trim(),
+        capturedAt,
+        lastUsedAt,
+        entries,
+    };
+}
+
+function compactBaselinesMap(rawMap) {
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+        return {};
+    }
+
+    const result = {};
+    for (const [presetName, snapshot] of Object.entries(rawMap)) {
+        const key = String(presetName || '').trim();
+        if (!key) {
+            continue;
+        }
+        const compacted = compactBaselineSnapshot(snapshot, key);
+        if (compacted) {
+            result[key] = compacted;
+        }
+    }
+    return result;
+}
+
 function normalizePresetEntryName(name) {
     return String(name ?? '')
         .trim()
@@ -279,10 +406,21 @@ function comparePromptPayloads(left, right) {
     }
 
     const changedFields = [];
-    const leftContent = normalizeNewlines(left.content);
-    const rightContent = normalizeNewlines(right.content);
-    if (leftContent !== rightContent) {
-        changedFields.push('content');
+    const leftHasHash = typeof left.contentHash === 'string' && left.contentHash.length > 0;
+    const rightHasHash = typeof right.contentHash === 'string' && right.contentHash.length > 0;
+
+    if (leftHasHash || rightHasHash) {
+        const leftHash = leftHasHash ? left.contentHash : computePromptContentHash(left.content);
+        const rightHash = rightHasHash ? right.contentHash : computePromptContentHash(right.content);
+        if (leftHash !== rightHash) {
+            changedFields.push('content');
+        }
+    } else {
+        const leftContent = normalizeNewlines(left.content);
+        const rightContent = normalizeNewlines(right.content);
+        if (leftContent !== rightContent) {
+            changedFields.push('content');
+        }
     }
 
     if (normalizeRole(left.role) !== normalizeRole(right.role)) {
@@ -1087,8 +1225,12 @@ export {
     buildDefaultAnchorFromRuntime,
     buildGlobalLibraryPlacementRecord,
     buildPresetUpgradeMigrationPlan,
+    compactBaselineEntry,
+    compactBaselineSnapshot,
+    compactBaselinesMap,
     comparePromptPayloads,
     computeEntryAnchorFromEntries,
+    computePromptContentHash,
     createPresetSnapshot,
     describePayloadChanges,
     extractPresetPromptOrder,

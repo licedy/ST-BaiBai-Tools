@@ -5,6 +5,8 @@ import { extension_settings } from '@sillytavern/scripts/extensions';
 import { power_user } from '@sillytavern/scripts/power-user';
 import { favsToHotswap, isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { debounce } from '@sillytavern/scripts/utils';
+import { MOBILE_KEYBOARD_RESIZE_SETTLE_MS } from '../chat/constants.js';
+import { isEditableInputDescriptor, isMobileVerticalKeyboardResize } from '../chat/mobileKeyboardCore.js';
 import { LOG_PREFIX, TRANSLATE_MESSAGE_UPDATED_OPTIMIZATION_KEY } from './constants.js';
 import { extensionState, settings } from './state.js';
 
@@ -232,7 +234,120 @@ function schedulePowerUserResizePatchRetry() {
     }, 500);
 }
 
+function isActiveElementEditableForMobileResize() {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!(active instanceof HTMLElement)) {
+        return false;
+    }
+
+    if (isEditableInputDescriptor({
+        tagName: active.tagName,
+        type: active instanceof HTMLInputElement ? active.type : '',
+        contentEditable: active.isContentEditable ? 'true' : active.getAttribute('contenteditable'),
+        disabled: Boolean(active.disabled),
+        readOnly: Boolean(active.readOnly),
+    })) {
+        return true;
+    }
+
+    return Boolean(active.closest?.('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]'));
+}
+
+function installMobileKeyboardResizeThrottle() {
+    if (extensionState.mobileKeyboardResizeThrottleState?.installed || typeof window === 'undefined') {
+        return;
+    }
+
+    const throttleState = {
+        installed: true,
+        lastWidth: Number(window.innerWidth || 0),
+        lastHeight: Number(window.innerHeight || 0),
+        settleTimer: null,
+        dispatchingSettledResize: false,
+        handler: null,
+    };
+
+    const captureResizeHandler = (event) => {
+        if (throttleState.dispatchingSettledResize) {
+            throttleState.lastWidth = Number(window.innerWidth || throttleState.lastWidth);
+            throttleState.lastHeight = Number(window.innerHeight || throttleState.lastHeight);
+            return;
+        }
+
+        const nextWidth = Number(window.innerWidth || 0);
+        const nextHeight = Number(window.innerHeight || 0);
+        const recentEditableTapMsAgo = Date.now() - Number(extensionState.mobileLastEditableTapAt || 0);
+
+        const shouldCoalesce = isMobileVerticalKeyboardResize({
+            isMobileDevice: isMobile(),
+            enabled: Boolean(settings.resizeGuardEnabled),
+            prevWidth: throttleState.lastWidth,
+            nextWidth,
+            prevHeight: throttleState.lastHeight,
+            nextHeight,
+            editableFocused: isActiveElementEditableForMobileResize(),
+            recentEditableTapMsAgo,
+        });
+
+        if (!shouldCoalesce) {
+            throttleState.lastWidth = nextWidth;
+            throttleState.lastHeight = nextHeight;
+            if (throttleState.settleTimer) {
+                clearTimeout(throttleState.settleTimer);
+                throttleState.settleTimer = null;
+            }
+            return;
+        }
+
+        // 移动端软键盘动画期间仅竖向高度连续变化：拦截中间帧风暴，停稳后统一补发 1 次 resize
+        throttleState.lastHeight = nextHeight;
+        event.stopImmediatePropagation();
+
+        if (throttleState.settleTimer) {
+            clearTimeout(throttleState.settleTimer);
+        }
+
+        throttleState.settleTimer = setTimeout(() => {
+            throttleState.settleTimer = null;
+            if (!throttleState.installed) {
+                return;
+            }
+            throttleState.lastWidth = Number(window.innerWidth || throttleState.lastWidth);
+            throttleState.lastHeight = Number(window.innerHeight || throttleState.lastHeight);
+            throttleState.dispatchingSettledResize = true;
+            try {
+                window.dispatchEvent(new Event('resize'));
+            } finally {
+                throttleState.dispatchingSettledResize = false;
+            }
+        }, MOBILE_KEYBOARD_RESIZE_SETTLE_MS);
+    };
+
+    throttleState.handler = captureResizeHandler;
+    window.addEventListener('resize', captureResizeHandler, true);
+    extensionState.mobileKeyboardResizeThrottleState = throttleState;
+}
+
+function removeMobileKeyboardResizeThrottle() {
+    const throttleState = extensionState.mobileKeyboardResizeThrottleState;
+    if (!throttleState?.installed) {
+        return;
+    }
+
+    throttleState.installed = false;
+    if (throttleState.settleTimer) {
+        clearTimeout(throttleState.settleTimer);
+        throttleState.settleTimer = null;
+    }
+    if (typeof throttleState.handler === 'function') {
+        window.removeEventListener('resize', throttleState.handler, true);
+    }
+    extensionState.mobileKeyboardResizeThrottleState = null;
+}
+
 function patchPowerUserResizeHandler() {
+    installMobileKeyboardResizeThrottle();
+
     if (extensionState.powerUserResizeReplacement) {
         clearPowerUserResizePatchRetry();
         return;
@@ -346,6 +461,7 @@ function patchPowerUserResizeHandler() {
 }
 
 function restorePowerUserResizeHandler() {
+    removeMobileKeyboardResizeThrottle();
     clearPowerUserResizePatchRetry();
     const replacementHandler = extensionState.powerUserResizeReplacement;
     const originalHandler = extensionState.originalPowerUserResizeHandler;

@@ -4,6 +4,7 @@ import {
     buildDefaultAnchorFromRuntime,
     buildGlobalLibraryPlacementRecord,
     buildPresetUpgradeMigrationPlan,
+    compactBaselineSnapshot,
     computeEntryAnchorFromEntries,
     createPresetSnapshot,
     getPresetFamilyKey,
@@ -326,4 +327,24 @@ test('global library placement records exact neighbor slots, groups, and enabled
     const chatIdx = liveEntries1210.findIndex(item => item.identifier === 'chatHistory');
     assert.equal(bottomResolved.index, chatIdx + 1); // 紧跟在 Chat History 之后、后置指令之前
     assert.equal(bottomResolved.enabled, false);
+});
+
+test('compact fingerprint baseline produces identical 3-way migration plan as full-text baseline', () => {
+    const fullBaseline = createPresetSnapshot(buildBaselineV12(), { presetName: '灵动 v1.2', capturedAt: 1000 });
+    const compactBaseline = compactBaselineSnapshot(fullBaseline, '灵动 v1.2');
+    const sourceSnapshot = createPresetSnapshot(buildUserCustomizedV12(), { presetName: '灵动 v1.2', capturedAt: 2000 });
+    const targetSnapshot = createPresetSnapshot(buildAuthorV13(), { presetName: '灵动 v1.3', capturedAt: 3000 });
+
+    const fullPlan = buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, baselineSnapshot: fullBaseline });
+    const compactPlan = buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, baselineSnapshot: compactBaseline });
+
+    assert.equal(compactBaseline.compact, true);
+    assert.equal(compactBaseline.entries.every(entry => typeof entry.content === 'undefined' && typeof entry.contentHash === 'string'), true);
+    assert.deepEqual(compactPlan.summary, fullPlan.summary);
+    assert.deepEqual(compactPlan.addedEntries.map(item => item.id), fullPlan.addedEntries.map(item => item.id));
+    assert.deepEqual(compactPlan.toggleChanges.map(item => item.id), fullPlan.toggleChanges.map(item => item.id));
+    assert.deepEqual(compactPlan.contentChanges.map(item => item.id), fullPlan.contentChanges.map(item => item.id));
+    assert.deepEqual(compactPlan.conflicts.map(item => item.id), fullPlan.conflicts.map(item => item.id));
+    assert.ok(compactPlan.contentChanges[0].diffPreview);
+    assert.deepEqual(compactPlan.contentChanges[0].diffPreview, fullPlan.contentChanges[0].diffPreview);
 });

@@ -1,13 +1,17 @@
+import { saveSettingsDebounced } from '@sillytavern/script';
+import { extension_settings } from '@sillytavern/scripts/extensions';
 import { t } from '@sillytavern/scripts/i18n';
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import { uuidv4 } from '@sillytavern/scripts/utils';
-import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_UPGRADE_BASELINE_KEY, PRESET_UPGRADE_BASELINE_STORE, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
+import { SETTINGS_KEY } from '../features/constants.js';
+import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_UPGRADE_BASELINE_KEY, PRESET_UPGRADE_BASELINE_MAX_COUNT, PRESET_UPGRADE_BASELINE_STORE, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
+import { mergePresetUpgradeBaselinesMaps, pickBestGlobalLibrarySnapshot } from './globalLibrarySyncCore.js';
 import { getPresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { closePresetPromptActionMenus, createUniquePresetPromptIdentifier, handlePresetPromptActionButtonClick, refreshPresetPromptListAfterCopy } from './listActions.js';
 import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithoutTokenStats } from './switchFast.js';
-import { buildDefaultAnchorFromRuntime, buildGlobalLibraryPlacementRecord, getPresetFamilyKey, normalizeGlobalLibraryPlacementRecord, normalizePresetEntryName, resolveGlobalLibraryPlacementForOrder } from './upgradeMigrateCore.js';
+import { buildDefaultAnchorFromRuntime, buildGlobalLibraryPlacementRecord, compactBaselineSnapshot, compactBaselinesMap, getPresetFamilyKey, normalizeGlobalLibraryPlacementRecord, normalizePresetEntryName, resolveGlobalLibraryPlacementForOrder } from './upgradeMigrateCore.js';
 import { readCurrentPresetExtensionField, setObjectPath } from './util.js';
 import { applyPresetVueDragGestureOptions, getPresetVuePromptDragHandleSelector, isPresetVuePromptDragStartFiltered, notifyPresetVuePromptDragStarted } from './vueDrag.js';
 import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, isPresetVuePromptGroupBodyMounted, markPresetVuePromptListSyncSignatureCurrent, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
@@ -893,6 +897,95 @@ function normalizePresetGlobalPromptLibraryName(name) {
 let localGlobalLibraryIdbPromise = null;
 let legacyLocalStorageMirrorsPurged = false;
 const LOCAL_STORAGE_FALLBACK_MAX_CHARS = 512 * 1024;
+const GLOBAL_LIBRARY_SETTINGS_FIELD = 'presetGlobalPromptLibrary';
+const UPGRADE_BASELINES_SETTINGS_FIELD = 'presetUpgradeBaselines';
+
+function isGlobalLibraryStoreKey(storeName, key) {
+    return storeName === PRESET_GLOBAL_LIBRARY_STORE && key === PRESET_GLOBAL_LIBRARY_KEY;
+}
+
+function isUpgradeBaselinesStoreKey(storeName, key) {
+    return storeName === PRESET_UPGRADE_BASELINE_STORE && key === PRESET_UPGRADE_BASELINE_KEY;
+}
+
+function readGlobalLibraryFromExtensionSettings() {
+    try {
+        const container = extension_settings?.[SETTINGS_KEY];
+        const raw = container && typeof container === 'object'
+            ? container[GLOBAL_LIBRARY_SETTINGS_FIELD]
+            : settings?.[GLOBAL_LIBRARY_SETTINGS_FIELD];
+        if (!raw || typeof raw !== 'object') {
+            return null;
+        }
+        return JSON.parse(JSON.stringify(raw));
+    } catch {
+        return null;
+    }
+}
+
+function writeGlobalLibraryToExtensionSettings(value, { persist = true } = {}) {
+    try {
+        if (!extension_settings || typeof extension_settings !== 'object') {
+            return false;
+        }
+        if (!extension_settings[SETTINGS_KEY] || typeof extension_settings[SETTINGS_KEY] !== 'object') {
+            extension_settings[SETTINGS_KEY] = {};
+        }
+        const cloned = value && typeof value === 'object'
+            ? JSON.parse(JSON.stringify(value))
+            : null;
+        extension_settings[SETTINGS_KEY][GLOBAL_LIBRARY_SETTINGS_FIELD] = cloned;
+        if (settings && typeof settings === 'object') {
+            settings[GLOBAL_LIBRARY_SETTINGS_FIELD] = cloned;
+        }
+        if (persist && typeof saveSettingsDebounced === 'function') {
+            saveSettingsDebounced();
+        }
+        return true;
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to write global prompt library to extension_settings`, error);
+        return false;
+    }
+}
+
+function readUpgradeBaselinesFromExtensionSettings() {
+    try {
+        const container = extension_settings?.[SETTINGS_KEY];
+        const raw = container && typeof container === 'object'
+            ? container[UPGRADE_BASELINES_SETTINGS_FIELD]
+            : settings?.[UPGRADE_BASELINES_SETTINGS_FIELD];
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            return null;
+        }
+        return JSON.parse(JSON.stringify(raw));
+    } catch {
+        return null;
+    }
+}
+
+function writeUpgradeBaselinesToExtensionSettings(value, { persist = true } = {}) {
+    try {
+        if (!extension_settings || typeof extension_settings !== 'object') {
+            return false;
+        }
+        if (!extension_settings[SETTINGS_KEY] || typeof extension_settings[SETTINGS_KEY] !== 'object') {
+            extension_settings[SETTINGS_KEY] = {};
+        }
+        const compacted = compactBaselinesMap(value);
+        const cloned = JSON.parse(JSON.stringify(compacted));
+        extension_settings[SETTINGS_KEY][UPGRADE_BASELINES_SETTINGS_FIELD] = cloned;
+        if (settings && typeof settings === 'object') {
+            settings[UPGRADE_BASELINES_SETTINGS_FIELD] = cloned;
+        }
+        if (persist && typeof saveSettingsDebounced === 'function') {
+            saveSettingsDebounced();
+        }
+        return true;
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to write compact upgrade baselines to extension_settings`, error);
+        return false;
+    }
+}
 
 function getPresetGlobalLibraryLocalStorageFallbackKey(storeName = PRESET_GLOBAL_LIBRARY_STORE, key = PRESET_GLOBAL_LIBRARY_KEY) {
     return `${PRESET_GLOBAL_LIBRARY_DATABASE}:${storeName}:${key}`;
@@ -907,6 +1000,21 @@ function removeLegacyLocalStorageFallbackKey(storeName, key) {
         localStorage.removeItem(getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key));
     } catch (error) {
         console.debug(`${LOG_PREFIX} Failed to remove legacy localStorage key`, error);
+    }
+}
+
+function readLegacyLocalStorageKey(storeName, key) {
+    if (typeof localStorage === 'undefined') {
+        return null;
+    }
+    try {
+        const raw = localStorage.getItem(getPresetGlobalLibraryLocalStorageFallbackKey(storeName, key));
+        if (raw === null) {
+            return null;
+        }
+        return JSON.parse(raw);
+    } catch {
+        return null;
     }
 }
 
@@ -950,9 +1058,37 @@ async function migrateAndPurgeLegacyLocalStorageKey(db, storeName, key) {
 
     try {
         const existing = await idbGetKey(db, storeName, key);
+        const parsed = JSON.parse(raw);
         if (existing === undefined) {
-            const parsed = JSON.parse(raw);
             await idbPutKey(db, storeName, key, parsed);
+        }
+        if (isGlobalLibraryStoreKey(storeName, key)) {
+            const existingSettings = readGlobalLibraryFromExtensionSettings();
+            const picked = pickBestGlobalLibrarySnapshot({
+                settingsData: existingSettings,
+                indexedDbData: existing !== undefined ? existing : null,
+                localStorageData: parsed,
+            });
+            if (picked.exists && picked.needsSettingsBackfill) {
+                writeGlobalLibraryToExtensionSettings(picked.value, { persist: true });
+            }
+        } else if (isUpgradeBaselinesStoreKey(storeName, key)) {
+            const existingSettings = readUpgradeBaselinesFromExtensionSettings();
+            const merged = mergePresetUpgradeBaselinesMaps({
+                settingsMap: existingSettings,
+                indexedDbMap: existing !== undefined ? existing : null,
+                localStorageMap: parsed,
+                compactFn: compactBaselineSnapshot,
+                maxCount: PRESET_UPGRADE_BASELINE_MAX_COUNT,
+            });
+            if (merged.exists) {
+                if (merged.needsSettingsBackfill) {
+                    writeUpgradeBaselinesToExtensionSettings(merged.mergedMap, { persist: true });
+                }
+                if (merged.needsIndexedDbBackfill) {
+                    await idbPutKey(db, storeName, key, merged.mergedMap);
+                }
+            }
         }
         removeLegacyLocalStorageFallbackKey(storeName, key);
     } catch (error) {
@@ -1006,7 +1142,7 @@ function openPresetGlobalPromptLibraryIndexedDb() {
             };
 
             request.onerror = () => {
-                console.debug(`${LOG_PREFIX} IndexedDB unavailable for global prompt library, using localStorage fallback`, request.error);
+                console.debug(`${LOG_PREFIX} IndexedDB unavailable for global prompt library, using fallback storage`, request.error);
                 localGlobalLibraryIdbPromise = null;
                 resolve(null);
             };
@@ -1029,6 +1165,107 @@ const localPresetGlobalPromptLibraryDatabase = {
     async get(storeName = PRESET_GLOBAL_LIBRARY_STORE, key = PRESET_GLOBAL_LIBRARY_KEY) {
         const db = await openPresetGlobalPromptLibraryIndexedDb();
 
+        // 全局库条目同时对接酒馆配置文件（data/settings.json，随跨端同步）与本机 IndexedDB，
+        // 启动读取时自动取最新有效快照并无损互相回填，且零占用 10MB localStorage 配额。
+        if (isGlobalLibraryStoreKey(storeName, key)) {
+            const settingsData = readGlobalLibraryFromExtensionSettings();
+            let indexedDbData = null;
+
+            if (db) {
+                try {
+                    const idbResult = await idbGetKey(db, storeName, key);
+                    if (idbResult !== undefined) {
+                        indexedDbData = idbResult;
+                    }
+                } catch (error) {
+                    console.debug(`${LOG_PREFIX} IndexedDB read failed for global prompt library`, error);
+                }
+            }
+
+            const localStorageData = readLegacyLocalStorageKey(storeName, key);
+            const picked = pickBestGlobalLibrarySnapshot({
+                settingsData,
+                indexedDbData,
+                localStorageData,
+            });
+
+            if (picked.exists) {
+                const payloadWithTimestamp = {
+                    ...picked.value,
+                    updatedAt: Number(picked.value?.updatedAt || 0) || Date.now(),
+                };
+
+                if (picked.needsSettingsBackfill) {
+                    writeGlobalLibraryToExtensionSettings(payloadWithTimestamp, { persist: true });
+                }
+
+                if (db && picked.needsIndexedDbBackfill) {
+                    try {
+                        await idbPutKey(db, storeName, key, payloadWithTimestamp);
+                    } catch {
+                        // ignore local cache backfill failure
+                    }
+                }
+
+                if (localStorageData !== null) {
+                    removeLegacyLocalStorageFallbackKey(storeName, key);
+                }
+
+                return { exists: true, value: payloadWithTimestamp };
+            }
+
+            return { exists: false, value: null };
+        }
+
+        // 预设原厂留底采用精简指纹格式（体积缩小约 50 倍），同时对接酒馆配置文件（随 data 跨端同步）
+        // 与本机 IndexedDB，启动读取时按预设逐套合并并自动将旧版全文留底无损瘦身回填，零占用 localStorage。
+        if (isUpgradeBaselinesStoreKey(storeName, key)) {
+            const settingsMap = readUpgradeBaselinesFromExtensionSettings();
+            let indexedDbMap = null;
+
+            if (db) {
+                try {
+                    const idbResult = await idbGetKey(db, storeName, key);
+                    if (idbResult !== undefined) {
+                        indexedDbMap = idbResult;
+                    }
+                } catch (error) {
+                    console.debug(`${LOG_PREFIX} IndexedDB read failed for preset upgrade baselines`, error);
+                }
+            }
+
+            const localStorageMap = readLegacyLocalStorageKey(storeName, key);
+            const merged = mergePresetUpgradeBaselinesMaps({
+                settingsMap,
+                indexedDbMap,
+                localStorageMap,
+                compactFn: compactBaselineSnapshot,
+                maxCount: PRESET_UPGRADE_BASELINE_MAX_COUNT,
+            });
+
+            if (merged.exists) {
+                if (merged.needsSettingsBackfill) {
+                    writeUpgradeBaselinesToExtensionSettings(merged.mergedMap, { persist: true });
+                }
+
+                if (db && merged.needsIndexedDbBackfill) {
+                    try {
+                        await idbPutKey(db, storeName, key, merged.mergedMap);
+                    } catch {
+                        // ignore local cache backfill failure
+                    }
+                }
+
+                if (localStorageMap !== null) {
+                    removeLegacyLocalStorageFallbackKey(storeName, key);
+                }
+
+                return { exists: true, value: merged.mergedMap };
+            }
+
+            return { exists: false, value: null };
+        }
+
         if (db) {
             try {
                 const idbResult = await idbGetKey(db, storeName, key);
@@ -1038,7 +1275,7 @@ const localPresetGlobalPromptLibraryDatabase = {
                     return { exists: true, value: idbResult };
                 }
             } catch (error) {
-                console.debug(`${LOG_PREFIX} IndexedDB read failed for global prompt library, checking localStorage fallback`, error);
+                console.debug(`${LOG_PREFIX} IndexedDB read failed for store "${storeName}"`, error);
             }
         }
 
@@ -1058,7 +1295,7 @@ const localPresetGlobalPromptLibraryDatabase = {
                     return { exists: true, value: parsed };
                 }
             } catch (error) {
-                console.debug(`${LOG_PREFIX} localStorage read failed for global prompt library`, error);
+                console.debug(`${LOG_PREFIX} localStorage read failed for store "${storeName}"`, error);
             }
         }
 
@@ -1066,28 +1303,48 @@ const localPresetGlobalPromptLibraryDatabase = {
     },
 
     async set(storeName = PRESET_GLOBAL_LIBRARY_STORE, key = PRESET_GLOBAL_LIBRARY_KEY, value = null) {
-        const serializableValue = value && typeof value === 'object'
+        let serializableValue = value && typeof value === 'object'
             ? JSON.parse(JSON.stringify(value))
             : value;
+
+        if (isGlobalLibraryStoreKey(storeName, key) && serializableValue && typeof serializableValue === 'object') {
+            const hasContent = (Array.isArray(serializableValue.items) && serializableValue.items.length > 0)
+                || (Array.isArray(serializableValue.groups) && serializableValue.groups.length > 0);
+            serializableValue.updatedAt = Date.now();
+            serializableValue.explicitClear = !hasContent;
+        } else if (isUpgradeBaselinesStoreKey(storeName, key) && serializableValue && typeof serializableValue === 'object') {
+            serializableValue = compactBaselinesMap(serializableValue);
+        }
+
         const db = await openPresetGlobalPromptLibraryIndexedDb();
+        let savedToSettings = false;
         let savedToIndexedDb = false;
+
+        if (isGlobalLibraryStoreKey(storeName, key)) {
+            savedToSettings = writeGlobalLibraryToExtensionSettings(serializableValue, { persist: true });
+        } else if (isUpgradeBaselinesStoreKey(storeName, key)) {
+            savedToSettings = writeUpgradeBaselinesToExtensionSettings(serializableValue, { persist: true });
+        }
 
         if (db) {
             try {
                 await idbPutKey(db, storeName, key, serializableValue);
                 savedToIndexedDb = true;
-                // IndexedDB 写入成功后绝不再镜像写入 localStorage，并自动清理历史残留键释放配额
+                // 写入成功后绝不再镜像写入 localStorage，并自动清理历史残留键释放配额
                 removeLegacyLocalStorageFallbackKey(storeName, key);
             } catch (error) {
-                console.debug(`${LOG_PREFIX} IndexedDB write failed for global prompt library`, error);
+                console.debug(`${LOG_PREFIX} IndexedDB write failed for store "${storeName}"`, error);
             }
         }
 
-        if (savedToIndexedDb) {
+        if (savedToSettings || savedToIndexedDb) {
+            if (savedToSettings) {
+                removeLegacyLocalStorageFallbackKey(storeName, key);
+            }
             return { ok: true };
         }
 
-        // 预设原厂留底体积较大，禁止写入 5~10MB 限额的 localStorage 以防挤爆网页存储
+        // 预设原厂留底严禁写入 5~10MB 限额的 localStorage 以防挤爆网页存储
         if (storeName === PRESET_UPGRADE_BASELINE_STORE) {
             removeLegacyLocalStorageFallbackKey(storeName, key);
             return { ok: false, skippedLocalStorage: true };
@@ -1107,6 +1364,13 @@ const localPresetGlobalPromptLibraryDatabase = {
         throw new Error('IndexedDB unavailable and payload exceeds safe localStorage fallback limit');
     },
 };
+
+function hydratePresetGlobalPromptLibrarySyncOnStartup() {
+    void Promise.all([
+        localPresetGlobalPromptLibraryDatabase.get(PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_KEY),
+        localPresetGlobalPromptLibraryDatabase.get(PRESET_UPGRADE_BASELINE_STORE, PRESET_UPGRADE_BASELINE_KEY),
+    ]).catch(() => {});
+}
 
 async function ensureBaiBaoKuBridge() {
     return {
@@ -3082,6 +3346,7 @@ export {
     getPresetGlobalPromptLibraryItem,
     getPresetPromptIdFromAction,
     handlePresetGlobalLibraryDrop,
+    hydratePresetGlobalPromptLibrarySyncOnStartup,
     insertPresetGlobalLibraryGroupToCurrentPreset,
     insertPresetGlobalLibraryItemsToCurrentPreset,
     insertPresetGlobalPromptLibraryItemToCurrentPreset,

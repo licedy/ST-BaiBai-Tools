@@ -31,6 +31,7 @@ worldInfoPageOptimization.configureWorldInfoPageOptimization({
 });
 
 initializeSettings();
+presetOptimizations.hydratePresetGlobalPromptLibrarySyncOnStartup();
 
 if (!extensionState.installed) {
     extensionState.installed = true;

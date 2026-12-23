@@ -5,6 +5,7 @@
 // 本模块通过给 #chat 标记 .not_focusable 并短路 #chat 子树内的 legacy-controls 选择器扫描，
 // 在纯前端彻底消除流式生成与长聊天渲染时的冗余 DOM 扫描开销。
 import { event_types, eventSource } from '@sillytavern/script';
+import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { extensionState, settings } from './state.js';
 
 const KEYBOARD_SCAN_REDUCTION_STATE_KEY = 'chatKeyboardScanReductionState';
@@ -59,7 +60,7 @@ function installKeyboardScanQuerySelectorAllPatch() {
             && typeof selector === 'string'
             && selector.includes(KEYBOARD_SCAN_SELECTOR_MARKER)
             && this instanceof Element
-            && (this.id === 'chat' || this.closest?.('#chat') !== null)
+            && (isMobile() || this.id === 'chat' || this.closest?.('#chat') !== null)
         ) {
             return [];
         }
