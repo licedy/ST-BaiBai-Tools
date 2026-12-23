@@ -428,6 +428,64 @@ function uninstallPresetUpgradeMigrate() {
     state.installed = false;
 }
 
+function resolveUpgradeMigrateThemeTokens() {
+    let isLight = false;
+    let bodyColor = '';
+
+    try {
+        const probe = document.querySelector('#left-nav-panel, #completion_prompt_manager, .drawer-content') || document.body;
+        const computed = probe ? getComputedStyle(probe) : null;
+        bodyColor = computed?.color || '';
+        const bgCandidate = getComputedStyle(document.documentElement).getPropertyValue('--SmartThemeBlurTintColor').trim()
+            || computed?.backgroundColor
+            || '';
+        const rgbMatch = bgCandidate.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (rgbMatch) {
+            const r = Number(rgbMatch[1]);
+            const g = Number(rgbMatch[2]);
+            const b = Number(rgbMatch[3]);
+            const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            isLight = luminance > 0.58;
+        } else if (bodyColor) {
+            const textMatch = bodyColor.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+            if (textMatch) {
+                const lum = (0.299 * Number(textMatch[1]) + 0.587 * Number(textMatch[2]) + 0.114 * Number(textMatch[3])) / 255;
+                isLight = lum < 0.45;
+            }
+        }
+    } catch {
+        // fallback to dark defaults
+    }
+
+    if (isLight) {
+        return {
+            bg: '#f7f7f9',
+            surface: '#efeff3',
+            cardBg: '#ffffff',
+            text: '#1f2329',
+            border: 'rgba(31, 35, 41, 0.16)',
+            diffBg: '#f2f3f6',
+            delText: '#b42318',
+            delBg: 'rgba(217, 45, 32, 0.14)',
+            addText: '#067647',
+            addBg: 'rgba(16, 185, 129, 0.15)',
+        };
+    }
+
+    return {
+        bg: '#1c1f26',
+        surface: '#242833',
+        cardBg: '#222630',
+        text: '#eceef2',
+        border: 'rgba(255, 255, 255, 0.16)',
+        diffBg: '#14171d',
+        delText: '#ff9494',
+        delBg: 'rgba(232, 102, 102, 0.16)',
+        addText: '#7ee2a8',
+        addBg: 'rgba(74, 184, 122, 0.16)',
+    };
+}
+
 function ensureUpgradeMigrateStyles() {
     if (document.getElementById(PRESET_UPGRADE_MIGRATE_STYLE_ID)) {
         return;
@@ -440,33 +498,38 @@ function ensureUpgradeMigrateStyles() {
     position: fixed;
     inset: 0;
     z-index: 9992;
-    background: rgba(0, 0, 0, 0.62);
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 12px;
+    padding: 10px;
     box-sizing: border-box;
+    overscroll-behavior: contain;
 }
 .bbt-um-dialog {
     width: min(680px, 100%);
-    max-height: min(86dvh, 780px);
+    max-height: min(88vh, 800px);
+    max-height: min(88dvh, 800px);
     display: flex;
     flex-direction: column;
-    background: var(--SmartThemeBlurTintColor, #1e2028);
-    color: var(--SmartThemeBodyColor, #e8e8ec);
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
+    background: var(--bbt-um-bg, #1c1f26);
+    color: var(--bbt-um-text, #eceef2);
+    border: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.16));
     border-radius: 10px;
     box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
     overflow: hidden;
     font-size: 13px;
 }
 .bbt-um-header {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.14));
 }
 .bbt-um-title {
     font-size: 14.5px;
@@ -474,59 +537,73 @@ function ensureUpgradeMigrateStyles() {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .bbt-um-controls {
+    flex: 0 0 auto;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background: rgba(128, 128, 145, 0.06);
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.12));
+    background: var(--bbt-um-surface, rgba(128, 128, 145, 0.08));
 }
 .bbt-um-controls label {
     font-weight: 600;
     white-space: nowrap;
 }
 .bbt-um-select {
-    flex: 1 1 200px;
+    flex: 1 1 190px;
     min-width: 0;
     margin: 0 !important;
 }
 .bbt-um-status {
-    margin: 0 14px;
-    margin-top: 10px;
+    flex: 0 0 auto;
+    margin: 8px 14px 0;
     padding: 8px 10px;
     border-radius: 7px;
     font-size: 12px;
     line-height: 1.5;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-    background: rgba(128, 128, 145, 0.09);
+    border: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.14));
+    background: var(--bbt-um-surface, rgba(128, 128, 145, 0.09));
 }
 .bbt-um-status.is-threeway {
-    border-color: rgba(74, 184, 122, 0.48);
-    background: rgba(74, 184, 122, 0.1);
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.12);
 }
 .bbt-um-status.is-twoway {
-    border-color: rgba(226, 173, 72, 0.45);
-    background: rgba(226, 173, 72, 0.1);
+    border-color: rgba(217, 148, 30, 0.45);
+    background: rgba(217, 148, 30, 0.12);
 }
 .bbt-um-body {
     flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    padding: 10px 14px 14px;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    -webkit-overflow-scrolling: touch;
 }
 .bbt-um-section {
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+    flex: 0 0 auto;
+    border: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.14));
     border-radius: 8px;
+    background: var(--bbt-um-card-bg, transparent);
     overflow: hidden;
 }
 .bbt-um-section.is-conflict {
-    border-color: rgba(232, 102, 102, 0.52);
+    border-color: rgba(232, 102, 102, 0.55);
+}
+.bbt-um-section.is-collapsed .bbt-um-list {
+    display: none;
 }
 .bbt-um-section-head {
     display: flex;
@@ -534,21 +611,41 @@ function ensureUpgradeMigrateStyles() {
     justify-content: space-between;
     gap: 8px;
     padding: 8px 10px;
-    background: rgba(128, 128, 145, 0.1);
+    background: var(--bbt-um-surface, rgba(128, 128, 145, 0.1));
     font-weight: 700;
     font-size: 12.5px;
+    user-select: none;
+}
+.bbt-um-section-title-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    cursor: pointer;
+}
+.bbt-um-section-chevron {
+    font-size: 11px;
+    opacity: 0.72;
+    transition: transform 0.15s ease;
+    width: 12px;
+    text-align: center;
+}
+.bbt-um-section.is-collapsed .bbt-um-section-chevron {
+    transform: rotate(-90deg);
 }
 .bbt-um-section-head-actions {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
 }
 .bbt-um-mini-btn {
-    font-size: 11px;
-    padding: 2px 7px;
+    font-size: 11.5px;
+    padding: 2px 8px;
     border-radius: 4px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-    background: transparent;
+    border: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.2));
+    background: var(--bbt-um-card-bg, transparent);
     color: inherit;
     cursor: pointer;
 }
@@ -558,7 +655,7 @@ function ensureUpgradeMigrateStyles() {
 }
 .bbt-um-row {
     padding: 8px 10px;
-    border-top: 1px solid rgba(128, 128, 145, 0.14);
+    border-top: 1px solid var(--bbt-um-border, rgba(128, 128, 145, 0.16));
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -572,13 +669,14 @@ function ensureUpgradeMigrateStyles() {
 .bbt-um-row-main input[type="checkbox"] {
     margin: 2px 0 0;
     flex-shrink: 0;
+    cursor: pointer;
 }
 .bbt-um-row-info {
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
 }
 .bbt-um-row-name {
     font-weight: 600;
@@ -586,10 +684,10 @@ function ensureUpgradeMigrateStyles() {
 }
 .bbt-um-row-meta {
     font-size: 11.5px;
-    opacity: 0.78;
     line-height: 1.45;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
 }
 .bbt-um-tag {
@@ -601,44 +699,48 @@ function ensureUpgradeMigrateStyles() {
     font-size: 11px;
 }
 .bbt-um-tag.is-on {
-    background: rgba(74, 184, 122, 0.22);
+    background: var(--bbt-um-add-bg, rgba(74, 184, 122, 0.22));
+    color: var(--bbt-um-add-text, inherit);
 }
 .bbt-um-tag.is-off {
-    background: rgba(232, 102, 102, 0.2);
+    background: var(--bbt-um-del-bg, rgba(232, 102, 102, 0.2));
+    color: var(--bbt-um-del-text, inherit);
 }
 .bbt-um-tag.is-warn {
-    background: rgba(226, 173, 72, 0.24);
+    background: rgba(217, 148, 30, 0.22);
 }
 .bbt-um-diff-box {
     margin-left: 22px;
     margin-top: 3px;
-    padding: 6px 8px;
+    padding: 7px 9px;
     border-radius: 6px;
-    background: rgba(0, 0, 0, 0.22);
-    border: 1px solid rgba(128, 128, 145, 0.2);
+    background: var(--bbt-um-diff-bg, #14171d);
+    border: 1px solid var(--bbt-um-border, rgba(128, 128, 145, 0.24));
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 11.5px;
-    line-height: 1.45;
-    max-height: 180px;
+    line-height: 1.5;
+    max-height: 200px;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
 }
 .bbt-um-diff-line.is-removed {
-    color: #f38b8b;
-    background: rgba(232, 102, 102, 0.12);
-    padding: 0 3px;
+    color: var(--bbt-um-del-text, #ff9494);
+    background: var(--bbt-um-del-bg, rgba(232, 102, 102, 0.16));
+    padding: 1px 4px;
+    border-radius: 3px;
 }
 .bbt-um-diff-line.is-added {
-    color: #7ee2a8;
-    background: rgba(74, 184, 122, 0.14);
-    padding: 0 3px;
+    color: var(--bbt-um-add-text, #7ee2a8);
+    background: var(--bbt-um-add-bg, rgba(74, 184, 122, 0.16));
+    padding: 1px 4px;
+    border-radius: 3px;
 }
 .bbt-um-diff-line.is-context {
-    opacity: 0.65;
+    opacity: 0.72;
 }
 .bbt-um-diff-line.is-ellipsis {
-    opacity: 0.55;
+    opacity: 0.6;
     font-style: italic;
 }
 .bbt-um-empty {
@@ -648,17 +750,21 @@ function ensureUpgradeMigrateStyles() {
     line-height: 1.6;
 }
 .bbt-um-footer {
+    flex: 0 0 auto;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     padding: 10px 14px;
-    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+    border-top: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.14));
 }
 .bbt-um-footer-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     font-size: 12px;
-    opacity: 0.85;
+    opacity: 0.9;
 }
 .bbt-um-footer-actions {
     display: inline-flex;
@@ -853,17 +959,17 @@ async function applySelectedMigrationPlan(plan, selectedIds) {
     try {
         markPresetPromptServiceSettingsSavePending();
         markOpenAiPresetSavePending();
-        await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: true });
+        await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false });
         refreshPromptManagerTokensDebounced('preset upgrade migration');
         const summaryParts = [];
         if (addedCount > 0) summaryParts.push(`缝入 ${addedCount} 条`);
         if (toggledCount > 0) summaryParts.push(`同步开关 ${toggledCount} 项`);
         if (updatedCount > 0) summaryParts.push(`更新内容 ${updatedCount} 项`);
-        toastr.success(`升级迁移已完成并保存：${summaryParts.join('，') || '无变更'}。`);
+        toastr.success(`已应用到当前列表（暂未存盘）：${summaryParts.join('，') || '无变更'}。满意后请手动点击保存预设。`);
         return true;
     } catch (error) {
-        console.debug(`${LOG_PREFIX} Failed to save preset after upgrade migration`, error);
-        toastr.error(t`迁移已写入当前列表，但自动保存预设失败，请手动点击一次保存预设。`);
+        console.debug(`${LOG_PREFIX} Failed to update live state after upgrade migration`, error);
+        toastr.error(t`迁移写入当前列表时出现异常，请检查预设列表。`);
         return false;
     }
 }
@@ -907,11 +1013,22 @@ async function openPresetUpgradeMigrateModal() {
         }))
         .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 
+    const themeTokens = resolveUpgradeMigrateThemeTokens();
     const backdrop = document.createElement('div');
     backdrop.className = 'bbt-um-backdrop';
 
     const dialog = document.createElement('div');
     dialog.className = 'bbt-um-dialog';
+    dialog.style.setProperty('--bbt-um-bg', themeTokens.bg);
+    dialog.style.setProperty('--bbt-um-surface', themeTokens.surface);
+    dialog.style.setProperty('--bbt-um-card-bg', themeTokens.cardBg);
+    dialog.style.setProperty('--bbt-um-text', themeTokens.text);
+    dialog.style.setProperty('--bbt-um-border', themeTokens.border);
+    dialog.style.setProperty('--bbt-um-diff-bg', themeTokens.diffBg);
+    dialog.style.setProperty('--bbt-um-del-text', themeTokens.delText);
+    dialog.style.setProperty('--bbt-um-del-bg', themeTokens.delBg);
+    dialog.style.setProperty('--bbt-um-add-text', themeTokens.addText);
+    dialog.style.setProperty('--bbt-um-add-bg', themeTokens.addBg);
     dialog.innerHTML = `
         <div class="bbt-um-header">
             <span class="bbt-um-title"><i class="fa-solid fa-code-merge"></i> 预设升级迁移（目标：${escapeHtml(currentPresetName)}）</span>
@@ -920,17 +1037,19 @@ async function openPresetUpgradeMigrateModal() {
         <div class="bbt-um-controls">
             <label for="bbt_um_source_select">旧版来源预设：</label>
             <select id="bbt_um_source_select" class="text_pole bbt-um-select"></select>
-            <button type="button" class="menu_button bbt-um-reset-baseline" title="将当前预设此刻的状态重新记录为原厂留底（下次升级到此预设的新版时作为对照）">
-                <i class="fa-solid fa-camera"></i> 重设本预设留底
-            </button>
         </div>
         <div class="bbt-um-status" id="bbt_um_status"></div>
         <div class="bbt-um-body" id="bbt_um_body"></div>
         <div class="bbt-um-footer">
-            <span class="bbt-um-footer-left" id="bbt_um_selected_summary">已选 0 项</span>
+            <span class="bbt-um-footer-left">
+                <span id="bbt_um_selected_summary">已选 0 项</span>
+                <button type="button" class="bbt-um-mini-btn bbt-um-reset-baseline" title="仅在刚导入作者原版且尚未改动时使用：把当前状态记为“原厂初始底子”，以后该预设再出新版时可自动区分哪些是你改的、哪些是作者更新的">
+                    <i class="fa-solid fa-camera"></i> 记录原厂底子
+                </button>
+            </span>
             <span class="bbt-um-footer-actions">
                 <button type="button" class="menu_button bbt-um-cancel">取消</button>
-                <button type="button" class="menu_button bbt-um-apply"><i class="fa-solid fa-check"></i> 应用选中迁移并保存</button>
+                <button type="button" class="menu_button bbt-um-apply"><i class="fa-solid fa-check"></i> 应用到当前列表</button>
             </span>
         </div>
     `;
@@ -957,6 +1076,7 @@ async function openPresetUpgradeMigrateModal() {
     let currentPlan = null;
     const selectedIds = new Set();
     const expandedDiffIds = new Set();
+    const collapsedSectionKeys = new Set();
 
     const closeModal = () => {
         document.removeEventListener('keydown', onKeydown, true);
@@ -978,6 +1098,10 @@ async function openPresetUpgradeMigrateModal() {
 
     dialog.querySelector('.bbt-um-close')?.addEventListener('click', closeModal);
     dialog.querySelector('.bbt-um-cancel')?.addEventListener('click', closeModal);
+    const stopScrollBubble = event => event.stopPropagation();
+    dialog.addEventListener('touchstart', stopScrollBubble, { passive: true });
+    dialog.addEventListener('touchmove', stopScrollBubble, { passive: true });
+    dialog.addEventListener('wheel', stopScrollBubble, { passive: true });
     backdrop.addEventListener('click', event => {
         if (event.target === backdrop) {
             closeModal();
@@ -987,9 +1111,9 @@ async function openPresetUpgradeMigrateModal() {
     resetBaselineBtn?.addEventListener('click', async () => {
         const ok = await captureBaselineForPreset(currentPresetName, { forceOverwrite: true });
         if (ok) {
-            toastr.success(`已将「${currentPresetName}」当前状态更新为原厂留底。`);
+            toastr.success(`已将「${currentPresetName}」此刻状态记录为原厂底子（仅建议在刚导入未改动时使用）。`);
         } else {
-            toastr.warning('更新留底失败，请稍后重试。');
+            toastr.warning('记录原厂底子失败，请稍后重试。');
         }
     });
 
@@ -1000,18 +1124,23 @@ async function openPresetUpgradeMigrateModal() {
         applyBtn.style.opacity = count === 0 ? '0.55' : '1';
     };
 
-    const renderSection = ({ title, icon, items, isConflict = false, renderRow }) => {
+    const renderSection = ({ key, title, icon, items, isConflict = false, renderRow }) => {
         if (!items.length) {
             return '';
         }
 
         const sectionIds = items.map(item => item.id);
         const allSelected = sectionIds.every(id => selectedIds.has(id));
+        const isCollapsed = collapsedSectionKeys.has(key);
         const rowsHtml = items.map(renderRow).join('');
         return `
-            <div class="bbt-um-section ${isConflict ? 'is-conflict' : ''}" data-section-ids="${escapeHtml(sectionIds.join('\u0001'))}">
+            <div class="bbt-um-section ${isConflict ? 'is-conflict' : ''} ${isCollapsed ? 'is-collapsed' : ''}" data-section-key="${escapeHtml(key)}" data-section-ids="${escapeHtml(sectionIds.join('\u0001'))}">
                 <div class="bbt-um-section-head">
-                    <span><i class="fa-solid ${icon}"></i> ${escapeHtml(title)}（${items.length}）</span>
+                    <span class="bbt-um-section-title-btn" data-section-collapse="${escapeHtml(key)}">
+                        <i class="fa-solid fa-chevron-down bbt-um-section-chevron"></i>
+                        <i class="fa-solid ${icon}"></i>
+                        <span>${escapeHtml(title)}（${items.length}）</span>
+                    </span>
                     <span class="bbt-um-section-head-actions">
                         <button type="button" class="bbt-um-mini-btn bbt-um-section-toggle">${allSelected ? '取消全选' : '本组全选'}</button>
                     </span>
@@ -1021,7 +1150,9 @@ async function openPresetUpgradeMigrateModal() {
         `;
     };
 
-    const renderCurrentPlan = () => {
+    const renderCurrentPlan = ({ preserveScroll = true } = {}) => {
+        const prevScrollTop = preserveScroll ? bodyEl.scrollTop : 0;
+
         if (!currentPlan) {
             bodyEl.innerHTML = '<div class="bbt-um-empty">无法读取所选旧版预设。</div>';
             updateFooterSummary();
@@ -1032,7 +1163,7 @@ async function openPresetUpgradeMigrateModal() {
         if (currentPlan.mode === 'three-way') {
             statusEl.innerHTML = `<strong>精确三方对比模式</strong>（已命中「${escapeHtml(currentPlan.sourceName)}」原厂静默留底）：已自动识别你的新增/开关/内容修改，并自动保留作者新版更新 <strong>${currentPlan.authorUpdatedCount}</strong> 项不覆盖。`;
         } else {
-            statusEl.innerHTML = `<strong>两版直接对比模式</strong>（「${escapeHtml(currentPlan.sourceName)}」尚无原厂留底）：独有缝入条目与开关差异已默认勾选；内容差异默认不勾，请按需勾选你自己改过的条目（如正文字数）。`;
+            statusEl.innerHTML = `<strong>两版直接对比模式</strong>（「${escapeHtml(currentPlan.sourceName)}」为早先旧预设尚无原厂留底）：独有缝入条目与开关差异已默认勾选；内容差异默认不勾，请按需勾选你自己改过的条目（如正文字数）。`;
         }
 
         if (currentPlan.summary.totalActionable === 0) {
@@ -1042,6 +1173,7 @@ async function openPresetUpgradeMigrateModal() {
         }
 
         const addedHtml = renderSection({
+            key: 'added',
             title: '缝入新条目（原预设没有）',
             icon: 'fa-puzzle-piece',
             items: currentPlan.addedEntries,
@@ -1071,6 +1203,7 @@ async function openPresetUpgradeMigrateModal() {
         });
 
         const togglesHtml = renderSection({
+            key: 'toggles',
             title: '同步开关状态',
             icon: 'fa-toggle-on',
             items: currentPlan.toggleChanges,
@@ -1107,7 +1240,7 @@ async function openPresetUpgradeMigrateModal() {
                 : '';
             return `
                 <div class="bbt-um-row">
-                    <div class="bbt-um-row-main">
+                    <div class="bbt-um-row-main bbt-um-row-clickable" data-row-item-id="${escapeHtml(item.id)}">
                         <input type="checkbox" data-item-id="${escapeHtml(item.id)}" ${checked}>
                         <span class="bbt-um-row-info">
                             <span class="bbt-um-row-name">${escapeHtml(item.name)}</span>
@@ -1124,6 +1257,7 @@ async function openPresetUpgradeMigrateModal() {
         };
 
         const contentHtml = renderSection({
+            key: 'content',
             title: currentPlan.mode === 'three-way' ? '继承你的内容 / 属性修改（无冲突）' : '内容 / 属性差异（按需勾选覆盖）',
             icon: 'fa-pen-to-square',
             items: currentPlan.contentChanges,
@@ -1131,6 +1265,7 @@ async function openPresetUpgradeMigrateModal() {
         });
 
         const conflictsHtml = renderSection({
+            key: 'conflicts',
             title: '双向改动冲突（勾选则用你的旧版覆盖新版）',
             icon: 'fa-triangle-exclamation',
             items: currentPlan.conflicts,
@@ -1139,6 +1274,11 @@ async function openPresetUpgradeMigrateModal() {
         });
 
         bodyEl.innerHTML = `${addedHtml}${togglesHtml}${contentHtml}${conflictsHtml}`;
+        if (preserveScroll) {
+            bodyEl.scrollTop = prevScrollTop;
+        } else {
+            bodyEl.scrollTop = 0;
+        }
         updateFooterSummary();
     };
 
@@ -1147,7 +1287,7 @@ async function openPresetUpgradeMigrateModal() {
         if (!sourceSnapshot) {
             currentPlan = null;
             selectedIds.clear();
-            renderCurrentPlan();
+            renderCurrentPlan({ preserveScroll: false });
             return;
         }
 
@@ -1160,6 +1300,7 @@ async function openPresetUpgradeMigrateModal() {
 
         selectedIds.clear();
         expandedDiffIds.clear();
+        collapsedSectionKeys.clear();
         for (const list of [
             currentPlan.addedEntries,
             currentPlan.toggleChanges,
@@ -1172,7 +1313,7 @@ async function openPresetUpgradeMigrateModal() {
                 }
             }
         }
-        renderCurrentPlan();
+        renderCurrentPlan({ preserveScroll: false });
     };
 
     bodyEl.addEventListener('change', event => {
@@ -1208,7 +1349,22 @@ async function openPresetUpgradeMigrateModal() {
                 } else {
                     expandedDiffIds.add(diffId);
                 }
-                renderCurrentPlan();
+                renderCurrentPlan({ preserveScroll: true });
+            }
+            return;
+        }
+
+        const collapseBtn = target.closest('[data-section-collapse]');
+        if (collapseBtn) {
+            event.preventDefault();
+            const sectionKey = collapseBtn.getAttribute('data-section-collapse');
+            if (sectionKey) {
+                if (collapsedSectionKeys.has(sectionKey)) {
+                    collapsedSectionKeys.delete(sectionKey);
+                } else {
+                    collapsedSectionKeys.add(sectionKey);
+                }
+                renderCurrentPlan({ preserveScroll: true });
             }
             return;
         }
@@ -1227,7 +1383,17 @@ async function openPresetUpgradeMigrateModal() {
                     selectedIds.add(id);
                 }
             }
-            renderCurrentPlan();
+            renderCurrentPlan({ preserveScroll: true });
+            return;
+        }
+
+        const clickableRow = target.closest('.bbt-um-row-clickable');
+        if (clickableRow && !target.closest('input[type="checkbox"], button, a')) {
+            const checkbox = clickableRow.querySelector('input[type="checkbox"]');
+            if (checkbox instanceof HTMLInputElement) {
+                checkbox.checked = !checkbox.checked;
+                checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+            }
         }
     });
 

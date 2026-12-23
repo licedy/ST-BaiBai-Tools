@@ -51,14 +51,30 @@ function normalizePresetEntryName(name) {
 }
 
 function normalizePresetTitleCore(presetName) {
-    return String(presetName ?? '')
-        .trim()
-        .toLowerCase()
+    const raw = String(presetName ?? '').trim().toLowerCase();
+    if (!raw) {
+        return '';
+    }
+
+    const stripped = raw
+        // v1.2 / ver2.0 / v1.3-beta
         .replace(/[\s\-_（(\[【]*v(?:er)?\.?\s*\d+(?:\.\d+)*[a-z0-9\-]*[\s）)\]】]*/gi, ' ')
+        // 1.2 / 1.3.0
         .replace(/(?:^|[\s\-_（(\[【])\d+(?:\.\d+)+[a-z]?(?=$|[\s\-_）)\]】])/gi, ' ')
+        // YYYY-MM-DD / YYYYMMDD
         .replace(/\d{4}[-/.]?\d{2}[-/.]?\d{2}/g, ' ')
+        // 3~6 位日期/批次号（如 _1209_ / -1210 / (0315) / 251209）
+        .replace(/(?:^|[\s\-_（(\[【])\d{3,6}[a-z]?(?=$|[\s\-_）)\]】])/gi, ' ')
+        // 末尾独立短版本号（如 预设_2 / 预设 3）
+        .replace(/[\s\-_（(\[【]+\d{1,2}[a-z]?[\s\-_）)\]】]*$/gi, ' ')
         .replace(/[\s\-_（）()\[\]【】]+/g, ' ')
         .trim();
+
+    return stripped || raw.replace(/[\s\-_（）()\[\]【】]+/g, ' ').trim();
+}
+
+function getPresetFamilyKey(presetName) {
+    return normalizePresetTitleCore(presetName);
 }
 
 function scorePresetCandidateSimilarity(candidateName, targetName) {
@@ -910,22 +926,179 @@ function buildDefaultAnchorFromRuntime(orderEntries, promptIndex) {
     };
 }
 
+function describePlacementAnchorLabel(anchor) {
+    if (!anchor || typeof anchor !== 'object') {
+        return '';
+    }
+    if (Array.isArray(anchor.prevNeighbors) && anchor.prevNeighbors[0]?.name) {
+        return `紧跟在「${anchor.prevNeighbors[0].name}」之后`;
+    }
+    if (Array.isArray(anchor.nextNeighbors) && anchor.nextNeighbors[0]?.name) {
+        return `插入在「${anchor.nextNeighbors[0].name}」之前`;
+    }
+    if (anchor.nearestSystemBefore?.name) {
+        return `紧跟在「${anchor.nearestSystemBefore.name}」之后`;
+    }
+    if (anchor.nearestSystemAfter?.name) {
+        return `插入在「${anchor.nearestSystemAfter.name}」之前`;
+    }
+    return Number(anchor.relativeRatio ?? 0) < 0.35 ? '预设顶部' : '预设底部';
+}
+
+function normalizePlacementNeighborList(list) {
+    if (!Array.isArray(list)) {
+        return [];
+    }
+    return list
+        .filter(item => item && typeof item === 'object' && (item.identifier || item.name))
+        .slice(0, 3)
+        .map(item => ({
+            identifier: String(item.identifier || '').trim(),
+            name: String(item.name || item.identifier || '').trim(),
+            normalizedName: String(item.normalizedName || normalizePresetEntryName(item.name || '')).trim(),
+        }))
+        .filter(item => item.identifier || item.name);
+}
+
+function normalizePlacementSystemRef(ref) {
+    if (!ref || typeof ref !== 'object' || !ref.identifier) {
+        return null;
+    }
+    const identifier = String(ref.identifier).trim();
+    if (!identifier) {
+        return null;
+    }
+    return {
+        identifier,
+        name: String(ref.name || getSystemAnchorLabel(identifier)).trim(),
+        distance: Math.max(1, Number(ref.distance) || 1),
+    };
+}
+
+function normalizeGlobalLibraryPlacementRecord(raw, fallbackFamilyKey = '') {
+    if (!raw || typeof raw !== 'object') {
+        return null;
+    }
+
+    const familyKey = String(raw.familyKey || fallbackFamilyKey || '').trim()
+        || getPresetFamilyKey(raw.sourcePresetName || '');
+    if (!familyKey) {
+        return null;
+    }
+
+    const rawAnchor = raw.anchor && typeof raw.anchor === 'object' ? raw.anchor : {};
+    const groupName = String(raw.groupName ?? rawAnchor.groupName ?? '').trim();
+    const relativeRatio = Number.isFinite(Number(rawAnchor.relativeRatio))
+        ? Math.max(0, Math.min(1, Number(rawAnchor.relativeRatio)))
+        : 0;
+    const anchor = {
+        prevNeighbors: normalizePlacementNeighborList(rawAnchor.prevNeighbors),
+        nextNeighbors: normalizePlacementNeighborList(rawAnchor.nextNeighbors),
+        nearestSystemBefore: normalizePlacementSystemRef(rawAnchor.nearestSystemBefore),
+        nearestSystemAfter: normalizePlacementSystemRef(rawAnchor.nearestSystemAfter),
+        groupName,
+        relativeRatio,
+    };
+
+    return {
+        familyKey,
+        sourcePresetName: String(raw.sourcePresetName || '').trim(),
+        enabled: raw.enabled !== false,
+        groupName,
+        anchor,
+        label: String(raw.label || '').trim() || describePlacementAnchorLabel(anchor),
+        updatedAt: Number(raw.updatedAt) || Date.now(),
+    };
+}
+
+function buildGlobalLibraryPlacementRecord(orderEntries, promptLookup, promptIndex, {
+    groupName = '',
+    presetName = '',
+    updatedAt = Date.now(),
+} = {}) {
+    if (!Array.isArray(orderEntries) || promptIndex < 0 || promptIndex >= orderEntries.length) {
+        return null;
+    }
+
+    const familyKey = getPresetFamilyKey(presetName);
+    if (!familyKey) {
+        return null;
+    }
+
+    const getPrompt = id => {
+        if (!id) {
+            return null;
+        }
+        if (typeof promptLookup === 'function') {
+            return promptLookup(id);
+        }
+        if (promptLookup instanceof Map) {
+            return promptLookup.get(id) ?? null;
+        }
+        return null;
+    };
+
+    const normalizedGroupName = String(groupName || '').trim();
+    const entries = orderEntries.map((entry, idx) => {
+        const identifier = String(entry?.identifier || '').trim();
+        const prompt = getPrompt(identifier);
+        return {
+            identifier,
+            name: String(prompt?.name ?? '').trim() || identifier,
+            enabled: entry?.enabled !== false,
+            groupName: idx === promptIndex ? normalizedGroupName : '',
+        };
+    });
+
+    const anchor = computeEntryAnchorFromEntries(entries, promptIndex);
+    anchor.groupName = normalizedGroupName;
+
+    return {
+        familyKey,
+        sourcePresetName: String(presetName || '').trim(),
+        enabled: orderEntries[promptIndex]?.enabled !== false,
+        groupName: normalizedGroupName,
+        anchor,
+        label: describePlacementAnchorLabel(anchor),
+        updatedAt: Number(updatedAt) || Date.now(),
+    };
+}
+
+function resolveGlobalLibraryPlacementForOrder(placement, targetEntries = [], targetGroupNames = null) {
+    const normalized = normalizeGlobalLibraryPlacementRecord(placement);
+    if (!normalized) {
+        return null;
+    }
+
+    const resolved = resolveAnchorInsertionPoint(normalized.anchor, targetEntries, null, targetGroupNames);
+    return {
+        ...resolved,
+        enabled: normalized.enabled !== false,
+        familyKey: normalized.familyKey,
+        sourcePresetName: normalized.sourcePresetName,
+    };
+}
+
 export {
     DUMMY_CHAR_ID,
     SYSTEM_ANCHOR_LABELS,
     SYSTEM_ANCHOR_PROMPT_IDS,
     buildCompactTextDiffPreview,
     buildDefaultAnchorFromRuntime,
+    buildGlobalLibraryPlacementRecord,
     buildPresetUpgradeMigrationPlan,
     comparePromptPayloads,
     computeEntryAnchorFromEntries,
     createPresetSnapshot,
     describePayloadChanges,
     extractPresetPromptOrder,
+    getPresetFamilyKey,
     getSystemAnchorLabel,
     matchEntriesBetweenSnapshots,
+    normalizeGlobalLibraryPlacementRecord,
     normalizePresetEntryName,
     normalizePresetTitleCore,
     resolveAnchorInsertionPoint,
+    resolveGlobalLibraryPlacementForOrder,
     scorePresetCandidateSimilarity,
 };

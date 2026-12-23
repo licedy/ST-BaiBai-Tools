@@ -5,7 +5,7 @@ import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
 import { PRESET_PROMPT_DELETE_CHOICE_DELETE, PRESET_PROMPT_DELETE_CHOICE_DETACH, PRESET_PROMPT_MANAGER_LIST_SELECTOR, refreshPromptManagerTokensDebounced } from './constants.js';
 import { preparePromptManagerCustomDragList } from './dragCustom.js';
 import { getCurrentPresetPromptFavorites, removeCurrentPresetPromptFavorite, setCurrentPresetPromptFavorites, toggleCurrentPresetPromptFavorite } from './favorites.js';
-import { addPresetPromptToGlobalLibrary, createPresetGlobalLibraryGroup, deletePresetGlobalLibraryGroup, deletePresetGlobalPromptLibraryItem, deleteSelectedPresetGlobalLibraryItems, editPresetGlobalPromptLibraryItem, getPresetGlobalLibraryGroupIdFromAction, getPresetGlobalLibraryItemIdFromAction, getPresetPromptIdFromAction, insertPresetGlobalLibraryGroupToCurrentPreset, insertPresetGlobalPromptLibraryItemToCurrentPreset, insertSelectedPresetGlobalLibraryItemsToCurrentPreset, isPresetPromptAssignedToExistingGroup, moveSelectedPresetGlobalLibraryItemsToGroup, renamePresetGlobalLibraryGroup, syncPresetGlobalPromptLibraryItemToCurrentPreset, togglePresetGlobalLibrarySelectedItem, togglePresetGlobalLibrarySelecting } from './globalLibrary.js';
+import { addPresetPromptToGlobalLibrary, applyRecordedGlobalLibraryPlacementsToCurrentPreset, createPresetGlobalLibraryGroup, deletePresetGlobalLibraryGroup, deletePresetGlobalPromptLibraryItem, deleteSelectedPresetGlobalLibraryItems, editPresetGlobalPromptLibraryItem, getPresetGlobalLibraryGroupIdFromAction, getPresetGlobalLibraryItemIdFromAction, getPresetPromptIdFromAction, insertPresetGlobalLibraryGroupToCurrentPreset, insertPresetGlobalPromptLibraryItemToCurrentPreset, insertSelectedPresetGlobalLibraryItemsToCurrentPreset, isPresetPromptAssignedToExistingGroup, moveSelectedPresetGlobalLibraryItemsToGroup, recordCurrentPresetGlobalLibraryPlacements, renamePresetGlobalLibraryGroup, syncPresetGlobalPromptLibraryItemToCurrentPreset, togglePresetGlobalLibrarySelectedItem, togglePresetGlobalLibrarySelecting } from './globalLibrary.js';
 import { getCurrentPresetPromptOrderIds, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending, removeUnusedPresetPromptGroups } from './pendingChanges.js';
 import { saveOpenAiPresetAfterPromptEdit } from './saveToggle.js';
@@ -66,6 +66,24 @@ async function handlePresetPromptActionButtonClick(event, action = null) {
         }
 
         void startPresetVuePromptGroupRangeSelection(getPresetVuePromptListManagerState().state, { startId: promptId });
+        return;
+    }
+
+    if (presetAction === 'global-library-apply-placements') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        event.stopImmediatePropagation?.();
+        closePresetPromptActionMenus();
+        void applyRecordedGlobalLibraryPlacementsToCurrentPreset();
+        return;
+    }
+
+    if (presetAction === 'global-library-record-placements') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        event.stopImmediatePropagation?.();
+        closePresetPromptActionMenus();
+        void recordCurrentPresetGlobalLibraryPlacements({ silent: false });
         return;
     }
 

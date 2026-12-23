@@ -1,6 +1,7 @@
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import { INJECTION_POSITION } from '@sillytavern/scripts/PromptManager';
 import { PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_PROMPT_MANAGER_SAVE_SELECTOR, PRESET_SAVE_HANDLER_KEY, PRESET_TOGGLE_HANDLER_KEY, refreshPromptManagerTokensDebounced } from './constants.js';
+import { scheduleRecordCurrentPresetGlobalLibraryPlacements } from './globalLibrary.js';
 import { flushPendingPresetPromptChanges, getChatCompletionPresetFromSettings, getPresetPromptSaveRevision, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending, saveOpenAiPresetSnapshot, syncOpenAiPromptManagerStateToSettings, updatePresetVuePromptItemEnabled } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import { updatePresetEffectiveTokenHeaderDisplay } from './switchFast.js';
@@ -77,6 +78,7 @@ function handlePresetPromptToggleClick(event) {
     updatePresetEffectiveTokenHeaderDisplay();
     markPresetPromptServiceSettingsSavePending();
     markOpenAiPresetSavePending();
+    scheduleRecordCurrentPresetGlobalLibraryPlacements();
 
     refreshPromptManagerTokensDebounced();
 }

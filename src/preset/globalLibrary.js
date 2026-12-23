@@ -7,7 +7,7 @@ import { closePresetPromptActionMenus, createUniquePresetPromptIdentifier, handl
 import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithoutTokenStats } from './switchFast.js';
-import { buildDefaultAnchorFromRuntime } from './upgradeMigrateCore.js';
+import { buildDefaultAnchorFromRuntime, buildGlobalLibraryPlacementRecord, getPresetFamilyKey, normalizeGlobalLibraryPlacementRecord, normalizePresetEntryName, resolveGlobalLibraryPlacementForOrder } from './upgradeMigrateCore.js';
 import { readCurrentPresetExtensionField, setObjectPath } from './util.js';
 import { applyPresetVueDragGestureOptions, getPresetVuePromptDragHandleSelector, isPresetVuePromptDragStartFiltered, notifyPresetVuePromptDragStarted } from './vueDrag.js';
 import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, isPresetVuePromptGroupBodyMounted, markPresetVuePromptListSyncSignatureCurrent, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
@@ -21,6 +21,75 @@ function getPresetGlobalLibrarySelectedIds(manager = getPresetVuePromptListManag
     return manager.globalLibrarySelectedIds;
 }
 
+function getCurrentPresetNameForGlobalLibrary() {
+    return String(oai_settings?.preset_settings_openai || '').trim();
+}
+
+function getCurrentPresetFamilyKeyForGlobalLibrary() {
+    return getPresetFamilyKey(getCurrentPresetNameForGlobalLibrary());
+}
+
+function getCurrentPresetPromptMatchContext() {
+    const promptOrder = promptManager?.activeCharacter
+        ? (promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter) ?? [])
+        : [];
+    const prompts = Array.isArray(promptManager?.serviceSettings?.prompts)
+        ? promptManager.serviceSettings.prompts
+        : [];
+    const promptById = new Map(
+        prompts
+            .filter(prompt => prompt?.identifier)
+            .map(prompt => [String(prompt.identifier), prompt]),
+    );
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const linkedItemIds = new Set();
+    const activeExactNames = new Set();
+    const activeNormalizedNames = new Set();
+
+    for (const orderEntry of promptOrder) {
+        const id = String(orderEntry?.identifier || '').trim();
+        if (!id) {
+            continue;
+        }
+        const linkedItemId = links[id]?.itemId;
+        if (linkedItemId) {
+            linkedItemIds.add(String(linkedItemId));
+        }
+        const prompt = promptById.get(id);
+        if (prompt?.name) {
+            activeExactNames.add(String(prompt.name).trim());
+            const norm = normalizePresetEntryName(prompt.name);
+            if (norm) {
+                activeNormalizedNames.add(norm);
+            }
+        }
+    }
+
+    return {
+        promptOrder,
+        promptById,
+        links,
+        linkedItemIds,
+        activeExactNames,
+        activeNormalizedNames,
+    };
+}
+
+function isGlobalLibraryItemPresentInPresetContext(item, context) {
+    if (!item?.id || !context) {
+        return false;
+    }
+    if (context.linkedItemIds.has(item.id)) {
+        return true;
+    }
+    const exactName = String(item.name || '').trim();
+    if (exactName && context.activeExactNames.has(exactName)) {
+        return true;
+    }
+    const normName = normalizePresetEntryName(item.name);
+    return Boolean(normName && normName.length >= 2 && context.activeNormalizedNames.has(normName));
+}
+
 function buildPresetVueGlobalLibraryItem() {
     const manager = getPresetVuePromptListManagerState();
     const items = normalizePresetGlobalPromptLibraryItems(manager.globalLibraryItems);
@@ -28,13 +97,31 @@ function buildPresetVueGlobalLibraryItem() {
     const validGroupIds = new Set(groups.map(group => group.id));
     const selectedIds = getPresetGlobalLibrarySelectedIds(manager);
     const selecting = Boolean(manager.globalLibrarySelecting);
+    const currentFamilyKey = getCurrentPresetFamilyKeyForGlobalLibrary();
+    const matchContext = currentFamilyKey ? getCurrentPresetPromptMatchContext() : null;
     const ungrouped = [];
     const childrenByGroupId = new Map(groups.map(group => [group.id, []]));
     let selectedCount = 0;
+    let recordedPlacementCount = 0;
+    let pendingPlacementCount = 0;
 
     for (const item of items) {
         const groupId = item.groupId && validGroupIds.has(item.groupId) ? item.groupId : null;
         const selected = selectedIds.has(item.id);
+        const currentFamilyPlacement = currentFamilyKey && item.presetPlacements?.[currentFamilyKey]
+            ? item.presetPlacements[currentFamilyKey]
+            : null;
+        const presentInCurrentPreset = Boolean(
+            currentFamilyPlacement && isGlobalLibraryItemPresentInPresetContext(item, matchContext),
+        );
+
+        if (currentFamilyPlacement) {
+            recordedPlacementCount += 1;
+            if (!presentInCurrentPreset) {
+                pendingPlacementCount += 1;
+            }
+        }
+
         const node = {
             id: item.id,
             name: item.name,
@@ -47,6 +134,9 @@ function buildPresetVueGlobalLibraryItem() {
             injection_trigger: item.injection_trigger,
             forbid_overrides: item.forbid_overrides,
             defaultAnchor: item.defaultAnchor,
+            presetPlacements: item.presetPlacements,
+            currentFamilyPlacement,
+            presentInCurrentPreset,
             groupId,
             type: 'global-library-prompt',
             selecting,
@@ -84,6 +174,9 @@ function buildPresetVueGlobalLibraryItem() {
         count: items.length,
         selecting,
         selectedCount,
+        currentFamilyKey,
+        recordedPlacementCount,
+        pendingPlacementCount,
         collapsed: Boolean(manager.globalLibraryCollapsed),
         loading: Boolean(manager.globalLibraryLoading),
         error: manager.globalLibraryError ? String(manager.globalLibraryError) : '',
@@ -111,6 +204,9 @@ function syncPresetVueGlobalLibraryModelState(model) {
     library.count = nextLibrary.count;
     library.selecting = nextLibrary.selecting;
     library.selectedCount = nextLibrary.selectedCount;
+    library.currentFamilyKey = nextLibrary.currentFamilyKey;
+    library.recordedPlacementCount = nextLibrary.recordedPlacementCount;
+    library.pendingPlacementCount = nextLibrary.pendingPlacementCount;
     library.collapsed = nextLibrary.collapsed;
     library.loading = nextLibrary.loading;
     library.error = nextLibrary.error;
@@ -142,6 +238,9 @@ function syncPresetVueGlobalLibraryNodeList(currentList, nextList) {
         currentItem.injection_trigger = nextItem.injection_trigger;
         currentItem.forbid_overrides = nextItem.forbid_overrides;
         currentItem.defaultAnchor = nextItem.defaultAnchor;
+        currentItem.presetPlacements = nextItem.presetPlacements;
+        currentItem.currentFamilyPlacement = nextItem.currentFamilyPlacement;
+        currentItem.presentInCurrentPreset = nextItem.presentInCurrentPreset;
         currentItem.groupId = nextItem.groupId;
         currentItem.type = nextItem.type;
         currentItem.selecting = nextItem.selecting;
@@ -302,6 +401,37 @@ function renderPresetVuePromptGlobalLibrary(h, vueDraggableNext, item, { outside
                 ]),
             ]),
             h('span', { class: 'bai-bai-preset-group-actions' }, [
+                item.recordedPlacementCount > 0
+                    ? h('span', {
+                        class: [
+                            'menu_button',
+                            'bai-bai-preset-global-library-apply-btn',
+                            item.pendingPlacementCount > 0 ? 'has-pending' : '',
+                        ],
+                        title: item.pendingPlacementCount > 0
+                            ? `一键将本系列已记住位置的 ${item.pendingPlacementCount} 条全局库条目插回原位并启用（暂不自动存盘）`
+                            : `当前预设已包含本系列全部 ${item.recordedPlacementCount} 条已记位置条目`,
+                        'data-preset-prompt-action': 'global-library-apply-placements',
+                        onClick: event => {
+                            event.stopPropagation();
+                            handlePresetPromptActionButtonClick(event);
+                        },
+                    }, [
+                        h('span', { class: 'fa-solid fa-wand-magic-sparkles' }),
+                        h('span', null, item.pendingPlacementCount > 0
+                            ? `插回原位 (${item.pendingPlacementCount})`
+                            : t`插回原位`),
+                    ])
+                    : null,
+                renderPresetVuePromptActionButton(h, {
+                    action: 'global-library-record-placements',
+                    icon: 'fa-thumbtack',
+                    text: t`记住当前预设中全局库条目的位置与开关状态`,
+                    onClick: event => {
+                        event.stopPropagation();
+                        handlePresetPromptActionButtonClick(event);
+                    },
+                }),
                 renderPresetVuePromptActionButton(h, {
                     action: 'global-library-new-group',
                     icon: 'fa-folder-plus',
@@ -547,10 +677,18 @@ function renderPresetVuePromptGlobalLibraryRow(h, item) {
         leadingCell,
         h('span', {
             class: `${prefix}prompt_manager_prompt_name`,
-            title: item.defaultAnchor?.label ? `${name}（参考位置：${item.defaultAnchor.label}）` : name,
+            title: item.currentFamilyPlacement
+                ? `${name}（已记本系列位置：${item.currentFamilyPlacement.label} · ${item.currentFamilyPlacement.enabled ? '开启' : '关闭'}）`
+                : (item.defaultAnchor?.label ? `${name}（参考位置：${item.defaultAnchor.label}）` : name),
             'data-pm-name': name,
         }, [
             h('span', null, name),
+            item.currentFamilyPlacement
+                ? h('span', {
+                    class: 'fa-solid fa-thumbtack bai-bai-preset-global-library-row-pin',
+                    title: `已记本系列位置：${item.currentFamilyPlacement.label}（${item.currentFamilyPlacement.enabled ? '开启' : '关闭'}）`,
+                })
+                : null,
         ]),
         h('span', null, [
             h('span', { class: 'prompt_manager_prompt_controls' }, [
@@ -686,6 +824,22 @@ function normalizePresetGlobalLibraryAnchor(anchor) {
     };
 }
 
+function normalizePresetGlobalLibraryPlacements(rawPlacements) {
+    if (!rawPlacements || typeof rawPlacements !== 'object' || Array.isArray(rawPlacements)) {
+        return {};
+    }
+
+    const normalized = {};
+    for (const [familyKey, rawRecord] of Object.entries(rawPlacements)) {
+        const record = normalizeGlobalLibraryPlacementRecord(rawRecord, familyKey);
+        if (record?.familyKey) {
+            normalized[record.familyKey] = record;
+        }
+    }
+
+    return normalized;
+}
+
 function normalizePresetGlobalPromptLibraryItems(items, validGroupIds = null) {
     if (!Array.isArray(items)) {
         return [];
@@ -724,6 +878,7 @@ function normalizePresetGlobalPromptLibraryItems(items, validGroupIds = null) {
             injection_trigger: normalizePresetGlobalLibraryTriggers(item.injection_trigger),
             forbid_overrides: Boolean(item.forbid_overrides),
             defaultAnchor: normalizePresetGlobalLibraryAnchor(item.defaultAnchor),
+            presetPlacements: normalizePresetGlobalLibraryPlacements(item.presetPlacements),
             groupId,
         });
     }
@@ -1082,6 +1237,9 @@ function showPresetGlobalLibraryDialog({
     title,
     message = '',
     fields = [],
+    advancedFields = [],
+    advancedSummary = t`高级属性（角色 / 默认开关 / 注入设置）`,
+    advancedNote = '',
     confirmText = t`确定`,
     cancelText = t`取消`,
     danger = false,
@@ -1150,36 +1308,9 @@ function showPresetGlobalLibraryDialog({
         };
         const stopPropagation = event => event.stopPropagation();
 
-        host.classList.add('bai-bai-preset-global-library-dialog-host');
-        layer.className = 'bai-bai-preset-global-library-dialog-layer';
-        dialog.className = 'bai-bai-preset-global-library-dialog';
-        dialog.tabIndex = -1;
-        head.className = 'bai-bai-preset-global-library-dialog-head';
-        body.className = 'bai-bai-preset-global-library-dialog-body';
-        actions.className = 'bai-bai-preset-global-library-dialog-actions';
-        titleElement.textContent = title || '';
-        closeButton.className = 'menu_button fa-solid fa-xmark bai-bai-preset-global-library-dialog-button';
-        closeButton.title = t`取消`;
-        cancelButton.className = 'menu_button bai-bai-preset-global-library-dialog-button';
-        cancelButton.textContent = cancelText;
-        confirmButton.className = [
-            'menu_button',
-            'bai-bai-preset-global-library-dialog-button',
-            danger ? 'bai-bai-preset-global-library-dialog-danger' : '',
-        ].filter(Boolean).join(' ');
-        confirmButton.textContent = confirmText;
-
-        if (message) {
-            const messageElement = document.createElement('div');
-
-            messageElement.className = 'bai-bai-preset-global-library-dialog-message';
-            messageElement.textContent = message;
-            body.appendChild(messageElement);
-        }
-
-        for (const field of fields) {
+        const appendFieldToContainer = (container, field) => {
             if (!field?.id) {
-                continue;
+                return;
             }
 
             const fieldWrapper = document.createElement('div');
@@ -1189,7 +1320,6 @@ function showPresetGlobalLibraryDialog({
             fieldWrapper.className = 'bai-bai-preset-global-library-dialog-field';
             label.textContent = field.label || field.id;
             label.setAttribute('for', `bai_bai_preset_global_library_${field.id}`);
-            fieldWrapper.appendChild(label);
 
             if (field.type === 'textarea') {
                 control = document.createElement('textarea');
@@ -1219,8 +1349,96 @@ function showPresetGlobalLibraryDialog({
             control.addEventListener('change', () => {
                 values[field.id] = control.value;
             });
+
+            if (field.copyable) {
+                const fieldHead = document.createElement('div');
+                const copyBtn = document.createElement('button');
+                fieldHead.className = 'bai-bai-preset-global-library-dialog-field-head';
+                copyBtn.type = 'button';
+                copyBtn.className = 'bai-bai-preset-global-library-dialog-copy-btn';
+                copyBtn.innerHTML = '<span class="fa-solid fa-copy"></span><span>复制</span>';
+                copyBtn.addEventListener('click', async event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const text = control.value || '';
+                    try {
+                        if (navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(text);
+                        } else {
+                            control.focus();
+                            control.select();
+                            document.execCommand?.('copy');
+                        }
+                        toastr.success(t`已复制内容。`);
+                    } catch {
+                        control.focus();
+                        control.select();
+                        document.execCommand?.('copy');
+                        toastr.success(t`已复制内容。`);
+                    }
+                });
+                fieldHead.append(label, copyBtn);
+                fieldWrapper.appendChild(fieldHead);
+            } else {
+                fieldWrapper.appendChild(label);
+            }
+
             fieldWrapper.appendChild(control);
-            body.appendChild(fieldWrapper);
+            container.appendChild(fieldWrapper);
+        };
+
+        host.classList.add('bai-bai-preset-global-library-dialog-host');
+        layer.className = 'bai-bai-preset-global-library-dialog-layer';
+        dialog.className = 'bai-bai-preset-global-library-dialog';
+        dialog.tabIndex = -1;
+        head.className = 'bai-bai-preset-global-library-dialog-head';
+        body.className = 'bai-bai-preset-global-library-dialog-body';
+        actions.className = 'bai-bai-preset-global-library-dialog-actions';
+        titleElement.textContent = title || '';
+        closeButton.className = 'menu_button fa-solid fa-xmark bai-bai-preset-global-library-dialog-button';
+        closeButton.title = t`取消`;
+        cancelButton.className = 'menu_button bai-bai-preset-global-library-dialog-button';
+        cancelButton.textContent = cancelText;
+        confirmButton.className = [
+            'menu_button',
+            'bai-bai-preset-global-library-dialog-button',
+            danger ? 'bai-bai-preset-global-library-dialog-danger' : '',
+        ].filter(Boolean).join(' ');
+        confirmButton.textContent = confirmText;
+
+        if (message) {
+            const messageElement = document.createElement('div');
+
+            messageElement.className = 'bai-bai-preset-global-library-dialog-message';
+            messageElement.textContent = message;
+            body.appendChild(messageElement);
+        }
+
+        for (const field of fields) {
+            appendFieldToContainer(body, field);
+        }
+
+        if ((Array.isArray(advancedFields) && advancedFields.length > 0) || advancedNote) {
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            const advancedBody = document.createElement('div');
+            details.className = 'bai-bai-preset-global-library-dialog-advanced';
+            summary.textContent = advancedSummary;
+            advancedBody.className = 'bai-bai-preset-global-library-dialog-advanced-body';
+
+            for (const field of advancedFields) {
+                appendFieldToContainer(advancedBody, field);
+            }
+
+            if (advancedNote) {
+                const noteEl = document.createElement('div');
+                noteEl.className = 'bai-bai-preset-global-library-dialog-placement-note';
+                noteEl.textContent = advancedNote;
+                advancedBody.appendChild(noteEl);
+            }
+
+            details.append(summary, advancedBody);
+            body.appendChild(details);
         }
 
         closeButton.addEventListener('click', cancel);
@@ -1233,6 +1451,9 @@ function showPresetGlobalLibraryDialog({
         });
         dialog.addEventListener('mousedown', stopPropagation);
         dialog.addEventListener('pointerdown', stopPropagation);
+        dialog.addEventListener('touchstart', stopPropagation, { passive: true });
+        dialog.addEventListener('touchmove', stopPropagation, { passive: true });
+        dialog.addEventListener('wheel', stopPropagation, { passive: true });
         dialog.addEventListener('click', stopPropagation);
         document.addEventListener('keydown', handleKeydown, true);
 
@@ -1416,6 +1637,35 @@ async function deleteSelectedPresetGlobalLibraryItems() {
     }
 }
 
+function getPresetPromptGroupNameById(promptId) {
+    if (!promptId) {
+        return '';
+    }
+    const groupState = getPresetPromptGroupState();
+    const groupId = groupState?.prompts?.[promptId]?.groupId;
+    if (!groupId) {
+        return '';
+    }
+    const group = (Array.isArray(groupState?.groups) ? groupState.groups : [])
+        .find(entry => entry?.id === groupId);
+    return String(group?.name || '').trim();
+}
+
+function buildPlacementSignature(record) {
+    if (!record) {
+        return '';
+    }
+    return JSON.stringify({
+        enabled: record.enabled !== false,
+        groupName: record.groupName || '',
+        prev: (record.anchor?.prevNeighbors || []).map(item => `${item.identifier}|${item.name}`),
+        next: (record.anchor?.nextNeighbors || []).map(item => `${item.identifier}|${item.name}`),
+        sysB: record.anchor?.nearestSystemBefore?.identifier || '',
+        sysA: record.anchor?.nearestSystemAfter?.identifier || '',
+        ratio: Math.round(Number(record.anchor?.relativeRatio || 0) * 1000),
+    });
+}
+
 async function addPresetPromptToGlobalLibrary(promptId) {
     if (!promptId) {
         toastr.warning(t`没有找到要添加到全局库的条目。`);
@@ -1442,6 +1692,23 @@ async function addPresetPromptToGlobalLibrary(promptId) {
         ? buildDefaultAnchorFromRuntime(promptOrder, orderIndex)
         : null;
 
+    const currentPresetName = getCurrentPresetNameForGlobalLibrary();
+    const prompts = Array.isArray(promptManager?.serviceSettings?.prompts)
+        ? promptManager.serviceSettings.prompts
+        : [];
+    const promptById = new Map(prompts.filter(p => p?.identifier).map(p => [String(p.identifier), p]));
+    const presetPlacements = {};
+
+    if (Array.isArray(promptOrder) && orderIndex >= 0 && currentPresetName) {
+        const placement = buildGlobalLibraryPlacementRecord(promptOrder, promptById, orderIndex, {
+            groupName: getPresetPromptGroupNameById(promptId),
+            presetName: currentPresetName,
+        });
+        if (placement?.familyKey) {
+            presetPlacements[placement.familyKey] = placement;
+        }
+    }
+
     const item = {
         id: uuidv4(),
         name: normalizePresetGlobalPromptLibraryName(sourcePrompt.name),
@@ -1454,6 +1721,7 @@ async function addPresetPromptToGlobalLibrary(promptId) {
         injection_trigger: normalizePresetGlobalLibraryTriggers(sourcePrompt.injection_trigger),
         forbid_overrides: Boolean(sourcePrompt.forbid_overrides),
         defaultAnchor,
+        presetPlacements,
         groupId: null,
     };
 
@@ -1462,11 +1730,352 @@ async function addPresetPromptToGlobalLibrary(promptId) {
             library.items.push(item);
             return library;
         });
-        toastr.success(t`已添加到全局库。`);
+        const links = getCurrentPresetGlobalLibraryLinks();
+        links[promptId] = { itemId: item.id, syncedAt: Date.now() };
+        saveCurrentPresetGlobalLibraryLinks(links);
+        toastr.success(Object.keys(presetPlacements).length > 0
+            ? t`已添加到全局库，并记住在本预设系列中的位置。`
+            : t`已添加到全局库。`);
         return true;
     } catch (error) {
         console.debug(`${LOG_PREFIX} Failed to add preset prompt to global library`, error);
         toastr.error(t`添加到全局库失败。`);
+        return false;
+    }
+}
+
+let recordPlacementsDebounceTimer = null;
+
+function scheduleRecordCurrentPresetGlobalLibraryPlacements(delayMs = 550) {
+    if (recordPlacementsDebounceTimer !== null) {
+        clearTimeout(recordPlacementsDebounceTimer);
+    }
+
+    recordPlacementsDebounceTimer = setTimeout(() => {
+        recordPlacementsDebounceTimer = null;
+        void recordCurrentPresetGlobalLibraryPlacements({ silent: true }).catch(error => {
+            console.debug(`${LOG_PREFIX} Failed to auto-record global library placements`, error);
+        });
+    }, delayMs);
+}
+
+async function recordCurrentPresetGlobalLibraryPlacements({ silent = false } = {}) {
+    const currentPresetName = getCurrentPresetNameForGlobalLibrary();
+    const familyKey = getPresetFamilyKey(currentPresetName);
+
+    if (!familyKey || !promptManager?.activeCharacter || !Array.isArray(promptManager.serviceSettings?.prompts)) {
+        if (!silent) {
+            toastr.warning(t`当前预设尚未就绪，无法记录位置。`);
+        }
+        return { recordedCount: 0, changedCount: 0 };
+    }
+
+    const promptOrder = promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter);
+    if (!Array.isArray(promptOrder) || promptOrder.length === 0) {
+        if (!silent) {
+            toastr.warning(t`当前预设条目列表为空。`);
+        }
+        return { recordedCount: 0, changedCount: 0 };
+    }
+
+    const library = await loadPresetGlobalPromptLibrary({ showLoading: false });
+    if (!library.items.length) {
+        if (!silent) {
+            toastr.info(t`全局库暂无条目。`);
+        }
+        return { recordedCount: 0, changedCount: 0 };
+    }
+
+    const prompts = promptManager.serviceSettings.prompts;
+    const promptById = new Map(prompts.filter(p => p?.identifier).map(p => [String(p.identifier), p]));
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const orderIndexByPromptId = new Map();
+    for (let i = 0; i < promptOrder.length; i += 1) {
+        const id = String(promptOrder[i]?.identifier || '').trim();
+        if (id && !orderIndexByPromptId.has(id)) {
+            orderIndexByPromptId.set(id, i);
+        }
+    }
+
+    const itemById = new Map(library.items.map(item => [item.id, item]));
+    const matchedOrderIndexByItemId = new Map();
+
+    // 1. 优先用 links 精确关联
+    for (const [promptId, meta] of Object.entries(links)) {
+        const itemId = String(meta?.itemId || '').trim();
+        if (!itemId || !itemById.has(itemId) || matchedOrderIndexByItemId.has(itemId)) {
+            continue;
+        }
+        const orderIndex = orderIndexByPromptId.get(promptId);
+        if (Number.isInteger(orderIndex)) {
+            matchedOrderIndexByItemId.set(itemId, { promptId, orderIndex });
+        }
+    }
+
+    // 2. 兜底按同名/标准化名匹配
+    for (const item of library.items) {
+        if (matchedOrderIndexByItemId.has(item.id)) {
+            continue;
+        }
+        const exactName = String(item.name || '').trim();
+        const normName = normalizePresetEntryName(item.name);
+
+        for (let i = 0; i < promptOrder.length; i += 1) {
+            const promptId = String(promptOrder[i]?.identifier || '').trim();
+            const prompt = promptById.get(promptId);
+            if (!prompt) {
+                continue;
+            }
+            const promptExact = String(prompt.name || '').trim();
+            const promptNorm = normalizePresetEntryName(prompt.name);
+            if (
+                (exactName && promptExact === exactName)
+                || (normName && normName.length >= 2 && promptNorm === normName)
+            ) {
+                matchedOrderIndexByItemId.set(item.id, { promptId, orderIndex: i });
+                break;
+            }
+        }
+    }
+
+    if (matchedOrderIndexByItemId.size === 0) {
+        if (!silent) {
+            toastr.info(t`当前预设中未检测到来自全局库（或与全局库同名）的条目，请先从全局库添加到预设并摆好位置。`);
+        }
+        return { recordedCount: 0, changedCount: 0 };
+    }
+
+    const now = Date.now();
+    const nextPlacementByItemId = new Map();
+    let changedCount = 0;
+    let linksUpdated = false;
+
+    for (const [itemId, { promptId, orderIndex }] of matchedOrderIndexByItemId.entries()) {
+        const item = itemById.get(itemId);
+        if (!item) {
+            continue;
+        }
+        const placement = buildGlobalLibraryPlacementRecord(promptOrder, promptById, orderIndex, {
+            groupName: getPresetPromptGroupNameById(promptId),
+            presetName: currentPresetName,
+            updatedAt: now,
+        });
+        if (!placement) {
+            continue;
+        }
+
+        const prevPlacement = item.presetPlacements?.[familyKey] ?? null;
+        if (buildPlacementSignature(prevPlacement) !== buildPlacementSignature(placement)) {
+            changedCount += 1;
+        }
+        nextPlacementByItemId.set(itemId, placement);
+
+        if (links[promptId]?.itemId !== itemId) {
+            links[promptId] = { itemId, syncedAt: now };
+            linksUpdated = true;
+        }
+    }
+
+    if (linksUpdated) {
+        saveCurrentPresetGlobalLibraryLinks(links);
+    }
+
+    if (changedCount > 0 || !silent) {
+        await updatePresetGlobalPromptLibrary(currentLibrary => {
+            currentLibrary.items = currentLibrary.items.map(entry => {
+                const nextPlacement = nextPlacementByItemId.get(entry.id);
+                if (!nextPlacement) {
+                    return entry;
+                }
+                return {
+                    ...entry,
+                    presetPlacements: {
+                        ...(entry.presetPlacements || {}),
+                        [familyKey]: nextPlacement,
+                    },
+                };
+            });
+            return currentLibrary;
+        });
+    }
+
+    if (!silent) {
+        toastr.success(`已记住 ${nextPlacementByItemId.size} 条全局库条目在当前预设系列中的位置与开关状态；下次打开同系列新版点「插回原位」即可一键套用。`);
+    }
+
+    return { recordedCount: nextPlacementByItemId.size, changedCount };
+}
+
+function buildLiveTargetEntriesForPlacement(promptOrder) {
+    const prompts = Array.isArray(promptManager?.serviceSettings?.prompts)
+        ? promptManager.serviceSettings.prompts
+        : [];
+    const promptById = new Map(prompts.filter(p => p?.identifier).map(p => [String(p.identifier), p]));
+    const groupState = getPresetPromptGroupState();
+    const groupsById = new Map(
+        (Array.isArray(groupState?.groups) ? groupState.groups : [])
+            .filter(group => group?.id && String(group.name || '').trim())
+            .map(group => [group.id, String(group.name).trim()]),
+    );
+    const targetGroupNames = new Set(groupsById.values());
+    const targetGroupsByName = new Map(
+        (Array.isArray(groupState?.groups) ? groupState.groups : [])
+            .filter(group => group?.id && String(group.name || '').trim())
+            .map(group => [String(group.name).trim(), group]),
+    );
+
+    const entries = promptOrder.map(orderEntry => {
+        const identifier = String(orderEntry?.identifier || '').trim();
+        const prompt = promptById.get(identifier);
+        const groupId = groupState?.prompts?.[identifier]?.groupId;
+        return {
+            identifier,
+            name: String(prompt?.name ?? '').trim() || identifier,
+            enabled: orderEntry?.enabled !== false,
+            groupName: groupId ? (groupsById.get(groupId) || '') : '',
+        };
+    });
+
+    return { entries, groupState, targetGroupNames, targetGroupsByName };
+}
+
+function insertSingleItemByFamilyPlacement(promptOrder, orderEntry, placement) {
+    const { entries, groupState, targetGroupNames, targetGroupsByName } = buildLiveTargetEntriesForPlacement(promptOrder);
+    const resolved = resolveGlobalLibraryPlacementForOrder(placement, entries, targetGroupNames);
+
+    if (!resolved) {
+        promptOrder.unshift(orderEntry);
+        return { inserted: true, groupDirty: false, resolved: null };
+    }
+
+    orderEntry.enabled = resolved.enabled !== false;
+    const clampedIndex = Math.max(0, Math.min(promptOrder.length, resolved.index));
+    promptOrder.splice(clampedIndex, 0, orderEntry);
+
+    let groupDirty = false;
+    if (resolved.targetGroupName && targetGroupsByName.has(resolved.targetGroupName)) {
+        const targetGroup = targetGroupsByName.get(resolved.targetGroupName);
+        if (!groupState.prompts || typeof groupState.prompts !== 'object') {
+            groupState.prompts = {};
+        }
+        groupState.prompts[orderEntry.identifier] = { groupId: targetGroup.id };
+        groupDirty = true;
+    }
+
+    return { inserted: true, groupDirty, resolved };
+}
+
+async function applyRecordedGlobalLibraryPlacementsToCurrentPreset() {
+    const currentPresetName = getCurrentPresetNameForGlobalLibrary();
+    const familyKey = getPresetFamilyKey(currentPresetName);
+
+    if (
+        !familyKey
+        || !promptManager?.activeCharacter
+        || !Array.isArray(promptManager.serviceSettings?.prompts)
+        || typeof promptManager.addPrompt !== 'function'
+    ) {
+        toastr.warning(t`当前预设列表不可用，无法插回全局库条目。`);
+        return false;
+    }
+
+    const promptOrder = promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter);
+    if (!Array.isArray(promptOrder)) {
+        toastr.warning(t`当前预设列表不可用。`);
+        return false;
+    }
+
+    const library = await loadPresetGlobalPromptLibrary();
+    const recordedItems = library.items.filter(item => Boolean(item?.presetPlacements?.[familyKey]));
+
+    if (recordedItems.length === 0) {
+        toastr.info(t`当前预设系列还没有记住位置的全局库条目。可先在旧版摆好位置后点图钉图标记住位置。`);
+        return false;
+    }
+
+    const matchContext = getCurrentPresetPromptMatchContext();
+    const pendingItems = recordedItems
+        .filter(item => !isGlobalLibraryItemPresentInPresetContext(item, matchContext))
+        .sort((a, b) => {
+            const ratioA = Number(a.presetPlacements?.[familyKey]?.anchor?.relativeRatio ?? 0);
+            const ratioB = Number(b.presetPlacements?.[familyKey]?.anchor?.relativeRatio ?? 0);
+            return ratioA - ratioB;
+        });
+
+    if (pendingItems.length === 0) {
+        toastr.info(`当前预设已包含本系列全部 ${recordedItems.length} 条已记位置的全局库条目。`);
+        return false;
+    }
+
+    const counts = promptManager.tokenHandler?.getCounts?.();
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const now = Date.now();
+    let groupStateDirty = false;
+    let insertedCount = 0;
+
+    for (const item of pendingItems) {
+        const placement = item.presetPlacements[familyKey];
+        const promptId = createUniquePresetPromptIdentifier();
+        const promptName = createPresetGlobalPromptInsertName(item.name);
+
+        promptManager.addPrompt({
+            name: promptName,
+            role: item.role || 'system',
+            content: item.content,
+            injection_position: item.injection_position ?? 0,
+            injection_depth: item.injection_depth ?? 4,
+            injection_order: item.injection_order ?? 100,
+            injection_trigger: Array.isArray(item.injection_trigger) ? [...item.injection_trigger] : [],
+            forbid_overrides: Boolean(item.forbid_overrides),
+            system_prompt: false,
+            marker: false,
+        }, promptId);
+
+        const createdPrompt = promptManager.getPromptById?.(promptId);
+        if (createdPrompt) {
+            createdPrompt.role = item.role || 'system';
+            createdPrompt.injection_position = item.injection_position ?? 0;
+            createdPrompt.injection_depth = item.injection_depth ?? 4;
+            createdPrompt.injection_order = item.injection_order ?? 100;
+            createdPrompt.injection_trigger = Array.isArray(item.injection_trigger) ? [...item.injection_trigger] : [];
+            createdPrompt.forbid_overrides = Boolean(item.forbid_overrides);
+            createdPrompt.system_prompt = false;
+            createdPrompt.marker = false;
+        }
+
+        const orderEntry = { identifier: promptId, enabled: placement.enabled !== false };
+        const result = insertSingleItemByFamilyPlacement(promptOrder, orderEntry, placement);
+        if (result.groupDirty) {
+            groupStateDirty = true;
+        }
+
+        links[promptId] = { itemId: item.id, syncedAt: now };
+        if (counts) {
+            counts[promptId] = null;
+        }
+        insertedCount += 1;
+        promptManager.log?.(`Applied global library placement: ${item.id} -> ${promptId}.`);
+    }
+
+    if (groupStateDirty) {
+        savePresetPromptGroupSettings({ force: true });
+    }
+
+    saveCurrentPresetGlobalLibraryLinks(links);
+    refreshPresetPromptListAfterCopy();
+
+    try {
+        markPresetPromptServiceSettingsSavePending();
+        markOpenAiPresetSavePending();
+        await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false });
+        const skippedCount = recordedItems.length - insertedCount;
+        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 条已存在）` : '';
+        toastr.success(`已按记住的位置插回 ${insertedCount} 条到当前列表${skipNote}；暂未存盘，确认后请手动保存预设。`);
+        refreshPromptManagerTokensDebounced();
+        return true;
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to apply recorded global library placements`, error);
+        toastr.error(t`按已记位置插入失败。`);
         return false;
     }
 }
@@ -1562,8 +2171,18 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
     const links = getCurrentPresetGlobalLibraryLinks();
     const slotCursor = new Map();
     const now = Date.now();
+    const currentFamilyKey = getCurrentPresetFamilyKeyForGlobalLibrary();
+    let groupStateDirty = false;
 
-    for (const item of items) {
+    const orderedItems = target?.type === 'family-placement' && currentFamilyKey
+        ? [...items].sort((a, b) => {
+            const ratioA = Number(a.presetPlacements?.[currentFamilyKey]?.anchor?.relativeRatio ?? 0);
+            const ratioB = Number(b.presetPlacements?.[currentFamilyKey]?.anchor?.relativeRatio ?? 0);
+            return ratioA - ratioB;
+        })
+        : items;
+
+    for (const item of orderedItems) {
         const promptId = createUniquePresetPromptIdentifier();
         const promptName = createPresetGlobalPromptInsertName(item.name);
 
@@ -1592,13 +2211,25 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
             createdPrompt.marker = false;
         }
 
-        insertPresetGlobalPromptOrderEntry(
-            promptOrder,
-            { identifier: promptId, enabled: item.enabled !== false },
-            target,
-            item,
-            slotCursor,
-        );
+        const familyPlacement = target?.type === 'family-placement' && currentFamilyKey
+            ? item.presetPlacements?.[currentFamilyKey]
+            : null;
+
+        if (familyPlacement) {
+            const orderEntry = { identifier: promptId, enabled: familyPlacement.enabled !== false };
+            const placed = insertSingleItemByFamilyPlacement(promptOrder, orderEntry, familyPlacement);
+            if (placed.groupDirty) {
+                groupStateDirty = true;
+            }
+        } else {
+            insertPresetGlobalPromptOrderEntry(
+                promptOrder,
+                { identifier: promptId, enabled: item.enabled !== false },
+                target,
+                item,
+                slotCursor,
+            );
+        }
         links[promptId] = { itemId: item.id, syncedAt: now };
 
         if (counts) {
@@ -1608,6 +2239,10 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
         promptManager.log?.(`Added global library prompt: ${item.id} -> ${promptId}.`);
     }
 
+    if (groupStateDirty) {
+        savePresetPromptGroupSettings({ force: true });
+    }
+
     saveCurrentPresetGlobalLibraryLinks(links);
     refreshPresetPromptListAfterCopy();
 
@@ -1615,12 +2250,15 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
         markPresetPromptServiceSettingsSavePending();
         markOpenAiPresetSavePending();
         await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false });
-        toastr.success(items.length > 1 ? t`已添加 ${items.length} 条到当前预设。` : t`已添加到当前预设。`);
+        if (target?.type !== 'family-placement') {
+            scheduleRecordCurrentPresetGlobalLibraryPlacements(200);
+        }
+        toastr.success(orderedItems.length > 1 ? t`已添加 ${orderedItems.length} 条到当前列表（暂未存盘）。` : t`已添加到当前列表（暂未存盘）。`);
         refreshPromptManagerTokensDebounced();
         return true;
     } catch (error) {
         console.debug(`${LOG_PREFIX} Failed to save global library prompt insert`, error);
-        toastr.error(t`添加到当前预设后保存失败。`);
+        toastr.error(t`添加到当前预设后更新状态失败。`);
         return false;
     }
 }
@@ -1630,16 +2268,34 @@ async function choosePresetGlobalPromptInsertTarget(items = []) {
     const groups = Array.isArray(groupState?.groups)
         ? groupState.groups.filter(group => group?.id && String(group.name || '').trim())
         : [];
+    const currentFamilyKey = getCurrentPresetFamilyKeyForGlobalLibrary();
+    const hasFamilyPlacement = Boolean(
+        currentFamilyKey
+        && Array.isArray(items)
+        && items.some(item => Boolean(item?.presetPlacements?.[currentFamilyKey])),
+    );
+    const singleFamilyPlacement = items.length === 1 && currentFamilyKey
+        ? items[0]?.presetPlacements?.[currentFamilyKey]
+        : null;
     const hasRecordedAnchor = Array.isArray(items) && items.some(item => Boolean(item?.defaultAnchor));
     const singleAnchorLabel = items.length === 1 ? items[0]?.defaultAnchor?.label : '';
     const options = [];
+
+    if (hasFamilyPlacement) {
+        options.push({
+            value: 'family-placement',
+            label: singleFamilyPlacement?.label
+                ? `按本系列已记位置（${singleFamilyPlacement.label} · ${singleFamilyPlacement.enabled ? '开启' : '关闭'}）`
+                : t`按本预设系列已记住的位置（推荐）`,
+        });
+    }
 
     if (hasRecordedAnchor) {
         options.push({
             value: 'auto',
             label: singleAnchorLabel
-                ? `按记录的参考位置（${singleAnchorLabel}）`
-                : t`按各条记录的参考位置（推荐）`,
+                ? `按记录的系统参考位置（${singleAnchorLabel}）`
+                : t`按各条记录的系统参考位置`,
         });
     }
 
@@ -1654,13 +2310,19 @@ async function choosePresetGlobalPromptInsertTarget(items = []) {
         })),
     );
 
+    const defaultValue = hasFamilyPlacement
+        ? 'family-placement'
+        : hasRecordedAnchor
+            ? 'auto'
+            : 'top';
+
     const result = await showPresetGlobalLibraryDialog({
         title: t`添加到当前预设`,
         fields: [{
             id: 'target',
             type: 'select',
             label: t`添加位置`,
-            value: hasRecordedAnchor ? 'auto' : 'top',
+            value: defaultValue,
             options,
         }],
         confirmText: t`添加`,
@@ -1673,6 +2335,9 @@ async function choosePresetGlobalPromptInsertTarget(items = []) {
 
     const choice = String(result.target || 'top');
 
+    if (choice === 'family-placement') {
+        return { type: 'family-placement' };
+    }
     if (choice === 'auto') {
         return { type: 'auto' };
     }
@@ -1914,6 +2579,10 @@ async function editPresetGlobalPromptLibraryItem(itemId) {
         return false;
     }
 
+    const placementSummaryList = Object.values(item.presetPlacements || {})
+        .filter(Boolean)
+        .map(record => `${record.sourcePresetName || record.familyKey}：${record.label}（${record.enabled ? '开启' : '关闭'}）`);
+
     const result = await showPresetGlobalLibraryDialog({
         title: t`编辑全局库条目`,
         fields: [
@@ -1923,6 +2592,17 @@ async function editPresetGlobalPromptLibraryItem(itemId) {
                 label: t`名称`,
                 value: item.name,
             },
+            {
+                id: 'content',
+                type: 'textarea',
+                label: t`内容`,
+                value: item.content,
+                rows: 12,
+                copyable: true,
+            },
+        ],
+        advancedSummary: t`高级属性（角色 / 默认开关 / 注入设置）`,
+        advancedFields: [
             {
                 id: 'role',
                 type: 'select',
@@ -1966,14 +2646,10 @@ async function editPresetGlobalPromptLibraryItem(itemId) {
                 label: t`注入顺序 (Order)`,
                 value: String(item.injection_order ?? 100),
             },
-            {
-                id: 'content',
-                type: 'textarea',
-                label: t`内容`,
-                value: item.content,
-                rows: 12,
-            },
         ],
+        advancedNote: placementSummaryList.length > 0
+            ? `已记住的预设位置：${placementSummaryList.join('；')}`
+            : '',
         confirmText: t`保存`,
         cancelText: t`取消`,
     });
@@ -2297,6 +2973,7 @@ function isPresetPromptAssignedToExistingGroup(promptId) {
 
 export {
     addPresetPromptToGlobalLibrary,
+    applyRecordedGlobalLibraryPlacementsToCurrentPreset,
     beginPresetGlobalLibraryDialogOpen,
     buildPresetVueGlobalLibraryDraggableProps,
     buildPresetVueGlobalLibraryItem,
@@ -2336,12 +3013,14 @@ export {
     normalizePresetGlobalPromptLibraryItems,
     normalizePresetGlobalPromptLibraryName,
     pruneGlobalLibrarySelectionToItems,
+    recordCurrentPresetGlobalLibraryPlacements,
     renamePresetGlobalLibraryGroup,
     renderPresetVueGlobalLibraryDraggable,
     renderPresetVueGlobalLibraryGroup,
     renderPresetVueGlobalLibrarySelectionBar,
     renderPresetVuePromptGlobalLibrary,
     renderPresetVuePromptGlobalLibraryRow,
+    scheduleRecordCurrentPresetGlobalLibraryPlacements,
     setPresetGlobalPromptLibraryRuntimeState,
     shouldAutoFocusPresetGlobalLibraryDialog,
     showPresetGlobalLibraryDialog,

@@ -1068,6 +1068,7 @@ ${hostHandleColumnInflow ? '' : `
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-head,
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-actions {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1082,27 +1083,60 @@ ${hostHandleColumnInflow ? '' : `
 
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-body {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: 10px;
     min-width: 0;
-    overflow: auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
 }
 
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-message {
+    flex: 0 0 auto;
     line-height: 1.35;
     overflow-wrap: anywhere;
 }
 
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-field {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
     gap: 5px;
     min-width: 0;
 }
 
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-field label {
     opacity: 0.78;
     font-size: calc(var(--mainFontSize) * 0.9);
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    background: transparent;
+    color: inherit;
+    font-size: calc(var(--mainFontSize) * 0.82);
+    cursor: pointer;
+    opacity: 0.85;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-copy-btn:hover {
+    opacity: 1;
 }
 
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-field .text_pole,
@@ -1114,8 +1148,83 @@ ${hostHandleColumnInflow ? '' : `
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-field textarea {
     width: 100% !important;
     min-width: 0 !important;
-    min-height: 260px;
+    min-height: 240px;
     resize: vertical;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced {
+    flex: 0 0 auto;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    padding: 6px 10px;
+    background: color-mix(in srgb, var(--SmartThemeBorderColor) 14%, transparent);
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced summary {
+    cursor: pointer;
+    font-size: calc(var(--mainFontSize) * 0.88);
+    opacity: 0.86;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced summary::-webkit-details-marker {
+    display: none;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced summary::before {
+    content: '▸';
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced[open] summary::before {
+    transform: rotate(90deg);
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 55%, transparent);
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-dialog-placement-note {
+    font-size: calc(var(--mainFontSize) * 0.82);
+    opacity: 0.8;
+    line-height: 1.45;
+    word-break: break-word;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-apply-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    width: auto !important;
+    max-width: none !important;
+    padding: 2px 7px !important;
+    font-size: calc(var(--mainFontSize) * 0.82) !important;
+    line-height: 1.25 !important;
+    white-space: nowrap !important;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-apply-btn.has-pending {
+    border-color: var(--SmartThemeQuoteColor) !important;
+    color: var(--SmartThemeQuoteColor) !important;
+    font-weight: 600 !important;
+}
+
+#completion_prompt_manager .bai-bai-preset-global-library-row-pin {
+    font-size: 0.78em;
+    opacity: 0.75;
+    margin-left: 5px;
+    color: var(--SmartThemeQuoteColor);
+    flex-shrink: 0;
 }
 
 #completion_prompt_manager .bai-bai-preset-global-library-dialog-actions {

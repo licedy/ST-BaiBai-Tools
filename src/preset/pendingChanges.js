@@ -6,6 +6,7 @@ import { getPresetManager } from '@sillytavern/scripts/preset-manager';
 import { finishOpenAiPresetRenameSaveGateAfterFinalSave, flushPresetRenameBackup, getOpenAiPresetRenameSaveGate, getOpenAiPresetSaveStateName, isOpenAiPresetRenameSaveGateActive, isPresetRenameInProgress } from './autoBackup.js';
 import { LEFT_NAV_PANEL_SELECTOR, OPENAI_PRESET_EXPORT_SELECTOR, OPENAI_PRESET_UPDATE_SELECTOR, PRESET_EXPORT_PENDING_CHANGES_HANDLER_KEY, PRESET_PENDING_CHANGES_FOCUSOUT_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_LIFECYCLE_HANDLER_KEY, PRESET_PENDING_CHANGES_VISIBILITY_CHECK_DELAY_MS, PRESET_PENDING_CHANGES_VISIBILITY_FALLBACK_DELAY_MS, PRESET_UPDATE_PENDING_CHANGES_HANDLER_KEY } from './constants.js';
 import { isPromptManagerReadyForCustomDrag } from './dragCustom.js';
+import { scheduleRecordCurrentPresetGlobalLibraryPlacements } from './globalLibrary.js';
 import { applyPresetPromptGroupExtensionPayloadToMemory, getCurrentPresetPromptGroupExtensionPayload, getPresetPromptGroupRuntimePresetName, getPresetPromptGroupState, normalizePresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { triggerOpenAiPresetUpdateAndWait, waitForOpenAiPresetUpdateRequest } from './saveToggle.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
@@ -77,6 +78,7 @@ function installPresetUpdatePendingChangesGuard() {
         }
 
         if (!hasPendingPresetPromptChanges()) {
+            scheduleRecordCurrentPresetGlobalLibraryPlacements(150);
             void saveSettingsAfterOpenAiPresetUpdate(oai_settings?.preset_settings_openai);
             return;
         }
@@ -84,6 +86,7 @@ function installPresetUpdatePendingChangesGuard() {
         event.preventDefault();
         event.stopImmediatePropagation();
 
+        scheduleRecordCurrentPresetGlobalLibraryPlacements(150);
         void saveOpenAiPresetAfterPendingRuntimeCommit();
     };
 
@@ -1012,6 +1015,7 @@ async function savePresetVuePromptOrderFromModel() {
 
     if (areStringArraysEqual(beforeOrder, afterOrder)) {
         savePresetVuePromptGroupAssignments(nextAssignments);
+        scheduleRecordCurrentPresetGlobalLibraryPlacements();
         return;
     }
 
@@ -1026,6 +1030,7 @@ async function savePresetVuePromptOrderFromModel() {
     savePresetVuePromptGroupAssignments(nextAssignments, { persist: false });
     markPresetPromptServiceSettingsSavePending();
     savePresetPromptGroupSettings();
+    scheduleRecordCurrentPresetGlobalLibraryPlacements();
 }
 
 function getPresetVuePromptGroupAssignmentsFromModel(model) {

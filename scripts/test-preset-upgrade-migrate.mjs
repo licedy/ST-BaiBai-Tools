@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     buildDefaultAnchorFromRuntime,
+    buildGlobalLibraryPlacementRecord,
     buildPresetUpgradeMigrationPlan,
     computeEntryAnchorFromEntries,
     createPresetSnapshot,
+    getPresetFamilyKey,
     resolveAnchorInsertionPoint,
+    resolveGlobalLibraryPlacementForOrder,
     scorePresetCandidateSimilarity,
 } from '../src/preset/upgradeMigrateCore.js';
 
@@ -261,4 +264,66 @@ test('default runtime anchor and insertion point resolution handle system marker
     );
     assert.equal(resolved.index, 2);
     assert.equal(resolved.strategy, 'system-anchor');
+});
+
+test('preset family key normalizes 4-digit date suffixes like 1209 -> 1210 identically', () => {
+    assert.equal(getPresetFamilyKey('Raindrop_1209_'), getPresetFamilyKey('Raindrop_1210'));
+    assert.equal(getPresetFamilyKey('Raindrop_Liqueur_1209'), getPresetFamilyKey('Raindrop_Liqueur_1210'));
+    assert.equal(getPresetFamilyKey('云梦预设 v1.2'), getPresetFamilyKey('云梦预设 1.3'));
+    assert.notEqual(getPresetFamilyKey('Raindrop_1209'), getPresetFamilyKey('Snow_1209'));
+    assert.equal(getPresetFamilyKey('1209'), '1209');
+});
+
+test('global library placement records exact neighbor slots, groups, and enabled states across 1209 -> 1210', () => {
+    const prompts1209 = new Map([
+        ['main', { identifier: 'main', name: 'Main Prompt' }],
+        ['gl-top', { identifier: 'gl-top', name: '顶部状态栏' }],
+        ['style', { identifier: 'style', name: '文风开始' }],
+        ['chatHistory', { identifier: 'chatHistory', name: 'Chat History' }],
+        ['gl-bottom', { identifier: 'gl-bottom', name: '尾部状态栏' }],
+        ['jailbreak', { identifier: 'jailbreak', name: '后置指令' }],
+    ]);
+    const order1209 = [
+        { identifier: 'main', enabled: true },
+        { identifier: 'gl-top', enabled: true },
+        { identifier: 'style', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+        { identifier: 'gl-bottom', enabled: false },
+        { identifier: 'jailbreak', enabled: true },
+    ];
+
+    const topPlacement = buildGlobalLibraryPlacementRecord(order1209, prompts1209, 1, {
+        groupName: '核心区块',
+        presetName: 'Raindrop_Liqueur_1209',
+    });
+    const bottomPlacement = buildGlobalLibraryPlacementRecord(order1209, prompts1209, 4, {
+        groupName: '',
+        presetName: 'Raindrop_Liqueur_1209',
+    });
+
+    assert.equal(topPlacement.familyKey, getPresetFamilyKey('Raindrop_Liqueur_1210'));
+    assert.equal(topPlacement.enabled, true);
+    assert.equal(bottomPlacement.enabled, false);
+
+    // 模拟 1210 新版：作者在中间新增了一条规则，且没有两个全局库条目
+    const liveEntries1210 = [
+        { identifier: 'main', name: 'Main Prompt', groupName: '核心区块' },
+        { identifier: 'style', name: '文风开始', groupName: '核心区块' },
+        { identifier: 'new-1210-rule', name: '1210新增规则', groupName: '' },
+        { identifier: 'chatHistory', name: 'Chat History', groupName: '' },
+        { identifier: 'jailbreak', name: '后置指令', groupName: '' },
+    ];
+    const targetGroups = new Set(['核心区块']);
+
+    const topResolved = resolveGlobalLibraryPlacementForOrder(topPlacement, liveEntries1210, targetGroups);
+    assert.equal(topResolved.index, 1); // 紧跟在 Main Prompt 之后、文风开始之前
+    assert.equal(topResolved.targetGroupName, '核心区块');
+    assert.equal(topResolved.enabled, true);
+
+    // 插入第一条后动态解析第二条
+    liveEntries1210.splice(topResolved.index, 0, { identifier: 'new-top-id', name: '顶部状态栏', groupName: '核心区块' });
+    const bottomResolved = resolveGlobalLibraryPlacementForOrder(bottomPlacement, liveEntries1210, targetGroups);
+    const chatIdx = liveEntries1210.findIndex(item => item.identifier === 'chatHistory');
+    assert.equal(bottomResolved.index, chatIdx + 1); // 紧跟在 Chat History 之后、后置指令之前
+    assert.equal(bottomResolved.enabled, false);
 });
