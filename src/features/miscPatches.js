@@ -200,25 +200,59 @@ function restoreAutoCompletePositioning() {
     }
 }
 
+function clearPowerUserResizePatchRetry() {
+    if (extensionState.powerUserResizePatchRetryTimer) {
+        clearTimeout(extensionState.powerUserResizePatchRetryTimer);
+        extensionState.powerUserResizePatchRetryTimer = null;
+    }
+    extensionState.powerUserResizePatchRetryCount = 0;
+}
+
+function schedulePowerUserResizePatchRetry() {
+    if (
+        extensionState.powerUserResizeReplacement
+        || extensionState.powerUserResizePatchRetryTimer
+        || !settings.resizeGuardEnabled
+    ) {
+        return;
+    }
+
+    const nextCount = Number(extensionState.powerUserResizePatchRetryCount || 0) + 1;
+    extensionState.powerUserResizePatchRetryCount = nextCount;
+    if (nextCount > 30) {
+        console.debug(`${LOG_PREFIX} Stock power-user resize handler was not found after retries`);
+        return;
+    }
+
+    extensionState.powerUserResizePatchRetryTimer = setTimeout(() => {
+        extensionState.powerUserResizePatchRetryTimer = null;
+        if (settings.resizeGuardEnabled && !extensionState.powerUserResizeReplacement) {
+            patchPowerUserResizeHandler();
+        }
+    }, 500);
+}
+
 function patchPowerUserResizeHandler() {
     if (extensionState.powerUserResizeReplacement) {
+        clearPowerUserResizePatchRetry();
         return;
     }
 
     const resizeHandlers = $._data(window, 'events')?.resize;
 
     if (!Array.isArray(resizeHandlers)) {
-        console.warn(`${LOG_PREFIX} Window resize handlers are unavailable`);
+        schedulePowerUserResizePatchRetry();
         return;
     }
 
     const stockHandlerEntry = resizeHandlers.find(({ handler }) => isPowerUserResizeHandler(handler));
 
     if (!stockHandlerEntry) {
-        console.warn(`${LOG_PREFIX} Could not locate the stock power-user resize handler`);
+        schedulePowerUserResizePatchRetry();
         return;
     }
 
+    clearPowerUserResizePatchRetry();
     $(window).off('resize', stockHandlerEntry.handler);
     extensionState.originalPowerUserResizeHandler = stockHandlerEntry.handler;
 
@@ -312,6 +346,7 @@ function patchPowerUserResizeHandler() {
 }
 
 function restorePowerUserResizeHandler() {
+    clearPowerUserResizePatchRetry();
     const replacementHandler = extensionState.powerUserResizeReplacement;
     const originalHandler = extensionState.originalPowerUserResizeHandler;
 

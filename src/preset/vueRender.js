@@ -11,6 +11,7 @@ import { schedulePresetVuePromptOrderSaveAfterDrop } from './pendingChanges.js';
 import { getPresetVuePromptSearchView, isPresetVuePromptSearchFiltering, isPresetVuePromptSearchGroupCollapsed, isPresetVuePromptSearchOpen, renderPresetVuePromptSearchBar, renderPresetVuePromptSearchHighlight, renderPresetVuePromptSearchSnippet, renderPresetVuePromptSearchToggle } from './search.js';
 import { settings } from './state.js';
 import { calculatePresetEffectivePromptTokenTotal, formatPresetEffectiveTokenHeaderText, getPromptImportantClass, getPromptTokenWarning } from './switchFast.js';
+import { isPresetUpgradeMigrateEnabled, openPresetUpgradeMigrateModal } from './upgradeMigrate.js';
 import { isPresetGroupingEnabled } from './util.js';
 import { applyPresetVueDragGestureOptions, beginPresetVuePromptGroupHeaderGesture, beginPresetVuePromptManualDrag, canPutPresetVuePromptIntoGroupList, canPutPresetVuePromptIntoTopLevelList, cancelPresetVuePromptGroupHeaderGesture, consumePresetVuePromptDragChange, finishPresetVuePromptGroupHeaderGesture, finishPresetVuePromptManualDrag, getPresetVuePromptDragHandleSelector, handlePresetVuePromptGroupHeaderClickFallback, isPresetVuePromptDragStartFiltered, isPresetVuePromptGroupDragMoveAllowed, isPresetVuePromptTopLevelDragMoveAllowed, movePresetVuePromptGroupHeaderGesture, renderPresetVuePromptGroupBody, setPresetVuePromptDragging } from './vueDrag.js';
 import { getPresetVuePromptListManagerState, isPresetVuePromptDragLockSettingEnabled, isPresetVuePromptDragLocked, togglePresetVuePromptDragLocked } from './vueList.js';
@@ -155,6 +156,17 @@ function renderPresetVuePromptListHeader(h, model) {
         }, formatPresetEffectiveTokenHeaderText(calculatePresetEffectivePromptTokenTotal())),
         h('span', { class: 'bai-bai-preset-list-head-actions' }, [
             renderPresetVuePromptSearchToggle(h, model),
+            isPresetUpgradeMigrateEnabled()
+                ? h('span', {
+                    class: 'menu_button fa-solid fa-code-merge bai-bai-preset-upgrade-migrate-toggle',
+                    title: t`预设升级迁移（从旧版预设继承缝入/开关/内容修改）`,
+                    onClick: event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void openPresetUpgradeMigrateModal();
+                    },
+                })
+                : null,
             selecting
                 ? h('span', {
                     class: 'menu_button fa-solid fa-xmark',

@@ -316,6 +316,7 @@ function applyFeatureSettings() {
     presetOptimizations.applyPresetSwitchOptimization();
     presetOptimizations.applyPresetToggleOptimization();
     presetOptimizations.applyPresetSaveOptimization();
+    presetOptimizations.applyPresetUpgradeMigrate();
     presetOptimizations.applyPresetEntryStates();
     applyRegexQuickOperationOptimization();
     chatOptimizations.applyWelcomeRecentChatDirectOpenOptimization();

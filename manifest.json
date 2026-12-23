@@ -3,9 +3,9 @@
     "loading_order": -1000,
     "requires": [],
     "optional": [],
-    "js": "bundle/index.js?ver=1.4.0",
+    "js": "bundle/index.js?ver=1.5.0",
     "author": "柏柏",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "homePage": "",
     "auto_update": false
 }

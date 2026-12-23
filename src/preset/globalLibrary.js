@@ -1,12 +1,14 @@
 import { t } from '@sillytavern/scripts/i18n';
-import { promptManager } from '@sillytavern/scripts/openai';
+import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
 import { uuidv4 } from '@sillytavern/scripts/utils';
-import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
+import { OPENAI_SETTINGS_SELECTOR, PRESET_GLOBAL_LIBRARY_DATABASE, PRESET_GLOBAL_LIBRARY_KEY, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, PRESET_GLOBAL_LIBRARY_STORE, PRESET_GLOBAL_LIBRARY_VERSION, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_UPGRADE_BASELINE_STORE, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GLOBAL_LIBRARY_DRAG_GROUP, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, refreshPromptManagerTokensDebounced } from './constants.js';
 import { getPresetPromptGroupState, savePresetPromptGroupSettings } from './groupState.js';
 import { closePresetPromptActionMenus, createUniquePresetPromptIdentifier, handlePresetPromptActionButtonClick, refreshPresetPromptListAfterCopy } from './listActions.js';
-import { flushPendingPresetPromptChanges, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
+import { flushPendingPresetPromptChanges, markOpenAiPresetSavePending, markPresetPromptServiceSettingsSavePending } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithoutTokenStats } from './switchFast.js';
+import { buildDefaultAnchorFromRuntime } from './upgradeMigrateCore.js';
+import { readCurrentPresetExtensionField, setObjectPath } from './util.js';
 import { applyPresetVueDragGestureOptions, getPresetVuePromptDragHandleSelector, isPresetVuePromptDragStartFiltered, notifyPresetVuePromptDragStarted } from './vueDrag.js';
 import { clearPresetVuePromptGroupBodyUnmountTimer, getPresetVuePromptListManagerState, isPresetVuePromptGroupBodyMounted, markPresetVuePromptListSyncSignatureCurrent, runPresetVuePromptBodyHeightTransition, schedulePresetVuePromptGroupBodyUnmount, setPresetVuePromptGroupBodyMounted, syncPresetVuePromptListManagerState } from './vueList.js';
 import { renderPresetVuePromptActionButton } from './vueRender.js';
@@ -37,6 +39,14 @@ function buildPresetVueGlobalLibraryItem() {
             id: item.id,
             name: item.name,
             content: item.content,
+            role: item.role,
+            enabled: item.enabled,
+            injection_position: item.injection_position,
+            injection_depth: item.injection_depth,
+            injection_order: item.injection_order,
+            injection_trigger: item.injection_trigger,
+            forbid_overrides: item.forbid_overrides,
+            defaultAnchor: item.defaultAnchor,
             groupId,
             type: 'global-library-prompt',
             selecting,
@@ -124,6 +134,14 @@ function syncPresetVueGlobalLibraryNodeList(currentList, nextList) {
 
         currentItem.name = nextItem.name;
         currentItem.content = nextItem.content;
+        currentItem.role = nextItem.role;
+        currentItem.enabled = nextItem.enabled;
+        currentItem.injection_position = nextItem.injection_position;
+        currentItem.injection_depth = nextItem.injection_depth;
+        currentItem.injection_order = nextItem.injection_order;
+        currentItem.injection_trigger = nextItem.injection_trigger;
+        currentItem.forbid_overrides = nextItem.forbid_overrides;
+        currentItem.defaultAnchor = nextItem.defaultAnchor;
         currentItem.groupId = nextItem.groupId;
         currentItem.type = nextItem.type;
         currentItem.selecting = nextItem.selecting;
@@ -453,6 +471,15 @@ function renderPresetVueGlobalLibraryGroup(h, vueDraggableNext, group) {
             ]),
             h('span', { class: 'bai-bai-preset-group-actions' }, [
                 renderPresetVuePromptActionButton(h, {
+                    action: 'global-library-group-insert',
+                    icon: 'fa-plus',
+                    text: t`整组添加到当前预设`,
+                    onClick: event => {
+                        event.stopPropagation();
+                        handlePresetPromptActionButtonClick(event);
+                    },
+                }),
+                renderPresetVuePromptActionButton(h, {
                     action: 'global-library-group-rename',
                     icon: 'fa-pencil',
                     text: t`重命名分组`,
@@ -520,7 +547,7 @@ function renderPresetVuePromptGlobalLibraryRow(h, item) {
         leadingCell,
         h('span', {
             class: `${prefix}prompt_manager_prompt_name`,
-            title: name,
+            title: item.defaultAnchor?.label ? `${name}（参考位置：${item.defaultAnchor.label}）` : name,
             'data-pm-name': name,
         }, [
             h('span', null, name),
@@ -538,6 +565,12 @@ function renderPresetVuePromptGlobalLibraryRow(h, item) {
                     action: 'global-library-edit',
                     icon: 'fa-pencil',
                     text: t`编辑全局库条目`,
+                    onClick: event => handlePresetPromptActionButtonClick(event),
+                }),
+                renderPresetVuePromptActionButton(h, {
+                    action: 'global-library-sync',
+                    icon: 'fa-rotate',
+                    text: t`同步内容到当前预设`,
                     onClick: event => handlePresetPromptActionButtonClick(event),
                 }),
                 renderPresetVuePromptActionButton(h, {
@@ -607,6 +640,52 @@ function normalizePresetGlobalPromptLibraryGroups(groups) {
     return normalizedGroups;
 }
 
+function normalizePresetGlobalLibraryRole(role) {
+    const value = String(role || 'system').trim().toLowerCase();
+    return value === 'user' || value === 'assistant' || value === 'system' ? value : 'system';
+}
+
+function normalizePresetGlobalLibraryInjectionPosition(value) {
+    return Number(value) === 1 ? 1 : 0;
+}
+
+function normalizePresetGlobalLibraryNumber(value, fallback) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizePresetGlobalLibraryTriggers(value) {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.map(item => String(item ?? '').trim()).filter(Boolean);
+}
+
+function normalizePresetGlobalLibraryAnchor(anchor) {
+    if (!anchor || typeof anchor !== 'object') {
+        return null;
+    }
+
+    const position = ['top', 'bottom', 'before', 'after'].includes(anchor.position)
+        ? anchor.position
+        : null;
+
+    if (!position) {
+        return null;
+    }
+
+    const anchorId = anchor.anchorId ? String(anchor.anchorId).trim() : null;
+    if ((position === 'before' || position === 'after') && !anchorId) {
+        return null;
+    }
+
+    return {
+        position,
+        anchorId,
+        label: String(anchor.label || '').trim(),
+    };
+}
+
 function normalizePresetGlobalPromptLibraryItems(items, validGroupIds = null) {
     if (!Array.isArray(items)) {
         return [];
@@ -637,6 +716,14 @@ function normalizePresetGlobalPromptLibraryItems(items, validGroupIds = null) {
             id,
             name: normalizePresetGlobalPromptLibraryName(item.name),
             content: typeof item.content === 'string' ? item.content : String(item.content ?? ''),
+            role: normalizePresetGlobalLibraryRole(item.role),
+            enabled: item.enabled !== false,
+            injection_position: normalizePresetGlobalLibraryInjectionPosition(item.injection_position),
+            injection_depth: normalizePresetGlobalLibraryNumber(item.injection_depth, 4),
+            injection_order: normalizePresetGlobalLibraryNumber(item.injection_order, 100),
+            injection_trigger: normalizePresetGlobalLibraryTriggers(item.injection_trigger),
+            forbid_overrides: Boolean(item.forbid_overrides),
+            defaultAnchor: normalizePresetGlobalLibraryAnchor(item.defaultAnchor),
             groupId,
         });
     }
@@ -671,6 +758,9 @@ function openPresetGlobalPromptLibraryIndexedDb() {
                 const db = request.result;
                 if (!db.objectStoreNames.contains(PRESET_GLOBAL_LIBRARY_STORE)) {
                     db.createObjectStore(PRESET_GLOBAL_LIBRARY_STORE);
+                }
+                if (!db.objectStoreNames.contains(PRESET_UPGRADE_BASELINE_STORE)) {
+                    db.createObjectStore(PRESET_UPGRADE_BASELINE_STORE);
                 }
             };
 
@@ -1339,10 +1429,32 @@ async function addPresetPromptToGlobalLibrary(promptId) {
         return false;
     }
 
+    const promptOrder = promptManager?.activeCharacter
+        ? promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter)
+        : null;
+    const orderIndex = Array.isArray(promptOrder)
+        ? promptOrder.findIndex(entry => entry?.identifier === promptId)
+        : -1;
+    const orderEntry = orderIndex >= 0
+        ? promptOrder[orderIndex]
+        : promptManager?.getPromptOrderEntry?.(promptManager.activeCharacter, promptId);
+    const defaultAnchor = Array.isArray(promptOrder) && orderIndex >= 0
+        ? buildDefaultAnchorFromRuntime(promptOrder, orderIndex)
+        : null;
+
     const item = {
         id: uuidv4(),
         name: normalizePresetGlobalPromptLibraryName(sourcePrompt.name),
         content: typeof sourcePrompt.content === 'string' ? sourcePrompt.content : String(sourcePrompt.content ?? ''),
+        role: normalizePresetGlobalLibraryRole(sourcePrompt.role),
+        enabled: orderEntry ? orderEntry.enabled !== false : true,
+        injection_position: normalizePresetGlobalLibraryInjectionPosition(sourcePrompt.injection_position),
+        injection_depth: normalizePresetGlobalLibraryNumber(sourcePrompt.injection_depth, 4),
+        injection_order: normalizePresetGlobalLibraryNumber(sourcePrompt.injection_order, 100),
+        injection_trigger: normalizePresetGlobalLibraryTriggers(sourcePrompt.injection_trigger),
+        forbid_overrides: Boolean(sourcePrompt.forbid_overrides),
+        defaultAnchor,
+        groupId: null,
     };
 
     try {
@@ -1359,8 +1471,52 @@ async function addPresetPromptToGlobalLibrary(promptId) {
     }
 }
 
+function getCurrentPresetGlobalLibraryLinks() {
+    const raw = readCurrentPresetExtensionField(PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH);
+    return raw && typeof raw === 'object' ? { ...raw } : {};
+}
+
+function saveCurrentPresetGlobalLibraryLinks(links) {
+    if (!oai_settings || typeof oai_settings !== 'object') {
+        return false;
+    }
+
+    if (!oai_settings.extensions || typeof oai_settings.extensions !== 'object') {
+        oai_settings.extensions = {};
+    }
+
+    setObjectPath(oai_settings.extensions, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, links);
+
+    if (promptManager?.serviceSettings && promptManager.serviceSettings !== oai_settings) {
+        if (!promptManager.serviceSettings.extensions || typeof promptManager.serviceSettings.extensions !== 'object') {
+            promptManager.serviceSettings.extensions = {};
+        }
+        setObjectPath(promptManager.serviceSettings.extensions, PRESET_GLOBAL_LIBRARY_LINKS_EXTENSION_PATH, structuredClone(links));
+    }
+
+    return true;
+}
+
 async function insertPresetGlobalPromptLibraryItemToCurrentPreset(itemId) {
     return insertPresetGlobalLibraryItemsToCurrentPreset(itemId ? [itemId] : []);
+}
+
+async function insertPresetGlobalLibraryGroupToCurrentPreset(groupId) {
+    if (!groupId) {
+        return false;
+    }
+
+    const library = await loadPresetGlobalPromptLibrary();
+    const ids = library.items
+        .filter(item => item.groupId === groupId)
+        .map(item => item.id);
+
+    if (ids.length === 0) {
+        toastr.warning(t`这个分组里还没有条目。`);
+        return false;
+    }
+
+    return insertPresetGlobalLibraryItemsToCurrentPreset(ids);
 }
 
 async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
@@ -1396,28 +1552,54 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
         return false;
     }
 
-    const target = await choosePresetGlobalPromptInsertTarget();
+    const target = await choosePresetGlobalPromptInsertTarget(items);
 
     if (!target) {
         return false;
     }
 
     const counts = promptManager.tokenHandler?.getCounts?.();
-    // 目标为「预设顶部」时,insertPresetGlobalPromptOrderEntry 用 unshift,
-    // 逆序插入才能让整批保持选择顺序;分组目标则顺序追加在组末,正序即可。
-    const ordered = target?.type === 'group' ? items : items.slice().reverse();
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const slotCursor = new Map();
+    const now = Date.now();
 
-    for (const item of ordered) {
+    for (const item of items) {
         const promptId = createUniquePresetPromptIdentifier();
         const promptName = createPresetGlobalPromptInsertName(item.name);
 
         promptManager.addPrompt({
             name: promptName,
-            role: 'system',
+            role: item.role || 'system',
             content: item.content,
+            injection_position: item.injection_position ?? 0,
+            injection_depth: item.injection_depth ?? 4,
+            injection_order: item.injection_order ?? 100,
+            injection_trigger: Array.isArray(item.injection_trigger) ? [...item.injection_trigger] : [],
+            forbid_overrides: Boolean(item.forbid_overrides),
+            system_prompt: false,
+            marker: false,
         }, promptId);
 
-        insertPresetGlobalPromptOrderEntry(promptOrder, { identifier: promptId, enabled: true }, target);
+        const createdPrompt = promptManager.getPromptById?.(promptId);
+        if (createdPrompt) {
+            createdPrompt.role = item.role || 'system';
+            createdPrompt.injection_position = item.injection_position ?? 0;
+            createdPrompt.injection_depth = item.injection_depth ?? 4;
+            createdPrompt.injection_order = item.injection_order ?? 100;
+            createdPrompt.injection_trigger = Array.isArray(item.injection_trigger) ? [...item.injection_trigger] : [];
+            createdPrompt.forbid_overrides = Boolean(item.forbid_overrides);
+            createdPrompt.system_prompt = false;
+            createdPrompt.marker = false;
+        }
+
+        insertPresetGlobalPromptOrderEntry(
+            promptOrder,
+            { identifier: promptId, enabled: item.enabled !== false },
+            target,
+            item,
+            slotCursor,
+        );
+        links[promptId] = { itemId: item.id, syncedAt: now };
 
         if (counts) {
             counts[promptId] = null;
@@ -1426,10 +1608,12 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
         promptManager.log?.(`Added global library prompt: ${item.id} -> ${promptId}.`);
     }
 
+    saveCurrentPresetGlobalLibraryLinks(links);
     refreshPresetPromptListAfterCopy();
 
     try {
         markPresetPromptServiceSettingsSavePending();
+        markOpenAiPresetSavePending();
         await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false });
         toastr.success(items.length > 1 ? t`已添加 ${items.length} 条到当前预设。` : t`已添加到当前预设。`);
         refreshPromptManagerTokensDebounced();
@@ -1441,15 +1625,34 @@ async function insertPresetGlobalLibraryItemsToCurrentPreset(itemIds) {
     }
 }
 
-async function choosePresetGlobalPromptInsertTarget() {
+async function choosePresetGlobalPromptInsertTarget(items = []) {
     const groupState = getPresetPromptGroupState();
     const groups = Array.isArray(groupState?.groups)
         ? groupState.groups.filter(group => group?.id && String(group.name || '').trim())
         : [];
+    const hasRecordedAnchor = Array.isArray(items) && items.some(item => Boolean(item?.defaultAnchor));
+    const singleAnchorLabel = items.length === 1 ? items[0]?.defaultAnchor?.label : '';
+    const options = [];
 
-    if (!groups.length) {
-        return { type: 'top' };
+    if (hasRecordedAnchor) {
+        options.push({
+            value: 'auto',
+            label: singleAnchorLabel
+                ? `按记录的参考位置（${singleAnchorLabel}）`
+                : t`按各条记录的参考位置（推荐）`,
+        });
     }
+
+    options.push(
+        { value: 'top', label: t`独立在预设最上方` },
+        { value: 'before:chatHistory', label: t`插入在「聊天记录」之前` },
+        { value: 'after:chatHistory', label: t`紧跟在「聊天记录」之后` },
+        { value: 'bottom', label: t`独立在预设最底部` },
+        ...groups.map(group => ({
+            value: `group:${group.id}`,
+            label: `放入分组：${group.name}`,
+        })),
+    );
 
     const result = await showPresetGlobalLibraryDialog({
         title: t`添加到当前预设`,
@@ -1457,14 +1660,8 @@ async function choosePresetGlobalPromptInsertTarget() {
             id: 'target',
             type: 'select',
             label: t`添加位置`,
-            value: 'top',
-            options: [
-                { value: 'top', label: t`独立在预设最上方` },
-                ...groups.map(group => ({
-                    value: group.id,
-                    label: group.name,
-                })),
-            ],
+            value: hasRecordedAnchor ? 'auto' : 'top',
+            options,
         }],
         confirmText: t`添加`,
         cancelText: t`取消`,
@@ -1474,18 +1671,98 @@ async function choosePresetGlobalPromptInsertTarget() {
         return null;
     }
 
-    return result.target === 'top'
-        ? { type: 'top' }
-        : { type: 'group', groupId: result.target };
+    const choice = String(result.target || 'top');
+
+    if (choice === 'auto') {
+        return { type: 'auto' };
+    }
+    if (choice === 'top') {
+        return { type: 'top' };
+    }
+    if (choice === 'bottom') {
+        return { type: 'bottom' };
+    }
+    if (choice.startsWith('before:')) {
+        return { type: 'anchor', position: 'before', anchorId: choice.slice(7) };
+    }
+    if (choice.startsWith('after:')) {
+        return { type: 'anchor', position: 'after', anchorId: choice.slice(6) };
+    }
+    if (choice.startsWith('group:')) {
+        return { type: 'group', groupId: choice.slice(6) };
+    }
+
+    return { type: 'top' };
 }
 
-function insertPresetGlobalPromptOrderEntry(promptOrder, orderEntry, target) {
+function insertPresetGlobalPromptAtSlot(promptOrder, orderEntry, { slotKey, baseIndex }, slotCursor) {
+    const previousId = slotCursor instanceof Map ? slotCursor.get(slotKey) : null;
+    let insertIndex = baseIndex;
+
+    if (previousId) {
+        const prevIndex = promptOrder.findIndex(entry => entry?.identifier === previousId);
+        if (prevIndex >= 0) {
+            insertIndex = prevIndex + 1;
+        }
+    }
+
+    const clampedIndex = Math.max(0, Math.min(promptOrder.length, insertIndex));
+    promptOrder.splice(clampedIndex, 0, orderEntry);
+
+    if (slotCursor instanceof Map) {
+        slotCursor.set(slotKey, orderEntry.identifier);
+    }
+}
+
+function resolveAnchorSlotForPromptOrder(promptOrder, anchorSpec) {
+    if (!anchorSpec || anchorSpec.position === 'top') {
+        return { slotKey: 'top', baseIndex: 0 };
+    }
+
+    if (anchorSpec.position === 'bottom') {
+        return { slotKey: 'bottom', baseIndex: promptOrder.length };
+    }
+
+    if ((anchorSpec.position === 'before' || anchorSpec.position === 'after') && anchorSpec.anchorId) {
+        const anchorIndex = promptOrder.findIndex(entry => entry?.identifier === anchorSpec.anchorId);
+        if (anchorIndex >= 0) {
+            return {
+                slotKey: `${anchorSpec.position}:${anchorSpec.anchorId}`,
+                baseIndex: anchorSpec.position === 'before' ? anchorIndex : anchorIndex + 1,
+            };
+        }
+        return anchorSpec.position === 'after'
+            ? { slotKey: 'bottom', baseIndex: promptOrder.length }
+            : { slotKey: 'top', baseIndex: 0 };
+    }
+
+    return { slotKey: 'top', baseIndex: 0 };
+}
+
+function insertPresetGlobalPromptOrderEntry(promptOrder, orderEntry, target, item = null, slotCursor = null) {
     if (!Array.isArray(promptOrder) || !orderEntry?.identifier) {
         return;
     }
 
+    if (target?.type === 'auto') {
+        const slot = resolveAnchorSlotForPromptOrder(promptOrder, item?.defaultAnchor || null);
+        insertPresetGlobalPromptAtSlot(promptOrder, orderEntry, slot, slotCursor);
+        return;
+    }
+
+    if (target?.type === 'anchor') {
+        const slot = resolveAnchorSlotForPromptOrder(promptOrder, target);
+        insertPresetGlobalPromptAtSlot(promptOrder, orderEntry, slot, slotCursor);
+        return;
+    }
+
+    if (target?.type === 'bottom') {
+        promptOrder.push(orderEntry);
+        return;
+    }
+
     if (target?.type !== 'group' || !target.groupId) {
-        promptOrder.unshift(orderEntry);
+        insertPresetGlobalPromptAtSlot(promptOrder, orderEntry, { slotKey: 'top', baseIndex: 0 }, slotCursor);
         return;
     }
 
@@ -1494,7 +1771,7 @@ function insertPresetGlobalPromptOrderEntry(promptOrder, orderEntry, target) {
         && groupState.groups.some(group => group?.id === target.groupId);
 
     if (!groupExists) {
-        promptOrder.unshift(orderEntry);
+        insertPresetGlobalPromptAtSlot(promptOrder, orderEntry, { slotKey: 'top', baseIndex: 0 }, slotCursor);
         return;
     }
 
@@ -1518,6 +1795,92 @@ function insertPresetGlobalPromptOrderEntry(promptOrder, orderEntry, target) {
     promptOrder.splice(insertIndex, 0, orderEntry);
     groupState.prompts[orderEntry.identifier] = { groupId: target.groupId };
     savePresetPromptGroupSettings({ force: true });
+}
+
+async function syncPresetGlobalPromptLibraryItemToCurrentPreset(itemId) {
+    const item = await getPresetGlobalPromptLibraryItem(itemId);
+
+    if (!item) {
+        toastr.warning(t`没有找到这个全局库条目。`);
+        return false;
+    }
+
+    if (!Array.isArray(promptManager?.serviceSettings?.prompts)) {
+        toastr.warning(t`当前预设列表不可用。`);
+        return false;
+    }
+
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const matchedIds = new Set();
+
+    for (const [promptId, meta] of Object.entries(links)) {
+        if (meta?.itemId === itemId && promptManager.getPromptById?.(promptId)) {
+            matchedIds.add(promptId);
+        }
+    }
+
+    if (matchedIds.size === 0) {
+        const targetName = normalizePresetGlobalPromptLibraryName(item.name);
+        for (const prompt of promptManager.serviceSettings.prompts) {
+            if (prompt?.identifier && normalizePresetGlobalPromptLibraryName(prompt.name) === targetName) {
+                matchedIds.add(prompt.identifier);
+            }
+        }
+    }
+
+    if (matchedIds.size === 0) {
+        toastr.warning(t`当前预设中未找到来自该全局库条目的对应项，可先点击 + 添加到当前预设。`);
+        return false;
+    }
+
+    const counts = promptManager.tokenHandler?.getCounts?.();
+    const now = Date.now();
+    let updatedCount = 0;
+
+    for (const promptId of matchedIds) {
+        const prompt = promptManager.getPromptById?.(promptId);
+        if (!prompt) {
+            continue;
+        }
+
+        prompt.content = item.content;
+        prompt.role = item.role || 'system';
+        prompt.injection_position = item.injection_position ?? 0;
+        prompt.injection_depth = item.injection_depth ?? 4;
+        prompt.injection_order = item.injection_order ?? 100;
+        prompt.injection_trigger = Array.isArray(item.injection_trigger) ? [...item.injection_trigger] : [];
+        prompt.forbid_overrides = Boolean(item.forbid_overrides);
+        links[promptId] = { itemId: item.id, syncedAt: now };
+
+        if (counts) {
+            counts[promptId] = null;
+        }
+
+        updatedCount += 1;
+    }
+
+    if (updatedCount === 0) {
+        toastr.warning(t`当前预设中未找到可同步的条目。`);
+        return false;
+    }
+
+    saveCurrentPresetGlobalLibraryLinks(links);
+    refreshPresetPromptListAfterCopy();
+
+    try {
+        markPresetPromptServiceSettingsSavePending();
+        markOpenAiPresetSavePending();
+        await flushPendingPresetPromptChanges({ includeOpenAiPresetSaves: false });
+        toastr.success(updatedCount > 1
+            ? `已同步最新内容到当前预设的 ${updatedCount} 条对应项。`
+            : `已将「${item.name}」同步到当前预设。`);
+        refreshPromptManagerTokensDebounced();
+        return true;
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to sync global library item to preset`, error);
+        toastr.error(t`同步到当前预设后保存失败。`);
+        return false;
+    }
 }
 
 function createPresetGlobalPromptInsertName(name) {
@@ -1561,11 +1924,54 @@ async function editPresetGlobalPromptLibraryItem(itemId) {
                 value: item.name,
             },
             {
+                id: 'role',
+                type: 'select',
+                label: t`角色 (Role)`,
+                value: item.role || 'system',
+                options: [
+                    { value: 'system', label: 'System' },
+                    { value: 'user', label: 'User' },
+                    { value: 'assistant', label: 'Assistant' },
+                ],
+            },
+            {
+                id: 'enabled',
+                type: 'select',
+                label: t`默认开关`,
+                value: item.enabled === false ? 'false' : 'true',
+                options: [
+                    { value: 'true', label: t`默认开启` },
+                    { value: 'false', label: t`默认关闭` },
+                ],
+            },
+            {
+                id: 'injection_position',
+                type: 'select',
+                label: t`注入位置`,
+                value: String(item.injection_position ?? 0),
+                options: [
+                    { value: '0', label: t`相对顺序 (Relative)` },
+                    { value: '1', label: t`聊天内注入 (In-Chat)` },
+                ],
+            },
+            {
+                id: 'injection_depth',
+                type: 'text',
+                label: t`注入深度 (Depth)`,
+                value: String(item.injection_depth ?? 4),
+            },
+            {
+                id: 'injection_order',
+                type: 'text',
+                label: t`注入顺序 (Order)`,
+                value: String(item.injection_order ?? 100),
+            },
+            {
                 id: 'content',
                 type: 'textarea',
                 label: t`内容`,
                 value: item.content,
-                rows: 16,
+                rows: 12,
             },
         ],
         confirmText: t`保存`,
@@ -1578,14 +1984,25 @@ async function editPresetGlobalPromptLibraryItem(itemId) {
 
     const normalizedName = normalizePresetGlobalPromptLibraryName(result.name);
     const nextContent = typeof result.content === 'string' ? result.content : String(result.content ?? '');
+    const nextRole = normalizePresetGlobalLibraryRole(result.role);
+    const nextEnabled = result.enabled !== 'false';
+    const nextPosition = normalizePresetGlobalLibraryInjectionPosition(result.injection_position);
+    const nextDepth = normalizePresetGlobalLibraryNumber(result.injection_depth, item.injection_depth ?? 4);
+    const nextOrder = normalizePresetGlobalLibraryNumber(result.injection_order, item.injection_order ?? 100);
 
     try {
         await updatePresetGlobalPromptLibrary(library => {
             library.items = library.items.map(entry => entry.id === itemId
                 ? {
+                    ...entry,
                     id: entry.id,
                     name: normalizedName,
                     content: nextContent,
+                    role: nextRole,
+                    enabled: nextEnabled,
+                    injection_position: nextPosition,
+                    injection_depth: nextDepth,
+                    injection_order: nextOrder,
                 }
                 : entry);
             return library;
@@ -1904,6 +2321,7 @@ export {
     getPresetGlobalPromptLibraryItem,
     getPresetPromptIdFromAction,
     handlePresetGlobalLibraryDrop,
+    insertPresetGlobalLibraryGroupToCurrentPreset,
     insertPresetGlobalLibraryItemsToCurrentPreset,
     insertPresetGlobalPromptLibraryItemToCurrentPreset,
     insertPresetGlobalPromptOrderEntry,
@@ -1927,6 +2345,7 @@ export {
     setPresetGlobalPromptLibraryRuntimeState,
     shouldAutoFocusPresetGlobalLibraryDialog,
     showPresetGlobalLibraryDialog,
+    syncPresetGlobalPromptLibraryItemToCurrentPreset,
     syncPresetVueGlobalLibraryGroupList,
     syncPresetVueGlobalLibraryModelState,
     syncPresetVueGlobalLibraryNodeList,

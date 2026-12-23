@@ -8,4 +8,5 @@ export { applyPresetScrollOptimization } from './scroll.js';
 export { bindPresetOptimizationSettings, configurePresetOptimizations } from './state.js';
 export { applyPresetSwitchOptimization } from './switchFast.js';
 export { installOpenAITokenizerBulkBridge } from './tokenizer.js';
+export { applyPresetUpgradeMigrate, openPresetUpgradeMigrateModal } from './upgradeMigrate.js';
 export { applyPresetGrouping } from './vueList.js';

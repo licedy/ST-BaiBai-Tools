@@ -1572,7 +1572,7 @@ function installPresetVueDynamicDragDelayHandlers() {
     const handler = event => configurePresetVueSortableDragDelayForEvent(event);
 
     document.addEventListener('pointerdown', handler, true);
-    document.addEventListener('touchstart', handler, true);
+    document.addEventListener('touchstart', handler, { capture: true, passive: true });
     extensionState[PRESET_VUE_DYNAMIC_DRAG_DELAY_HANDLER_KEY] = { handler };
 }
 

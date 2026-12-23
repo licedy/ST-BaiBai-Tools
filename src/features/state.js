@@ -36,6 +36,7 @@ const defaultSettings = {
     presetGroupingEditButtonInMenuEnabled: false,
     presetInterfaceCollapseEnabled: true,
     presetAutoSaveAfterPromptEditEnabled: false,
+    presetUpgradeMigrateEnabled: true,
     presetEntryStatesEnabled: true,
     presetEntryStatesWandMenuEnabled: true,
     presetEntryStatesSaveWorldBindings: true,

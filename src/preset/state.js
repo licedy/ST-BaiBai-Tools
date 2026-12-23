@@ -6,6 +6,7 @@ import { applyPresetInterfaceCollapse } from './interfaceCollapse.js';
 import { applyPresetSaveOptimization, applyPresetToggleOptimization } from './saveToggle.js';
 import { applyPresetScrollOptimization } from './scroll.js';
 import { applyPresetSwitchOptimization } from './switchFast.js';
+import { applyPresetUpgradeMigrate } from './upgradeMigrate.js';
 import { applyPresetGrouping, rebuildPresetVuePromptListDraggable, refreshPresetVuePromptListControlsLayout } from './vueList.js';
 
 let settings = {};
@@ -84,6 +85,15 @@ function bindPresetOptimizationSettings({ saveSettings } = {}) {
         .on('input', function () {
             settings.presetAutoSaveAfterPromptEditEnabled = Boolean($(this).prop('checked'));
             persistSettings();
+        });
+
+    $('#bai_bai_toolkit_preset_upgrade_migrate_enabled')
+        .prop('checked', settings.presetUpgradeMigrateEnabled !== false)
+        .on('input', function () {
+            settings.presetUpgradeMigrateEnabled = Boolean($(this).prop('checked'));
+            persistSettings();
+            applyPresetUpgradeMigrate();
+            refreshPresetVuePromptListControlsLayout();
         });
 
     bindPresetEntryStatesSettings();
