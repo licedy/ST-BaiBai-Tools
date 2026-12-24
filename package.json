@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,7 +18,10 @@
     "test:generation-swipe-preview": "node --test scripts/test-generation-swipe-preview.mjs",
     "test:truncation-continue": "node --test scripts/test-truncation-continue.mjs",
     "test:extension-panel-sort": "node --test scripts/test-extension-panel-sort.mjs",
+    "test:baibai-pen": "node --test scripts/test-baibai-pen.mjs",
+    "test:model-preset-slip": "node --test scripts/test-model-preset-slip.mjs",
     "sync-version": "node scripts/sync-version.mjs",
+    "lint": "eslint src",
     "prebuild": "node scripts/sync-version.mjs",
     "build": "vite build --mode production",
     "prewatch": "node scripts/sync-version.mjs",
@@ -34,6 +37,7 @@
     "vite": "^7.3.3"
   },
   "dependencies": {
+    "jsonrepair": "^3.15.0",
     "sortablejs": "^1.15.7",
     "vue": "^3.5.45",
     "vue-draggable-next": "^2.3.0"

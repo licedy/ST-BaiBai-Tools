@@ -3,6 +3,7 @@ import * as presetOptimizations from '../preset/index.js';
 import settingsTemplateHtml from '../settings.html?raw';
 import * as worldInfoPageOptimization from '../worldinfo/index.js';
 import { renderExtensionTemplateAsync } from '@sillytavern/scripts/extensions';
+import { applyBaibaiPen, bindBaibaiPenSettings } from './baibaiPen.js';
 import { applyCharacterListAvatarLazyLoadOptimization, applyCharacterSearchInputOptimization } from './characterList.js';
 import { EXTENSION_VERSION, LOG_PREFIX } from './constants.js';
 import { applyExtensionPanelSort, bindExtensionPanelSortSettings } from './extensionPanelSort.js';
@@ -265,6 +266,7 @@ async function renderSettingsPanel() {
     bindGenerateBlacklistRetrySettings({ saveSettings: saveExtensionSettings });
     bindGenerateTruncationContinueSettings({ saveSettings: saveExtensionSettings });
     bindReasoningBindingSettings({ saveSettings: saveExtensionSettings });
+    bindBaibaiPenSettings({ saveSettings: saveExtensionSettings });
     bindExtensionPanelSortSettings({ saveSettings: saveExtensionSettings });
     if (settings.extensionPanelSortEnabled === true) {
         applyExtensionPanelSort();
@@ -333,8 +335,10 @@ function applyFeatureSettings() {
     chatOptimizations.applyMessageEditBottomActions();
     chatOptimizations.applyMessageTripleClickEdit();
     chatOptimizations.applyGenerationSwipePreview();
+    chatOptimizations.applyModelPresetSlip();
     chatOptimizations.applyMessageCompletionSound();
     applyReasoningBinding();
+    applyBaibaiPen();
     applyExtensionPanelSort();
 }
 

@@ -85,8 +85,15 @@ export default defineConfig(({ command, mode }) => {
         }
       : {}),
 
+    resolve: {
+      alias: {
+        '@pen': path.resolve(__dirname, 'src/pen'),
+      },
+    },
+
     define: {
       __BBT_VERSION__: JSON.stringify(package_version),
+      __BBY_VERSION__: JSON.stringify(package_version),
       'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
       __VUE_OPTIONS_API__: 'true',
       __VUE_PROD_DEVTOOLS__: 'false',

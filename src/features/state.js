@@ -79,6 +79,10 @@ const defaultSettings = {
     extensionPanelSortEnabled: false,
     extensionPanelSortForceLeft: '',
     extensionPanelSortForceRight: '',
+    baibaiPenEnabled: false,
+    modelPresetSlipEnabled: false,
+    modelPresetSlipDisplayMode: 'both',
+    modelPresetSlipIcon: '✞',
 };
 const linkedPresetOptimizationSettingKeys = [
     'presetScrollOptimizationEnabled',

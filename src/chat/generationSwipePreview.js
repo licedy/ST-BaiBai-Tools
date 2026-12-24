@@ -23,6 +23,7 @@ import {
     resolveSwipeGenerationSnapshot,
     stepSwipePreviewIndex,
 } from './generationSwipePreviewCore.js';
+import { refreshModelPresetSlipForMessage } from './modelPresetSlip.js';
 import {
     cleanupFrontendBlocksInContainer,
     renderFrontendBlocksInContainer,
@@ -900,6 +901,10 @@ function teardownSession({ restoreCounter = true, refreshLiveDom = false } = {})
     if (sink instanceof HTMLElement) {
         sink.innerHTML = '';
     }
+
+    if (session && Number.isInteger(session.mesId)) {
+        refreshModelPresetSlipForMessage(session.mesId, true);
+    }
 }
 
 function refreshSessionSnapshotFromMessage(session) {
@@ -1044,10 +1049,12 @@ function renderSessionUi() {
                 refreshNativeLiveMessage(session.mesId, message);
             }
         }
+        refreshModelPresetSlipForMessage(session.mesId, true);
         return;
     }
 
     mountHistoricalSwipeIntoRealDom(session, mesEl, message);
+    refreshModelPresetSlipForMessage(session.mesId, true);
 }
 
 function navigatePreviewByDelta(delta) {

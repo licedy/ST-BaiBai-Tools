@@ -1,0 +1,387 @@
+/*
+ * 柏宝砚子组件与全文逐段审读面板样式（统一内联注入 Shadow Root，无需外部 CSS 文件）
+ */
+
+/* —— Icon.vue —— */
+.bby-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -0.15em;
+}
+
+/* —— ModalMask.vue —— */
+.bby-modal-mask-top {
+  z-index: 10002;
+}
+
+/* —— BbySelect.vue —— */
+.bby-select-box {
+  width: 100%;
+  min-width: 0;
+}
+.bby-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--bby-line-strong);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface);
+  color: var(--bby-ink);
+  font-family: var(--bby-font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    border-color var(--bby-duration) var(--bby-ease),
+    background var(--bby-duration) var(--bby-ease);
+}
+.bby-select-trigger:hover {
+  background: var(--bby-surface-2);
+}
+.bby-select-trigger:focus-visible {
+  outline: 2px solid var(--bby-accent);
+  outline-offset: 1px;
+}
+.bby-select-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.bby-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bby-select-caret {
+  flex: none;
+  color: var(--bby-ink-soft);
+  transition: transform var(--bby-duration) var(--bby-ease);
+}
+.bby-select-caret.is-open {
+  transform: rotate(180deg);
+}
+.bby-select-menu {
+  position: fixed;
+  z-index: 10003;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  background: var(--bby-surface);
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius);
+  box-shadow: var(--bby-shadow);
+}
+.bby-select-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--bby-radius-sm);
+  font-size: 13px;
+  color: var(--bby-ink);
+  cursor: pointer;
+}
+.bby-select-option.is-active {
+  background: var(--bby-surface-2);
+}
+.bby-select-option.is-selected {
+  color: var(--bby-accent);
+  font-weight: 600;
+}
+.bby-select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bby-select-check {
+  flex: none;
+  color: var(--bby-accent);
+}
+
+/* —— Collapsible.vue —— */
+.bby-collapsible {
+  overflow: hidden;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius);
+  background: var(--bby-surface);
+}
+.bby-collapsible-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--bby-ink);
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  transition: background var(--bby-duration) var(--bby-ease);
+}
+.bby-collapsible-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bby-collapsible-head:hover {
+  background: var(--bby-surface-2);
+}
+.bby-collapsible-chevron {
+  color: var(--bby-ink-muted);
+  font-size: 18px;
+  transition: transform var(--bby-duration) var(--bby-ease);
+}
+.bby-collapsible.is-open > .bby-collapsible-head .bby-collapsible-chevron {
+  transform: rotate(180deg);
+}
+.bby-collapse-enter-active,
+.bby-collapse-leave-active {
+  overflow: hidden;
+  transition:
+    height var(--bby-duration) var(--bby-ease),
+    opacity 0.2s var(--bby-ease);
+  will-change: height, opacity;
+}
+.bby-collapse-enter-active .bby-collapsible-body,
+.bby-collapse-leave-active .bby-collapsible-body {
+  transition:
+    transform var(--bby-duration) var(--bby-ease),
+    opacity 0.2s var(--bby-ease);
+  will-change: transform, opacity;
+}
+.bby-collapse-enter-from,
+.bby-collapse-leave-to,
+.bby-collapse-enter-from .bby-collapsible-body,
+.bby-collapse-leave-to .bby-collapsible-body {
+  opacity: 0;
+}
+.bby-collapse-enter-from .bby-collapsible-body,
+.bby-collapse-leave-to .bby-collapsible-body {
+  transform: translateY(-6px);
+}
+.bby-collapsible-body {
+  padding: 14px 16px;
+  border-top: 1px solid var(--bby-line);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bby-collapse-enter-active,
+  .bby-collapse-leave-active,
+  .bby-collapse-enter-active .bby-collapsible-body,
+  .bby-collapse-leave-active .bby-collapsible-body {
+    transition-duration: 0.01ms;
+  }
+}
+@media (max-width: 640px) {
+  .bby-collapsible-head {
+    font-size: 13px;
+  }
+}
+
+/* —— FloatingOrb.vue —— */
+.bby-orb {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bby-surface);
+  color: var(--bby-accent);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(0 6px 14px oklch(0 0 0 / 0.28));
+  opacity: var(--orb-rest-opacity, 0.62);
+  transition:
+    transform var(--bby-duration) var(--bby-ease),
+    opacity var(--bby-duration) var(--bby-ease);
+}
+.bby-orb.shape-bookmark {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+}
+.bby-orb.shape-circle {
+  border-radius: 999px;
+  overflow: hidden;
+}
+.bby-orb.shape-square {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.bby-orb:hover,
+.bby-orb:focus-visible,
+.bby-orb.is-dragging {
+  opacity: 1;
+}
+.bby-orb:focus-visible {
+  outline: none;
+}
+.bby-orb:active {
+  cursor: grabbing;
+}
+.bby-orb-icon {
+  font-size: var(--orb-icon-size, 22px);
+  pointer-events: none;
+}
+.bby-orb.shape-bookmark .bby-orb-icon {
+  margin-bottom: 6px;
+}
+.bby-orb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bby-orb {
+    transition: none;
+  }
+}
+
+/* —— 轻量楼层切换条（替代臃肿楼层列表管理） —— */
+.bby-floor-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.bby-floor-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--bby-line);
+  border-radius: 6px;
+  background: var(--bby-surface);
+  color: var(--bby-ink-soft);
+  cursor: pointer;
+  transition: background var(--bby-duration) var(--bby-ease), color var(--bby-duration) var(--bby-ease);
+}
+.bby-floor-step-btn:hover:not(:disabled) {
+  background: var(--bby-surface-2);
+  color: var(--bby-ink);
+}
+.bby-floor-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* —— 全文逐段审读面板 —— */
+.bby-audit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius);
+  background: var(--bby-surface);
+  margin-bottom: 12px;
+}
+.bby-audit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bby-audit-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--bby-ink);
+}
+.bby-audit-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bby-audit-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--bby-radius-pill);
+  background: var(--bby-accent-soft);
+  color: var(--bby-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bby-audit-badge-muted {
+  background: var(--bby-surface-2);
+  color: var(--bby-ink-soft);
+}
+.bby-audit-rules-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bby-audit-rules-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bby-audit-rules-area {
+  min-height: 150px;
+  font-family: var(--bby-font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.bby-audit-extra-note {
+  min-height: 58px;
+  resize: vertical;
+}
+.bby-para-seg-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bby-accent-soft);
+  color: var(--bby-accent);
+  font-family: var(--bby-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.bby-para-protected-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bby-surface-2);
+  color: var(--bby-ink-muted);
+  font-size: 11px;
+  vertical-align: 1px;
+}
+.bby-para.is-audit-readonly .bby-para-text {
+  cursor: default;
+}
+.bby-para.is-audit-protected {
+  opacity: 0.65;
+}
+.bby-review-reason {
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--bby-accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bby-accent-soft);
+  color: var(--bby-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.bby-review-reason strong {
+  color: var(--bby-accent);
+  margin-right: 4px;
+}

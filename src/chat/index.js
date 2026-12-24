@@ -8,6 +8,7 @@ export { applyGenerationSwipePreview } from './generationSwipePreview.js';
 export { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 export { applyLongChatDomRenderOptimization } from './longChatRender.js';
 export { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
+export { applyModelPresetSlip } from './modelPresetSlip.js';
 export { applyChatOptimizationCompatibilityIndicators, applyReduceLoadedFloors, bindChatOptimizationSettings } from './settingsBind.js';
 export { configureChatOptimizations } from './state.js';
 export { applyStatusBarRenderGuard } from './statusBarRenderGuard.js';

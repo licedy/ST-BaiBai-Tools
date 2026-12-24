@@ -752,7 +752,88 @@
                             </div>
                         </div>
 
-                        <!-- 9. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
+                        <!-- 8. 柏宝砚（AI 改写与全文逐段审读） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-feather-pointed"></i>
+                                    <span>柏宝砚（AI 改写与全文逐段审读）</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_baibai_pen_enabled"
+                                        style="align-items: center;"
+                                        title="内置二合一纯净版柏宝砚：保留局部段落标注改写、快捷语句、正则替换与副 API，并新增单次请求极速过堂的「全文逐段审读」工作台。已剔除冗杂的楼层列表管理与长截图依赖。">
+                                        <input id="bai_bai_toolkit_baibai_pen_enabled" type="checkbox" class="checkbox">
+                                        <span>启用内置柏宝砚（局部标注改写 ＋ 全文逐段审读）</span>
+                                    </label>
+                                    <small id="bai_bai_toolkit_baibai_pen_conflict_hint"
+                                        style="display: none; color: var(--SmartThemeQuoteColor); line-height: 1.4;"></small>
+                                    <div class="flex-container alignItemCenter" style="gap: 8px; flex-wrap: wrap;">
+                                        <button id="bai_bai_toolkit_baibai_pen_open_btn" type="button"
+                                            class="menu_button menu_button_icon"
+                                            style="padding: 4px 10px; font-size: 0.86em;"
+                                            title="立即打开柏宝砚工作台或副 API / 审读规则设置">
+                                            <i class="fa-solid fa-pen-nib"></i>
+                                            <span>打开柏宝砚工作台</span>
+                                        </button>
+                                    </div>
+                                    <small style="opacity: 0.74; line-height: 1.45;">
+                                        启用后可在任意消息右上角「…」菜单或编辑框操作栏点击毛笔图标唤出（也可在柏宝砚设置内开启屏幕悬浮球）。「局部标注」与「全文逐段审读」每次均严格只发起 1 次副 API / 主 API 请求，无问题段落零重抄极速过堂，仅把实质病灶段落送入对照审阅。
+                                    </small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 9. 模型预设笺（按翻页独立记录） -->
+                        <div class="bbt-feature-card bbt-feature-collapsible" data-bbt-drawer-open="false">
+                            <div class="bbt-feature-card-header" role="button" tabindex="0" aria-expanded="false">
+                                <span class="bbt-feature-card-title">
+                                    <i class="fa-solid fa-bookmark"></i>
+                                    <span>模型预设笺（按翻页独立记录）</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down bbt-feature-chevron"></i>
+                            </div>
+                            <div class="bbt-feature-card-body">
+                                <div class="flex-container flexFlowColumn" style="gap: 8px;">
+                                    <label class="checkbox_label" for="bai_bai_toolkit_model_preset_slip_enabled"
+                                        style="align-items: center;"
+                                        title="在每条 AI 回复顶部展示精致的模型与预设出处小笺；每一个 Swipe 翻页独立记录各自的模型与预设，并与「生成期间翻页」无缝联动，彻底解决不同翻页互相串读的问题。">
+                                        <input id="bai_bai_toolkit_model_preset_slip_enabled" type="checkbox" class="checkbox">
+                                        <span>启用模型预设笺（每个翻页独立记录模型与预设）</span>
+                                    </label>
+                                    <label class="flex-container alignItemCenter flexGap5"
+                                        for="bai_bai_toolkit_model_preset_slip_mode" style="align-items: center;">
+                                        <span style="min-width: 72px;">显示内容</span>
+                                        <select id="bai_bai_toolkit_model_preset_slip_mode" class="text_pole" style="flex: 1;">
+                                            <option value="both">模型＋预设</option>
+                                            <option value="model">仅模型</option>
+                                            <option value="preset">仅预设</option>
+                                            <option value="off">暂时隐藏（双击角色名唤回）</option>
+                                        </select>
+                                    </label>
+                                    <div class="flex-container alignItemCenter flexGap5" style="align-items: center;">
+                                        <label for="bai_bai_toolkit_model_preset_slip_icon" style="min-width: 72px;">左侧图标</label>
+                                        <input id="bai_bai_toolkit_model_preset_slip_icon" class="text_pole" type="text"
+                                            maxlength="4" placeholder="✞" style="flex: 1;">
+                                        <div id="bai_bai_toolkit_model_preset_slip_icon_reset"
+                                            class="menu_button menu_button_icon"
+                                            style="padding: 4px 8px; font-size: 0.85em;"
+                                            title="恢复默认图标 ✞">
+                                            <i class="fa-solid fa-rotate-left"></i>
+                                            <span>重置</span>
+                                        </div>
+                                    </div>
+                                    <small style="opacity: 0.74; line-height: 1.45;">
+                                        支持直接双击小笺循环切换显示模式（隐藏后双击任意 AI 角色名即可唤回）。自动读取旧版酒馆助手「模型预设笺」历史记录并隐藏旧脚本标签防止重影，启用后可放心关闭酒馆助手中的旧版脚本。
+                                    </small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 10. 保存条目后自动保存预设（独立单条卡片，无需折叠） -->
                         <div class="bbt-feature-card bbt-feature-standalone">
                             <label class="bbt-feature-standalone-row" for="bai_bai_toolkit_preset_auto_save_after_prompt_edit_enabled"
                                 title="保存 OpenAI 预设条目编辑后，自动点击当前预设的保存按钮。默认关闭。">

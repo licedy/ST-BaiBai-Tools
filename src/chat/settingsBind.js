@@ -10,6 +10,8 @@ import { applyGenerationSwipePreview } from './generationSwipePreview.js';
 import { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 import { applyLongChatDomRenderOptimization } from './longChatRender.js';
 import { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
+import { DEFAULT_SLIP_ICON, applyModelPresetSlip, refreshAllModelPresetSlips } from './modelPresetSlip.js';
+import { normalizeSlipDisplayMode, normalizeSlipIcon } from './modelPresetSlipCore.js';
 import { settings } from './state.js';
 import { applyStatusBarRenderGuard } from './statusBarRenderGuard.js';
 import { applyStreamingRegexDefer, isStreamingRegexDeferSupported } from './streamingRegexDefer.js';
@@ -181,6 +183,39 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
         .on('input', function () {
             settings.generationSwipePreviewAutoReturn = Boolean($(this).prop('checked'));
             persistSettings();
+        });
+
+    $('#bai_bai_toolkit_model_preset_slip_enabled')
+        .prop('checked', settings.modelPresetSlipEnabled === true)
+        .on('input', function () {
+            settings.modelPresetSlipEnabled = Boolean($(this).prop('checked'));
+            persistSettings();
+            applyModelPresetSlip();
+        });
+
+    $('#bai_bai_toolkit_model_preset_slip_mode')
+        .val(normalizeSlipDisplayMode(settings.modelPresetSlipDisplayMode))
+        .on('change', function () {
+            settings.modelPresetSlipDisplayMode = normalizeSlipDisplayMode(String($(this).val() || 'both'));
+            persistSettings();
+            refreshAllModelPresetSlips(true);
+        });
+
+    const slipIconInput = $('#bai_bai_toolkit_model_preset_slip_icon');
+    slipIconInput
+        .val(normalizeSlipIcon(settings.modelPresetSlipIcon))
+        .on('input change', function () {
+            settings.modelPresetSlipIcon = normalizeSlipIcon(String($(this).val() || DEFAULT_SLIP_ICON));
+            persistSettings();
+            refreshAllModelPresetSlips(true);
+        });
+
+    $('#bai_bai_toolkit_model_preset_slip_icon_reset')
+        .on('click', function () {
+            settings.modelPresetSlipIcon = DEFAULT_SLIP_ICON;
+            slipIconInput.val(DEFAULT_SLIP_ICON);
+            persistSettings();
+            refreshAllModelPresetSlips(true);
         });
 }
 
