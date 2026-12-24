@@ -41,9 +41,11 @@ export interface RewriteResult {
 
 export interface RewriteChange {
   paragraph: number;
+  endParagraph?: number;
   replacement: string;
   reason?: string;
   seg?: number;
+  block?: number;
 }
 
 function systemBlock(title: string, description: string, content: string): string {

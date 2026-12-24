@@ -205,12 +205,23 @@ async function requestAtUrl(
   });
 }
 
-export function requestCompletion(
+let activePenRequests = 0;
+
+export function isPenApiRequestActive(): boolean {
+  return activePenRequests > 0;
+}
+
+export async function requestCompletion(
   channel: ApiChannel,
   messages: ChatMessage[],
   signal?: AbortSignal,
 ): Promise<string> {
-  return requestAtUrl(channel, messages, normalizeUrl(channel.url), signal);
+  activePenRequests += 1;
+  try {
+    return await requestAtUrl(channel, messages, normalizeUrl(channel.url), signal);
+  } finally {
+    activePenRequests = Math.max(0, activePenRequests - 1);
+  }
 }
 
 export async function requestViaMainApi(
@@ -222,15 +233,20 @@ export async function requestViaMainApi(
     throw new ApiError('当前 SillyTavern 版本不支持跟随主 API');
   }
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  const content = (
-    await context.generateRaw({
-      prompt: messages,
-      responseLength: MAIN_API_RESPONSE_LENGTH,
-    })
-  )?.trim();
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  if (!content) throw new ApiError('主 API 返回空内容');
-  return content;
+  activePenRequests += 1;
+  try {
+    const content = (
+      await context.generateRaw({
+        prompt: messages,
+        responseLength: MAIN_API_RESPONSE_LENGTH,
+      })
+    )?.trim();
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (!content) throw new ApiError('主 API 返回空内容');
+    return content;
+  } finally {
+    activePenRequests = Math.max(0, activePenRequests - 1);
+  }
 }
 
 export async function testChannel(channel: ApiChannel): Promise<{ ok: boolean; message: string }> {

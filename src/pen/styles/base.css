@@ -2440,19 +2440,48 @@
   outline-offset: 1px;
 }
 
-/* —— 隐藏滚动条(保留滚动能力):整个 UI 内统一 —— */
-.bby-root * {
-  scrollbar-width: none;
-  /* Firefox */
-  -ms-overflow-style: none;
-  /* 旧 Edge/IE */
+/* —— 滚动条:电脑端显示清晰可拖拽的主题滚动条,移动端保持隐藏 —— */
+@media (min-width: 641px) {
+  .bby-root * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--bby-line-strong) transparent;
+  }
+
+  .bby-root *::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+    display: block;
+  }
+
+  .bby-root *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .bby-root *::-webkit-scrollbar-thumb {
+    background: var(--bby-line-strong);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .bby-root *::-webkit-scrollbar-thumb:hover {
+    background: var(--bby-ink-muted);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
 }
 
-.bby-root *::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
-  /* Chrome/Safari */
+@media (max-width: 640px) {
+  .bby-root * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .bby-root *::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
 }
 
 /* ============ 响应式:移动端整屏(底部抽屉式) ============ */

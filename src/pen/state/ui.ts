@@ -1,3 +1,4 @@
+import { applyChangesToFloorText } from '@pen/api/fullAuditCore.js';
 import { reactive, ref } from 'vue';
 
 export type ThemeName = 'day' | 'night' | 'pastel' | 'green' | 'st';
@@ -34,42 +35,24 @@ export function splitParagraphs(text: string): ParagraphDraft[] {
   }));
 }
 
+export function applyRewriteChanges(
+  text: string,
+  changes: ReadonlyArray<{ paragraph: number; endParagraph?: number; replacement: string }>,
+): string {
+  if (!changes.length) return text;
+  return applyChangesToFloorText(text, changes);
+}
+
 export function applyParagraphReplacements(
   text: string,
   replacements: ReadonlyMap<number, string>,
 ): string {
   if (!replacements.size) return text;
-  const parts = text.split(/(\r\n|\n|\r)/);
-  let paragraph = 0;
-  let output = '';
-
-  for (let index = 0; index < parts.length; index += 2) {
-    const line = parts[index] ?? '';
-    const lineEnding = parts[index + 1] ?? '';
-    if (!line.trim()) {
-      output += line + lineEnding;
-      continue;
-    }
-
-    paragraph += 1;
-    const replacement = replacements.get(paragraph);
-    if (replacement === '') {
-      continue;
-    }
-
-    let rendered = line;
-    if (replacement !== undefined) {
-      const original = line.trim();
-      const start = line.indexOf(original);
-      rendered = `${line.slice(0, start)}${replacement}${line.slice(start + original.length)}`;
-    }
-    output += rendered + lineEnding;
-  }
-
-  if (!text.match(/(?:\r\n|\n|\r)$/)) {
-    output = output.replace(/(?:\r\n|\n|\r)$/, '');
-  }
-  return output.trim() ? output : '';
+  const changes = [...replacements.entries()].map(([paragraph, replacement]) => ({
+    paragraph,
+    replacement,
+  }));
+  return applyChangesToFloorText(text, changes);
 }
 
 export const ui = reactive({

@@ -1,10 +1,35 @@
 <script setup lang="ts">
+import {
+  appendAuditHistoryRecord,
+  auditHistoryList,
+  clearAuditHistoryRecords,
+  markAuditHistoryApplied,
+  markAuditHistoryReverted,
+  removeAuditHistoryRecord,
+  trimAuditHistoryToLimit,
+  type AuditHistoryRecord,
+  type AuditHistorySource,
+} from '@pen/api/auditHistory';
+import {
+  autoAuditRunningFloor,
+  cancelActiveAutoAudit,
+  pendingAutoAuditReview,
+} from '@pen/api/autoAudit';
 import { fetchModels, testChannel as testApiChannel } from '@pen/api/client';
 import {
   auditCurrentFloor,
+  chunkSegmentsForPolish,
+  computeInlineDiff,
   DEFAULT_AUDIT_PROTOCOL_PROMPT,
+  DEFAULT_POLISH_PROTOCOL_PROMPT,
+  detectFloorModelAndPreset,
+  matchAuditRuleProfileByModel,
   partitionFloorForAudit,
   SAMPLE_AUDIT_RULES_TEMPLATE,
+  SAMPLE_POLISH_STYLE_TEMPLATE,
+  summarizeAuditScope,
+  type AuditSegmentVerdict,
+  type FloorSlipDetection,
   type FullAuditResult,
 } from '@pen/api/fullAudit';
 import { CHAIN_OF_THOUGHT_PROMPT, JAILBREAK_PROMPT } from '@pen/api/prompts';
@@ -16,6 +41,8 @@ import {
 import {
   ORB_SHAPES,
   penSettings,
+  type AuditExecutionMode,
+  type AuditRuleProfile,
   type OrbShape,
   type PenSettings,
   type QuickPhrase,
@@ -33,6 +60,7 @@ import {
   sharingState,
   type ApiChannel,
 } from '@pen/api/sharedChannels';
+import AuditScopePanel from '@pen/components/AuditScopePanel.vue';
 import BbySelect from '@pen/components/BbySelect.vue';
 import Collapsible from '@pen/components/Collapsible.vue';
 import FloatingOrb from '@pen/components/FloatingOrb.vue';
@@ -49,6 +77,7 @@ import {
 import { buildReviewRows, type ReviewRow } from '@pen/state/review';
 import {
   applyParagraphReplacements,
+  applyRewriteChanges,
   closePen,
   cycleTheme,
   lastOpenedAt,
@@ -68,10 +97,21 @@ import { collectHideScripts, findHiddenRanges } from '@pen/st/regexHide';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 
 type TaskKind = 'rewrite' | 'audit';
-type WorkMode = 'annotate' | 'audit' | 'multi' | 'edit';
+type WorkMode = 'audit' | 'annotate' | 'multi' | 'edit';
+
+interface DiffSpan {
+  type: 'equal' | 'del' | 'add';
+  text: string;
+}
+
+interface InlineDiffResult {
+  originalSpans: DiffSpan[];
+  revisedSpans: DiffSpan[];
+}
 
 interface WorkspaceDraftSnapshot {
   taskKind: TaskKind;
+  auditMode: AuditExecutionMode;
   selectedChannelId: string;
   contextRounds: number;
   carryWorldbook: boolean;
@@ -79,6 +119,9 @@ interface WorkspaceDraftSnapshot {
   carryUserDesc: boolean;
   generalNote: string;
   auditExtraNote: string;
+  auditProfileId: string;
+  auditMatchedKeyword: string;
+  manualExcludedIds: number[];
   globalPhraseIds: number[];
   markedPhrases: Record<number, number[]>;
   paragraphNotes: Record<number, string>;
@@ -106,6 +149,21 @@ const carryCharDesc = ref(true);
 const carryUserDesc = ref(true);
 const generalNote = ref('');
 const auditExtraNote = ref('');
+const manualExcludedIds = ref<number[]>([]);
+const selectedProfileId = ref('');
+const profileAutoMatchKeyword = ref('');
+const floorSlip = ref<FloorSlipDetection>({
+  swipeId: 0,
+  model: '',
+  modelMissing: true,
+  preset: '',
+  presetMissing: true,
+});
+const activeHistoryRecordId = ref('');
+const historyModalOpen = ref(false);
+const selectedHistoryId = ref('');
+const historyDetailTab = ref<'changes' | 'verdicts' | 'raw'>('changes');
+
 const globalPhraseIds = ref<number[]>([]);
 const showKey = ref(false);
 const channelDraft = ref<ApiChannel | null>(null);
@@ -135,9 +193,10 @@ const reviewDecision = ref<Record<number, 'accept' | 'reject'>>({});
 const editedResults = ref<Record<number, string>>({});
 const editingResultId = ref<number | null>(null);
 const resultDraft = ref('');
-/* 工作台模式:标注=局部标注改写;审读=单次请求全文逐段过堂审读;多选=批量同组要求;编辑=纯手动修改 */
-const workMode = ref<WorkMode>('annotate');
-const lastReviewTaskKind = ref<TaskKind>('rewrite');
+/* 工作台模式:默认优先「审读」；审读=单次请求全文逐段过堂审读;标注=局部标注改写;多选=批量同组要求;编辑=纯手动修改 */
+const workMode = ref<WorkMode>('audit');
+const lastReviewTaskKind = ref<TaskKind>('audit');
+const lastReviewAuditMode = ref<AuditExecutionMode>('surgical');
 const editDrafts = ref<string[]>([]);
 const multiSelected = ref<number[]>([]);
 const bulkPhraseIds = ref<number[]>([]);
@@ -150,6 +209,8 @@ const generationTask = shallowRef<GenerationTask | null>(null);
 const currentChatIdentity = ref(getOpenChatIdentity());
 let generationSequence = 0;
 
+const isPolishMode = computed(() => penSettings.auditMode === 'polish');
+
 const generating = computed(() => generationTask.value?.outcome === null);
 const viewingGenerationTarget = computed(() =>
   isGenerationTargetOpen(
@@ -161,16 +222,27 @@ const viewingGenerationTarget = computed(() =>
 
 const generationButtonLabel = computed(() => {
   const activeKind = generationTask.value?.taskKind ?? 'rewrite';
+  const activeMode = generationTask.value?.draft.auditMode ?? penSettings.auditMode;
   if (!generating.value) return ui.stage === 'annotate' ? '生成' : '重新生成';
-  const verb = activeKind === 'audit' ? '审读中' : '生成中';
+  const verb = activeKind === 'audit' ? (activeMode === 'polish' ? '润色中' : '审读中') : '生成中';
   if (viewingGenerationTarget.value) return `${verb}…`;
   return `#${generationTask.value?.floor ?? ''} ${verb}`;
 });
 
 const auditButtonLabel = computed(() => {
   const activeKind = generationTask.value?.taskKind ?? 'audit';
-  if (!generating.value) return ui.stage === 'annotate' ? '全文逐段审读' : '重新审读';
-  const verb = activeKind === 'audit' ? '审读中' : '生成中';
+  const activeMode = generating.value
+    ? (generationTask.value?.draft.auditMode ?? penSettings.auditMode)
+    : ui.stage === 'review'
+      ? lastReviewAuditMode.value
+      : penSettings.auditMode;
+  if (!generating.value) {
+    if (activeMode === 'polish') {
+      return ui.stage === 'annotate' ? '全文通篇润色' : '重新润色';
+    }
+    return ui.stage === 'annotate' ? '全文逐段审读' : '重新审读';
+  }
+  const verb = activeKind === 'audit' ? (activeMode === 'polish' ? '润色中' : '审读中') : '生成中';
   if (viewingGenerationTarget.value) return `${verb}…`;
   return `#${generationTask.value?.floor ?? ''} ${verb}`;
 });
@@ -216,28 +288,181 @@ const thinkingParagraphIds = computed(() => {
   return ids.size >= ui.paragraphs.length ? new Set<number>() : ids;
 });
 
-const isThinkingHidden = (id: number) => penSettings.hideThinking && thinkingParagraphIds.value.has(id);
+/* —— 全文逐段审读段落划分：两级嵌套作用范围 + 酒馆隐藏正则 + 用户手动打叉排除 —— */
+const scopeSummary = computed(() => summarizeAuditScope(penSettings.auditScope));
 
-/* —— 全文逐段审读段落划分：自动保护思维链/注释/代码块/折叠栏/裸包装标签 —— */
 const auditPartition = computed(() =>
-  partitionFloorForAudit(ui.originalText, regexProtectedParagraphIds.value),
+  partitionFloorForAudit(ui.originalText, regexProtectedParagraphIds.value, {
+    auditScope: penSettings.auditScope,
+    manualExcludedIds: manualExcludedIds.value,
+  }),
 );
 
-const auditSegMap = computed(() => {
-  const map = new Map<number, number>();
+const auditSegmentMap = computed(() => {
+  const map = new Map<
+    number,
+    { seg: number; text: string; prefix: string; suffix: string }
+  >();
   for (const item of auditPartition.value.segments) {
-    map.set(item.paragraph, item.seg);
+    map.set(item.paragraph, {
+      seg: item.seg,
+      text: item.text,
+      prefix: item.prefix || '',
+      suffix: item.suffix || '',
+    });
   }
   return map;
 });
 
 function auditSegOf(paragraphId: number): number | undefined {
-  return auditSegMap.value.get(paragraphId);
+  return auditSegmentMap.value.get(paragraphId)?.seg;
 }
 
-const hasAuditRules = computed(
-  () => !!penSettings.auditRules.trim() || !!auditExtraNote.value.trim(),
-);
+function auditSegmentOf(paragraphId: number) {
+  return auditSegmentMap.value.get(paragraphId);
+}
+
+const polishBlocks = computed(() => chunkSegmentsForPolish(auditPartition.value.segments));
+
+const polishBlockMap = computed(() => {
+  const map = new Map<number, { block: number; isFirst: boolean; count: number }>();
+  for (const b of polishBlocks.value) {
+    b.paragraphIds.forEach((pid: number, idx: number) => {
+      map.set(pid, {
+        block: b.block,
+        isFirst: idx === 0,
+        count: b.paragraphIds.length,
+      });
+    });
+  }
+  return map;
+});
+
+function polishBlockInfo(paragraphId: number) {
+  return polishBlockMap.value.get(paragraphId);
+}
+
+const isParagraphFolded = (id: number): boolean => {
+  if (!penSettings.hideThinking) return false;
+  if (workMode.value === 'audit') {
+    return auditPartition.value.protectedIds.has(id);
+  }
+  return thinkingParagraphIds.value.has(id);
+};
+
+function excludeAuditParagraph(paragraphId: number): void {
+  if (generating.value || viewingGenerationTarget.value) return;
+  if (!manualExcludedIds.value.includes(paragraphId)) {
+    manualExcludedIds.value = [...manualExcludedIds.value, paragraphId];
+  }
+}
+
+function restoreAuditParagraph(paragraphId: number): void {
+  manualExcludedIds.value = manualExcludedIds.value.filter(id => id !== paragraphId);
+}
+
+function restoreAllExcludedParagraphs(): void {
+  if (!manualExcludedIds.value.length) return;
+  const count = manualExcludedIds.value.length;
+  manualExcludedIds.value = [];
+  showToast(`已恢复 ${count} 段手动排除段落`);
+}
+
+/* —— 多套规则库方案 + 模型预设笺自动识别切换 —— */
+const activeAuditProfile = computed<AuditRuleProfile | null>(() => {
+  const list = penSettings.auditRuleProfiles;
+  if (!list.length) return null;
+  return (
+    list.find(item => item.id === selectedProfileId.value) ??
+    list.find(item => item.isDefault) ??
+    list[0] ??
+    null
+  );
+});
+
+function refreshFloorModelAndProfile(): void {
+  if (ui.floor == null) {
+    floorSlip.value = {
+      swipeId: 0,
+      model: '',
+      modelMissing: true,
+      preset: '',
+      presetMissing: true,
+    };
+    const fallback =
+      penSettings.auditRuleProfiles.find(p => p.isDefault) ??
+      penSettings.auditRuleProfiles[0];
+    selectedProfileId.value = fallback?.id ?? '';
+    profileAutoMatchKeyword.value = '';
+    return;
+  }
+  const detected = detectFloorModelAndPreset(ui.floor);
+  floorSlip.value = detected;
+  const matched = matchAuditRuleProfileByModel(
+    penSettings.auditRuleProfiles,
+    detected.model,
+  );
+  selectedProfileId.value = matched.profile?.id ?? '';
+  profileAutoMatchKeyword.value = matched.autoMatched ? matched.matchedKeyword : '';
+}
+
+function onManualSelectProfile(): void {
+  profileAutoMatchKeyword.value = '';
+}
+
+function createAuditProfile(): void {
+  const nextIndex = penSettings.auditRuleProfiles.length + 1;
+  const created: AuditRuleProfile = {
+    id: `profile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: `规则方案 ${nextIndex}`,
+    modelKeywords: '',
+    rules: '',
+    polishStyleGuide: '',
+    isDefault: false,
+  };
+  penSettings.auditRuleProfiles.push(created);
+  selectedProfileId.value = created.id;
+  profileAutoMatchKeyword.value = '';
+  showToast(`已新建「${created.name}」，可填写模型匹配关键字`);
+}
+
+function setDefaultAuditProfile(): void {
+  const current = activeAuditProfile.value;
+  if (!current) return;
+  for (const prof of penSettings.auditRuleProfiles) {
+    prof.isDefault = prof.id === current.id;
+  }
+  penSettings.auditRules = current.rules;
+  showToast(`已将「${current.name}」设为默认兜底方案`);
+}
+
+function deleteActiveAuditProfile(): void {
+  const current = activeAuditProfile.value;
+  if (!current || penSettings.auditRuleProfiles.length <= 1) {
+    showToast('至少需要保留一套规则方案');
+    return;
+  }
+  const wasDefault = current.isDefault;
+  const idx = penSettings.auditRuleProfiles.findIndex(p => p.id === current.id);
+  if (idx >= 0) penSettings.auditRuleProfiles.splice(idx, 1);
+  if (wasDefault && penSettings.auditRuleProfiles[0]) {
+    penSettings.auditRuleProfiles[0].isDefault = true;
+  }
+  const next =
+    penSettings.auditRuleProfiles.find(p => p.isDefault) ??
+    penSettings.auditRuleProfiles[0];
+  selectedProfileId.value = next?.id ?? '';
+  profileAutoMatchKeyword.value = '';
+  showToast(`已删除方案「${current.name}」`);
+}
+
+const hasAuditRules = computed(() => {
+  if (isPolishMode.value) return true;
+  return (
+    !!(activeAuditProfile.value?.rules?.trim() || penSettings.auditRules.trim()) ||
+    !!auditExtraNote.value.trim()
+  );
+});
 
 const hasInstructions = computed(
   () =>
@@ -260,10 +485,21 @@ const reviewRows = computed(() =>
   buildReviewRows(
     rewriteChanges.value,
     ui.paragraphs.map(paragraph => paragraph.text),
-  ).map(row => ({
-    ...row,
-    marked: row.paragraphs.some(isMarked),
-  })),
+  ).map(row => {
+    const currentResult =
+      !row.deleted && row.paragraphs.length === 1
+        ? (editedResults.value[row.paragraphs[0] ?? -1] ?? row.result)
+        : row.result;
+    const diff: InlineDiffResult | null =
+      !row.deleted && currentResult !== ''
+        ? (computeInlineDiff(row.original, currentResult) as InlineDiffResult)
+        : null;
+    return {
+      ...row,
+      marked: row.paragraphs.some(isMarked),
+      diff,
+    };
+  }),
 );
 
 const acceptedCount = computed(
@@ -305,14 +541,37 @@ function stepWorkspaceFloor(direction: -1 | 1): void {
   if (generating.value || saving.value || replacing.value) return;
   const target = findAdjacentFloor(direction);
   if (target == null) return;
-  const prevMode = workMode.value === 'audit' ? 'audit' : 'annotate';
+  const prevMode: WorkMode = workMode.value === 'annotate' ? 'annotate' : 'audit';
   if (!openFloorInPen(target)) {
     showToast('无法打开目标楼层');
     return;
   }
-  if (prevMode === 'audit') {
-    workMode.value = 'audit';
+  workMode.value = prevMode;
+}
+
+function consumePendingAutoAuditReview(): boolean {
+  const payload = pendingAutoAuditReview.value;
+  if (!payload) return false;
+  if (ui.floor !== payload.floor || ui.originalText !== payload.originalText) {
+    return false;
   }
+  pendingAutoAuditReview.value = null;
+  rewriteChanges.value = payload.result.changes;
+  reviewDecision.value = Object.fromEntries(
+    payload.result.changes.map(change => [change.paragraph, 'accept' as const]),
+  );
+  editedResults.value = {};
+  editingResultId.value = null;
+  resultDraft.value = '';
+  lastReviewTaskKind.value = 'audit';
+  lastReviewAuditMode.value = payload.result.mode === 'polish' ? 'polish' : 'surgical';
+  workMode.value = 'audit';
+  activeHistoryRecordId.value = payload.historyRecordId;
+  contextSummary.value = formatContextSummary(payload.result);
+  generationError.value = '';
+  ui.page = 'workspace';
+  ui.stage = 'review';
+  return true;
 }
 
 watch(
@@ -323,14 +582,17 @@ watch(
     expandedId.value = null;
     generalNote.value = '';
     auditExtraNote.value = '';
+    manualExcludedIds.value = [];
+    activeHistoryRecordId.value = '';
     globalPhraseIds.value = [];
     rewriteChanges.value = [];
     reviewDecision.value = {};
     editedResults.value = {};
     editingResultId.value = null;
     resultDraft.value = '';
-    workMode.value = 'annotate';
-    lastReviewTaskKind.value = 'rewrite';
+    workMode.value = 'audit';
+    lastReviewTaskKind.value = 'audit';
+    lastReviewAuditMode.value = penSettings.auditMode;
     editDrafts.value = [];
     multiSelected.value = [];
     bulkPhraseIds.value = [];
@@ -343,9 +605,30 @@ watch(
       channels.some(channel => channel.id === penSettings.defaultChannelId)
         ? penSettings.defaultChannelId
         : '';
+    refreshFloorModelAndProfile();
     ui.stage = 'annotate';
+    consumePendingAutoAuditReview();
   },
   { immediate: true },
+);
+
+watch(
+  pendingAutoAuditReview,
+  () => {
+    consumePendingAutoAuditReview();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => penSettings.auditHistoryLimit,
+  limit => {
+    const normalized = Math.min(30, Math.max(3, Math.floor(Number(limit) || 10)));
+    if (limit !== normalized) {
+      penSettings.auditHistoryLimit = normalized;
+    }
+    void trimAuditHistoryToLimit(normalized);
+  },
 );
 
 watch(
@@ -412,6 +695,7 @@ const noteDraft = computed<string>({
 function captureWorkspaceDraft(taskKind: TaskKind): WorkspaceDraftSnapshot {
   return {
     taskKind,
+    auditMode: penSettings.auditMode,
     selectedChannelId: selectedChannelId.value,
     contextRounds: contextRounds.value,
     carryWorldbook: carryWorldbook.value,
@@ -419,6 +703,9 @@ function captureWorkspaceDraft(taskKind: TaskKind): WorkspaceDraftSnapshot {
     carryUserDesc: carryUserDesc.value,
     generalNote: generalNote.value,
     auditExtraNote: auditExtraNote.value,
+    auditProfileId: activeAuditProfile.value?.id ?? '',
+    auditMatchedKeyword: profileAutoMatchKeyword.value,
+    manualExcludedIds: [...manualExcludedIds.value],
     globalPhraseIds: [...globalPhraseIds.value],
     markedPhrases: Object.fromEntries(
       Object.entries(markedPhrases.value).map(([id, phraseIds]) => [id, [...phraseIds]]),
@@ -428,6 +715,9 @@ function captureWorkspaceDraft(taskKind: TaskKind): WorkspaceDraftSnapshot {
 }
 
 function restoreWorkspaceDraft(draft: WorkspaceDraftSnapshot): void {
+  if (draft.taskKind === 'audit') {
+    penSettings.auditMode = draft.auditMode;
+  }
   selectedChannelId.value =
     draft.selectedChannelId &&
     channels.some(channel => channel.id === draft.selectedChannelId)
@@ -439,6 +729,14 @@ function restoreWorkspaceDraft(draft: WorkspaceDraftSnapshot): void {
   carryUserDesc.value = draft.carryUserDesc;
   generalNote.value = draft.generalNote;
   auditExtraNote.value = draft.auditExtraNote;
+  if (
+    draft.auditProfileId &&
+    penSettings.auditRuleProfiles.some(p => p.id === draft.auditProfileId)
+  ) {
+    selectedProfileId.value = draft.auditProfileId;
+    profileAutoMatchKeyword.value = draft.auditMatchedKeyword;
+  }
+  manualExcludedIds.value = [...draft.manualExcludedIds];
   globalPhraseIds.value = [...draft.globalPhraseIds];
   markedPhrases.value = Object.fromEntries(
     Object.entries(draft.markedPhrases).map(([id, phraseIds]) => [id, [...phraseIds]]),
@@ -470,18 +768,37 @@ function rememberSelectedChannel(): void {
 }
 
 function insertAuditRulesTemplate(): void {
-  const current = penSettings.auditRules.trim();
+  const target = activeAuditProfile.value;
+  if (!target) return;
+  const current = target.rules.trim();
   if (!current) {
-    penSettings.auditRules = SAMPLE_AUDIT_RULES_TEMPLATE;
+    target.rules = SAMPLE_AUDIT_RULES_TEMPLATE;
     showToast('已填入审读规则模板框架');
     return;
   }
   if (current.includes('<HARD_BAN>') && current.includes('<Rhetorical_Devices>')) {
-    showToast('规则库中已包含模板标签');
+    showToast('当前方案中已包含模板标签');
     return;
   }
-  penSettings.auditRules = `${penSettings.auditRules.trimEnd()}\n\n${SAMPLE_AUDIT_RULES_TEMPLATE}`;
-  showToast('已在规则库末尾追加模板框架');
+  target.rules = `${target.rules.trimEnd()}\n\n${SAMPLE_AUDIT_RULES_TEMPLATE}`;
+  showToast('已在当前方案末尾追加模板框架');
+}
+
+function insertPolishStyleTemplate(): void {
+  const target = activeAuditProfile.value;
+  if (!target) return;
+  const current = (target.polishStyleGuide ?? '').trim();
+  if (!current) {
+    target.polishStyleGuide = SAMPLE_POLISH_STYLE_TEMPLATE;
+    showToast('已填入目标文风与润色导向示例');
+    return;
+  }
+  if (current.includes('叙事质感：') && current.includes('句式节奏：')) {
+    showToast('当前方案已包含润色导向示例');
+    return;
+  }
+  target.polishStyleGuide = `${current}\n${SAMPLE_POLISH_STYLE_TEMPLATE}`;
+  showToast('已在末尾追加润色导向示例');
 }
 
 /* —— 底栏渠道:自绘菜单 —— */
@@ -602,24 +919,73 @@ async function reconcileGenerationTask(expectedTaskId?: number): Promise<void> {
   }
   restoreWorkspaceDraft(task.draft);
   lastReviewTaskKind.value = task.taskKind;
+  if (task.taskKind === 'audit') {
+    lastReviewAuditMode.value = task.draft.auditMode;
+  }
   generationError.value = '';
   contextSummary.value = '';
 
   if (task.outcome.kind === 'success') {
     const outcomeResult = task.outcome.result;
+    let recordedHistoryId = '';
+
+    if (task.taskKind === 'audit' && 'verdicts' in outcomeResult) {
+      const slip = detectFloorModelAndPreset(task.floor);
+      const usedProfile =
+        penSettings.auditRuleProfiles.find(p => p.id === task.draft.auditProfileId) ??
+        activeAuditProfile.value;
+      const usedChannel = task.draft.selectedChannelId
+        ? channels.find(item => item.id === task.draft.selectedChannelId)
+        : null;
+      const channelLabel = usedChannel
+        ? `${usedChannel.name || '未命名渠道'} · ${usedChannel.model || '未设模型'}`
+        : '跟随主 API';
+
+      const record = await appendAuditHistoryRecord({
+        source: 'manual',
+        auditMode: outcomeResult.mode,
+        chatId: task.chatId,
+        floor: task.floor,
+        swipeId: slip.swipeId,
+        speaker: ui.speaker || 'AI',
+        detectedModel: slip.model,
+        detectedPreset: slip.preset,
+        channelLabel,
+        profileId: usedProfile?.id ?? '',
+        profileName: usedProfile?.name ?? '默认通用规则',
+        matchedKeyword: task.draft.auditMatchedKeyword,
+        auditedCount: outcomeResult.auditedCount,
+        passedCount: outcomeResult.passedCount,
+        changedCount: outcomeResult.changes.length,
+        allPassed: outcomeResult.allPassed || outcomeResult.changes.length === 0,
+        originalFloorText: task.originalText,
+        appliedFloorText: '',
+        changes: outcomeResult.changes,
+        verdicts: outcomeResult.verdicts,
+        rawOutput: outcomeResult.rawOutput,
+      });
+      recordedHistoryId = record.id;
+    }
+
     if (task.taskKind === 'audit' && (isFullAuditAllPassed(outcomeResult) || outcomeResult.changes.length === 0)) {
       rewriteChanges.value = [];
       reviewDecision.value = {};
+      activeHistoryRecordId.value = recordedHistoryId;
       contextSummary.value = formatContextSummary(outcomeResult);
       ui.stage = 'annotate';
       workMode.value = 'audit';
       const count = 'auditedCount' in outcomeResult ? outcomeResult.auditedCount : auditPartition.value.segments.length;
-      showToast(`全文共 ${count} 段审读完毕：全部符合规则，无需修改`);
+      if (task.draft.auditMode === 'polish') {
+        showToast(`全文共 ${count} 块评估完毕：原稿神韵俱佳，保持原稿（已记入审读历史）`);
+      } else {
+        showToast(`全文共 ${count} 段审读完毕：全部符合规则，无需修改（已记入审读历史）`);
+      }
     } else {
       rewriteChanges.value = outcomeResult.changes;
       reviewDecision.value = Object.fromEntries(
         outcomeResult.changes.map(change => [change.paragraph, 'accept' as const]),
       );
+      activeHistoryRecordId.value = recordedHistoryId;
       contextSummary.value = formatContextSummary(outcomeResult);
       ui.stage = 'review';
     }
@@ -629,7 +995,11 @@ async function reconcileGenerationTask(expectedTaskId?: number): Promise<void> {
     generationError.value = task.outcome.message;
     ui.stage = 'annotate';
     workMode.value = task.taskKind === 'audit' ? 'audit' : 'annotate';
-    showToast(task.taskKind === 'audit' ? '审读失败' : '生成失败');
+    showToast(
+      task.taskKind === 'audit'
+        ? (task.draft.auditMode === 'polish' ? '全文润色失败' : '审读失败')
+        : '生成失败',
+    );
   }
 
   generationTask.value = null;
@@ -840,11 +1210,18 @@ async function startFullAudit(): Promise<void> {
   contextSummary.value = '';
   generationTask.value = task;
   try {
+    const usedProfile =
+      penSettings.auditRuleProfiles.find(p => p.id === draft.auditProfileId) ??
+      activeAuditProfile.value;
     const result = await auditCurrentFloor({
       floor,
       originalText,
+      mode: draft.auditMode,
       extraProtectedIds: [...regexProtectedParagraphIds.value],
-      auditRules: penSettings.auditRules,
+      auditScope: penSettings.auditScope,
+      manualExcludedIds: draft.manualExcludedIds,
+      auditRules: usedProfile?.rules ?? penSettings.auditRules,
+      polishStyleGuide: usedProfile?.polishStyleGuide ?? '',
       extraNote: draft.auditExtraNote,
       contextRounds: draft.contextRounds,
       includeWorldInfo: draft.carryWorldbook,
@@ -878,6 +1255,7 @@ async function startFullAudit(): Promise<void> {
 
 function rerunFromReview(): void {
   if (lastReviewTaskKind.value === 'audit') {
+    penSettings.auditMode = lastReviewAuditMode.value;
     void startFullAudit();
   } else {
     void startReview();
@@ -888,9 +1266,10 @@ function cancelGeneration(): void {
   const task = generationTask.value;
   if (!task || task.outcome) return;
   const wasAudit = task.taskKind === 'audit';
+  const wasPolish = task.draft.auditMode === 'polish';
   task.controller.abort();
   generationTask.value = null;
-  showToast(wasAudit ? '已取消审读' : '已取消生成');
+  showToast(wasAudit ? (wasPolish ? '已取消润色' : '已取消审读') : '已取消生成');
 }
 
 function backToAnnotate(): void {
@@ -1101,7 +1480,11 @@ const editedAcceptedCount = computed(
 const applyButtonLabel = computed(() => {
   if (saving.value) return '保存中…';
   if (acceptedCount.value === 0) return '丢弃全部';
-  const base = `应用 ${acceptedCount.value} 行`;
+  const unit =
+    lastReviewTaskKind.value === 'audit' && lastReviewAuditMode.value === 'polish'
+      ? '块'
+      : '行';
+  const base = `应用 ${acceptedCount.value} ${unit}`;
   return editedAcceptedCount.value > 0 ? `${base}（含 ${editedAcceptedCount.value} 处手改）` : base;
 });
 
@@ -1113,12 +1496,14 @@ async function finishReview(): Promise<void> {
     toastr?.info?.('已丢弃全部修订结果，原楼层未发生变化', '柏宝砚');
     return;
   }
-  const accepted = new Map(
-    rewriteChanges.value
-      .filter(change => reviewDecision.value[change.paragraph] === 'accept')
-      .map(change => [change.paragraph, editedResults.value[change.paragraph] ?? change.replacement] as const),
-  );
-  const nextText = applyParagraphReplacements(ui.originalText, accepted);
+  const acceptedChanges = rewriteChanges.value
+    .filter(change => reviewDecision.value[change.paragraph] === 'accept')
+    .map(change => ({
+      paragraph: change.paragraph,
+      endParagraph: change.endParagraph,
+      replacement: editedResults.value[change.paragraph] ?? change.replacement,
+    }));
+  const nextText = applyRewriteChanges(ui.originalText, acceptedChanges);
 
   saving.value = true;
   try {
@@ -1135,6 +1520,9 @@ async function finishReview(): Promise<void> {
       showToast('无法保存当前楼层');
       return;
     }
+    if (activeHistoryRecordId.value) {
+      await markAuditHistoryApplied(activeHistoryRecordId.value, nextText);
+    }
     closePen();
     toastr?.info?.(`修订结果已保存到楼层 #${ui.floor}`, '柏宝砚');
   } catch (error) {
@@ -1142,6 +1530,182 @@ async function finishReview(): Promise<void> {
   } finally {
     saving.value = false;
   }
+}
+
+/* —— 审读历史记录（防返回丢失 + 静默修订撤回 + 过程透视弹窗） —— */
+const selectedHistoryRecord = computed<AuditHistoryRecord | null>(() => {
+  if (!auditHistoryList.value.length) return null;
+  return (
+    auditHistoryList.value.find(item => item.id === selectedHistoryId.value) ??
+    auditHistoryList.value[0] ??
+    null
+  );
+});
+
+const recoverableFloorHistory = computed<AuditHistoryRecord | null>(() => {
+  if (ui.floor == null || !ui.chatId || !ui.originalText) return null;
+  return (
+    auditHistoryList.value.find(
+      item =>
+        item.chatId === ui.chatId &&
+        item.floor === ui.floor &&
+        item.changes.length > 0 &&
+        item.originalFloorText === ui.originalText,
+    ) ?? null
+  );
+});
+
+const undoableAppliedFloorHistory = computed<AuditHistoryRecord | null>(() => {
+  if (ui.floor == null || !ui.chatId || !ui.originalText) return null;
+  return (
+    auditHistoryList.value.find(
+      item =>
+        item.chatId === ui.chatId &&
+        item.floor === ui.floor &&
+        !item.reverted &&
+        !!item.appliedFloorText &&
+        item.appliedFloorText === ui.originalText,
+    ) ?? null
+  );
+});
+
+function openHistoryModal(preferredId?: string): void {
+  if (preferredId && auditHistoryList.value.some(item => item.id === preferredId)) {
+    selectedHistoryId.value = preferredId;
+  } else if (
+    !selectedHistoryId.value ||
+    !auditHistoryList.value.some(item => item.id === selectedHistoryId.value)
+  ) {
+    selectedHistoryId.value = auditHistoryList.value[0]?.id ?? '';
+  }
+  historyDetailTab.value = 'changes';
+  historyModalOpen.value = true;
+}
+
+function canRestoreHistoryToReview(record: AuditHistoryRecord): boolean {
+  if (!record.changes.length) return false;
+  const currentChat = getOpenChatId();
+  if (!currentChat || currentChat !== record.chatId) return false;
+  const currentFloorText = getFloorSourceText(record.floor);
+  return currentFloorText === record.originalFloorText;
+}
+
+function canUndoHistoryRecord(record: AuditHistoryRecord): boolean {
+  if (record.reverted || !record.appliedFloorText) return false;
+  const currentChat = getOpenChatId();
+  if (!currentChat || currentChat !== record.chatId) return false;
+  const currentFloorText = getFloorSourceText(record.floor);
+  return currentFloorText === record.appliedFloorText;
+}
+
+function restoreHistoryToReview(record: AuditHistoryRecord): void {
+  if (!canRestoreHistoryToReview(record)) {
+    showToast('目标楼层当前文本已与该条记录的原稿不同，无法直接套用');
+    return;
+  }
+  if (ui.floor !== record.floor || ui.chatId !== record.chatId) {
+    if (!openFloorInPen(record.floor)) {
+      showToast('无法打开目标楼层');
+      return;
+    }
+  }
+  rewriteChanges.value = JSON.parse(JSON.stringify(record.changes));
+  reviewDecision.value = Object.fromEntries(
+    record.changes.map(change => [change.paragraph, 'accept' as const]),
+  );
+  editedResults.value = {};
+  editingResultId.value = null;
+  resultDraft.value = '';
+  lastReviewTaskKind.value = 'audit';
+  lastReviewAuditMode.value = record.auditMode === 'polish' ? 'polish' : 'surgical';
+  activeHistoryRecordId.value = record.id;
+  const modeText = record.auditMode === 'polish' ? '全文润色' : '逐段审读';
+  contextSummary.value = `从历史记录恢复 · ${modeText}（方案：${record.profileName}${record.detectedModel ? ` · 模型笺：${record.detectedModel}` : ''}）`;
+  historyModalOpen.value = false;
+  ui.page = 'workspace';
+  ui.stage = 'review';
+  showToast(`已恢复 #${record.floor} 的 ${record.changes.length} 处${record.auditMode === 'polish' ? '润色区块' : '审读修订'}`);
+}
+
+async function undoAppliedHistoryRecord(record: AuditHistoryRecord): Promise<void> {
+  if (saving.value || replacing.value || generating.value) return;
+  if (!canUndoHistoryRecord(record)) {
+    showToast('该楼层已被后续再次改动，无法安全回退');
+    return;
+  }
+  saving.value = true;
+  try {
+    const res = await applyFloorText(
+      record.floor,
+      record.appliedFloorText,
+      record.originalFloorText,
+      record.chatId,
+    );
+    if (res !== 'saved') {
+      showToast('撤回失败：楼层或聊天状态已变化');
+      return;
+    }
+    await markAuditHistoryReverted(record.id);
+    if (ui.chatId === record.chatId && ui.floor === record.floor) {
+      openFloorInPen(record.floor);
+    }
+    showToast(`已将 #${record.floor} 一键还原为审读前原稿`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : '撤回原稿失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function copyHistoryRawOutput(record: AuditHistoryRecord): Promise<void> {
+  if (!record.rawOutput) {
+    showToast('该条记录没有原始输出文本');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(record.rawOutput);
+    showToast('已复制 AI 完整审读过程');
+  } catch {
+    showToast('复制失败，请手动选中复制');
+  }
+}
+
+async function deleteHistoryItem(id: string): Promise<void> {
+  await removeAuditHistoryRecord(id);
+  if (selectedHistoryId.value === id) {
+    selectedHistoryId.value = auditHistoryList.value[0]?.id ?? '';
+  }
+  showToast('已删除该条审读记录');
+}
+
+async function clearAllHistoryItems(): Promise<void> {
+  await clearAuditHistoryRecords();
+  selectedHistoryId.value = '';
+  showToast('已清空审读历史');
+}
+
+function formatHistoryTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function historySourceLabel(source: AuditHistorySource, auditMode?: AuditExecutionMode): string {
+  const isPolish = auditMode === 'polish';
+  if (source === 'auto-silent') return isPolish ? '静默润色' : '静默自动改';
+  if (source === 'auto-confirm') return isPolish ? '自动润色' : '自动审读';
+  return isPolish ? '全文润色' : '逐段审读';
+}
+
+function verdictParagraphLabel(verdict: AuditSegmentVerdict): string {
+  if (verdict.endParagraph && verdict.endParagraph > verdict.paragraph) {
+    return `P${verdict.paragraph}-P${verdict.endParagraph}`;
+  }
+  return `P${verdict.paragraph}`;
+}
+
+function diffForVerdict(verdict: AuditSegmentVerdict): InlineDiffResult {
+  return computeInlineDiff(verdict.original, verdict.replacement) as InlineDiffResult;
 }
 
 function showToast(message: string): void {
@@ -1411,8 +1975,14 @@ const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'auditProtocol',
     label: '全文逐段审读协议',
-    hint: '控制「全文逐段审读」的防换壳/防误杀准则与单次极速输出协议（<!-- seg:N | 通过 / 病灶 -->）。留空则用内置默认。',
+    hint: '控制「逐段审读（只修病灶）」的防换壳/防误杀准则与单次极速输出协议（<!-- seg:N | 通过 / 病灶 -->）。留空则用内置默认。',
     builtin: DEFAULT_AUDIT_PROTOCOL_PROMPT,
+  },
+  {
+    key: 'polishProtocol',
+    label: '全文润色重写协议',
+    hint: '控制「全文润色（通篇重写提质）」的剧情锚点 100% 守恒、90%~115% 篇幅防缩水准则与分块输出协议（<!-- block:N | 润色重点 / 保持原稿 -->）。留空则用内置默认。',
+    builtin: DEFAULT_POLISH_PROTOCOL_PROMPT,
   },
 ];
 
@@ -1540,6 +2110,7 @@ function onOverlayClick(event: MouseEvent): void {
                       </button>
                     </span>
                     <span v-if="workMode === 'annotate'">已标注 <b>{{ markedCount }}</b> 行</span>
+                    <span v-else-if="workMode === 'audit' && isPolishMode">可润色 <b>{{ polishBlocks.length }}</b> 块（<b>{{ auditPartition.segments.length }}</b> 段）</span>
                     <span v-else-if="workMode === 'audit'">可审正文 <b>{{ auditPartition.segments.length }}</b> 段</span>
                     <span v-else-if="workMode === 'multi'">已选 <b>{{ multiSelected.length }}</b> 段</span>
                     <span v-else>手动修改原文，不经过 AI</span>
@@ -1548,20 +2119,20 @@ function onOverlayClick(event: MouseEvent): void {
                     <button
                       type="button"
                       class="bby-seg"
-                      :class="{ 'is-on': workMode === 'annotate' }"
-                      :disabled="generating || saving || replacing"
-                      @click="setWorkMode('annotate')"
-                    >
-                      标注
-                    </button>
-                    <button
-                      type="button"
-                      class="bby-seg"
                       :class="{ 'is-on': workMode === 'audit' }"
                       :disabled="generating || saving || replacing"
                       @click="setWorkMode('audit')"
                     >
                       <Icon name="shieldCheck" /> 审读
+                    </button>
+                    <button
+                      type="button"
+                      class="bby-seg"
+                      :class="{ 'is-on': workMode === 'annotate' }"
+                      :disabled="generating || saving || replacing"
+                      @click="setWorkMode('annotate')"
+                    >
+                      标注
                     </button>
                     <button
                       type="button"
@@ -1590,48 +2161,300 @@ function onOverlayClick(event: MouseEvent): void {
                     <strong>{{ ui.speaker }}</strong>
                   </div>
                   <div class="bby-doc-status">
-                    <span>{{ lastReviewTaskKind === 'audit' ? '审读修订' : 'AI 建议' }} <b>{{ reviewRows.length }}</b> 项 · 已选 <b>{{ acceptedCount }}</b> 行</span>
+                    <span>
+                      {{ lastReviewTaskKind === 'audit' ? (lastReviewAuditMode === 'polish' ? '润色区块' : '审读修订') : 'AI 建议' }}
+                      <b>{{ reviewRows.length }}</b> 项 · 已选
+                      <b>{{ acceptedCount }}</b> {{ lastReviewTaskKind === 'audit' && lastReviewAuditMode === 'polish' ? '块' : '行' }}
+                    </span>
+                    <button
+                      v-if="auditHistoryList.length"
+                      class="bby-text-action"
+                      type="button"
+                      @click="openHistoryModal(activeHistoryRecordId)"
+                    >
+                      <Icon name="history" /> 历史 ({{ auditHistoryList.length }})
+                    </button>
                     <button class="bby-text-action" type="button" @click="backToAnnotate">
-                      <Icon name="undo" /> {{ lastReviewTaskKind === 'audit' ? '返回审读' : '返回标注' }}
+                      <Icon name="undo" /> {{ lastReviewTaskKind === 'audit' ? (lastReviewAuditMode === 'polish' ? '返回润色' : '返回审读') : '返回标注' }}
                     </button>
                   </div>
                 </div>
 
                 <main v-if="ui.stage === 'annotate'" class="bby-document" aria-label="楼层全文">
-                  <section v-if="workMode === 'audit'" class="bby-audit-card" aria-label="全文逐段审读配置">
+                  <section v-if="workMode === 'audit'" class="bby-audit-card" aria-label="全文审读与通篇润色配置">
                     <div class="bby-audit-head">
                       <span class="bby-audit-title">
-                        <Icon name="shieldCheck" /> 全文逐段过堂审读（单次请求直出修订）
+                        <Icon :name="isPolishMode ? 'sparkles' : 'shieldCheck'" />
+                        {{ isPolishMode ? '全文分块重写润色（通篇提质 · 源头避雷）' : '全文逐段过堂审读（只修病灶 · 单次直出）' }}
                       </span>
                       <span class="bby-audit-badges">
-                        <span class="bby-audit-badge">可审正文 {{ auditPartition.segments.length }} 段</span>
-                        <span v-if="auditPartition.protectedIds.size" class="bby-audit-badge bby-audit-badge-muted">
-                          已自动保护 {{ auditPartition.protectedIds.size }} 行（思维链/代码块/折叠栏）
+                        <span v-if="isPolishMode" class="bby-audit-badge">
+                          可润色 {{ polishBlocks.length }} 区块（{{ auditPartition.segments.length }} 段）
                         </span>
+                        <span v-else class="bby-audit-badge">
+                          可审正文 {{ auditPartition.segments.length }} 段
+                        </span>
+                        <span v-if="auditPartition.scopeProtectedIds.size" class="bby-audit-badge bby-audit-badge-muted">
+                          已剥离非正文 {{ auditPartition.scopeProtectedIds.size }} 行
+                        </span>
+                        <span v-if="auditPartition.manualExcludedIds.size" class="bby-audit-badge bby-audit-badge-muted">
+                          已手动打叉 {{ auditPartition.manualExcludedIds.size }} 段
+                        </span>
+                        <button
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          @click="openHistoryModal()"
+                        >
+                          <Icon name="history" /> 审读历史 ({{ auditHistoryList.length }})
+                        </button>
                       </span>
                     </div>
-                    <p class="bby-field-hint">
-                      按“防换壳 + 防误杀 + 只修表达不改剧情”原则一次送审全文自然段：无病灶段落仅输出通过标记、不重抄原文；仅实质违禁段落进入对照审阅。
-                    </p>
-                    <div class="bby-audit-rules-box">
-                      <div class="bby-audit-rules-toolbar">
-                        <span class="bby-field-label">写作审读规则库（自动保存并跨设备同步）</span>
+
+                    <!-- 双档位切换：逐段审读（只修病灶） vs 全文润色（通篇重写提质） -->
+                    <div class="bby-audit-gear-bar" role="radiogroup" aria-label="执行档位">
+                      <button
+                        type="button"
+                        class="bby-audit-gear-option"
+                        :class="{ 'is-active': penSettings.auditMode === 'surgical' }"
+                        :disabled="generating"
+                        @click="penSettings.auditMode = 'surgical'"
+                      >
+                        <span class="bby-audit-gear-title">
+                          <Icon name="shieldCheck" /> 逐段审读（只修病灶）
+                        </span>
+                        <small>无问题段落原样放行，只精准修复命中禁令的句子，单段 1:1 对齐</small>
+                      </button>
+                      <button
+                        type="button"
+                        class="bby-audit-gear-option"
+                        :class="{ 'is-active': penSettings.auditMode === 'polish' }"
+                        :disabled="generating"
+                        @click="penSettings.auditMode = 'polish'"
+                      >
+                        <span class="bby-audit-gear-title">
+                          <Icon name="sparkles" /> 全文润色（通篇重写提质）
+                        </span>
+                        <small>绕开锁定的生图/状态锚点分块通篇重写，从源头避开禁词，守恒剧情与字数</small>
+                      </button>
+                    </div>
+
+                    <!-- 防手滑返回丢失 / 静默修订撤回快捷横幅 -->
+                    <div v-if="recoverableFloorHistory" class="bby-audit-history-banner">
+                      <span>
+                        本楼存有上次审读结果（共抓出 <b>{{ recoverableFloorHistory.changedCount }}</b> 处修订 · {{ recoverableFloorHistory.profileName }} · {{ formatHistoryTime(recoverableFloorHistory.createdAt) }}）
+                      </span>
+                      <span class="bby-audit-history-banner-actions">
+                        <button
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          @click="openHistoryModal(recoverableFloorHistory.id)"
+                        >
+                          查看过程
+                        </button>
+                        <button
+                          class="bby-button bby-primary bby-btn-sm"
+                          type="button"
+                          @click="restoreHistoryToReview(recoverableFloorHistory)"
+                        >
+                          <Icon name="undo" /> 一键恢复对照审阅
+                        </button>
+                      </span>
+                    </div>
+                    <div v-else-if="undoableAppliedFloorHistory" class="bby-audit-history-banner">
+                      <span>
+                        {{ undoableAppliedFloorHistory.source === 'auto-silent' ? '本楼已后台静默自动审读并修订' : '本楼已应用审读修订' }}
+                        <b>{{ undoableAppliedFloorHistory.changedCount }}</b> 段（{{ undoableAppliedFloorHistory.profileName }} · {{ formatHistoryTime(undoableAppliedFloorHistory.createdAt) }}）
+                      </span>
+                      <span class="bby-audit-history-banner-actions">
+                        <button
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          @click="openHistoryModal(undoableAppliedFloorHistory.id)"
+                        >
+                          查看明细
+                        </button>
+                        <button
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          :disabled="saving"
+                          @click="undoAppliedHistoryRecord(undoableAppliedFloorHistory)"
+                        >
+                          <Icon name="undo" /> 一键撤回还原原稿
+                        </button>
+                      </span>
+                    </div>
+
+                    <!-- 生成结束自动审读模式开关栏 -->
+                    <div class="bby-audit-auto-bar">
+                      <div class="bby-audit-auto-left">
+                        <button
+                          type="button"
+                          class="bby-toggle-pill"
+                          :class="{ 'is-on': penSettings.autoAuditEnabled }"
+                          role="switch"
+                          :aria-checked="penSettings.autoAuditEnabled"
+                          @click="penSettings.autoAuditEnabled = !penSettings.autoAuditEnabled"
+                        >
+                          <span class="bby-toggle-knob"></span>
+                        </button>
+                        <span class="bby-pointer" @click="penSettings.autoAuditEnabled = !penSettings.autoAuditEnabled">
+                          生成结束自动{{ isPolishMode ? '润色' : '审读' }}
+                        </span>
+                      </div>
+                      <div class="bby-audit-auto-right">
+                        <template v-if="autoAuditRunningFloor !== null">
+                          <span class="bby-audit-badge">
+                            正在后台{{ isPolishMode ? '润色' : '审读' }} #{{ autoAuditRunningFloor }}…
+                          </span>
+                          <button
+                            class="bby-button bby-btn-sm"
+                            type="button"
+                            @click="cancelActiveAutoAudit(true)"
+                          >
+                            取消
+                          </button>
+                        </template>
+                        <div class="bby-segmented">
+                          <button
+                            type="button"
+                            class="bby-seg"
+                            :class="{ 'is-on': penSettings.autoAuditApplyMode === 'confirm' }"
+                            title="抓出病灶时自动弹出对照审阅供你确认；全通过不弹窗"
+                            @click="penSettings.autoAuditApplyMode = 'confirm'"
+                          >
+                            审完弹开确认
+                          </button>
+                          <button
+                            type="button"
+                            class="bby-seg"
+                            :class="{ 'is-on': penSettings.autoAuditApplyMode === 'silent' }"
+                            title="在后台静默自动审读并直接写入楼层，随时可在审读历史一键撤回原稿"
+                            @click="penSettings.autoAuditApplyMode = 'silent'"
+                          >
+                            后台静默自动改
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- 模型预设笺识别与多套规则库方案 -->
+                    <div class="bby-audit-slip-bar">
+                      <span class="bby-audit-slip-info">
+                        <span>本楼模型预设笺：</span>
+                        <strong>{{ floorSlip.model || '未记录模型' }}</strong>
+                        <span v-if="floorSlip.preset">· {{ floorSlip.preset }}</span>
+                      </span>
+                      <span v-if="profileAutoMatchKeyword && activeAuditProfile" class="bby-audit-badge">
+                        命中关键字「{{ profileAutoMatchKeyword }}」→ {{ activeAuditProfile.name }}
+                      </span>
+                      <span v-else-if="activeAuditProfile" class="bby-audit-badge bby-audit-badge-muted">
+                        当前方案：{{ activeAuditProfile.name }}
+                      </span>
+                    </div>
+
+                    <div v-if="activeAuditProfile" class="bby-audit-rules-box">
+                      <div class="bby-audit-profile-bar">
+                        <select
+                          v-model="selectedProfileId"
+                          class="bby-input bby-select bby-audit-profile-select"
+                          aria-label="选择写作审读规则方案"
+                          @change="onManualSelectProfile"
+                        >
+                          <option
+                            v-for="prof in penSettings.auditRuleProfiles"
+                            :key="prof.id"
+                            :value="prof.id"
+                          >
+                            {{ prof.isDefault ? '★ ' : '' }}{{ prof.name }}{{ prof.modelKeywords ? ` [${prof.modelKeywords}]` : '' }}
+                          </option>
+                        </select>
+                        <button class="bby-button bby-btn-sm" type="button" @click="createAuditProfile">
+                          <Icon name="plus" /> 新建方案
+                        </button>
+                        <button
+                          v-if="!activeAuditProfile.isDefault"
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          @click="setDefaultAuditProfile"
+                        >
+                          设为默认
+                        </button>
+                        <button
+                          v-if="penSettings.auditRuleProfiles.length > 1"
+                          class="bby-button bby-btn-sm"
+                          type="button"
+                          @click="deleteActiveAuditProfile"
+                        >
+                          <Icon name="trash" /> 删除
+                        </button>
                         <button class="bby-button bby-btn-sm" type="button" @click="insertAuditRulesTemplate">
                           <Icon name="plus" /> 填入模板框架
                         </button>
                       </div>
+
+                      <div class="bby-audit-profile-meta">
+                        <input
+                          v-model="activeAuditProfile.name"
+                          class="bby-input"
+                          type="text"
+                          placeholder="方案名称（如：Claude 专用）"
+                        />
+                        <input
+                          v-model="activeAuditProfile.modelKeywords"
+                          class="bby-input bby-mono"
+                          type="text"
+                          spellcheck="false"
+                          placeholder="模型匹配关键字，如 claude 或 gemini, pro（逗号分隔，自动切换）"
+                        />
+                      </div>
+
+                      <div v-if="isPolishMode" class="bby-audit-style-box">
+                        <div class="bby-audit-rules-toolbar">
+                          <span class="bby-field-label">目标文风与正向润色导向（随当前方案保存）</span>
+                          <button class="bby-text-action" type="button" @click="insertPolishStyleTemplate">
+                            <Icon name="plus" /> 填入润色导向示例
+                          </button>
+                        </div>
+                        <textarea
+                          v-model="activeAuditProfile.polishStyleGuide"
+                          class="bby-input bby-audit-style-area"
+                          spellcheck="false"
+                          placeholder="填写希望通篇重写达成的文风质感（如：动作具象化、长短句节奏错落、冷峻克制或细腻旖旎等；留空则使用内置文学润色导向）…"
+                        ></textarea>
+                      </div>
+
+                      <div class="bby-audit-rules-toolbar">
+                        <span class="bby-field-label">
+                          {{ isPolishMode ? '写作避雷与禁词规则库（重写时从源头自然绕开，非死板换词）' : '写作审读规则库（逐段过堂唯一裁决依据）' }}
+                        </span>
+                      </div>
                       <textarea
-                        v-model="penSettings.auditRules"
+                        v-model="activeAuditProfile.rules"
                         class="bby-input bby-audit-rules-area"
                         spellcheck="false"
-                        placeholder="在此粘贴写作审读条目（如 <HARD_BAN>、<Rhetorical_Devices>、<LANGUAGE_OVERRIDE> 等规则）…"
+                        :placeholder="isPolishMode ? '可选：在此粘贴本方案需要避开的禁词、套路句式或文风雷区（如 <HARD_BAN> 等，润色重写时会在构句源头自然绕开）…' : '在此粘贴本套方案的写作审读条目（如 <HARD_BAN>、<Rhetorical_Devices>、<LANGUAGE_OVERRIDE> 等规则，自动保存并跨设备同步）…'"
                       ></textarea>
                       <textarea
                         v-model="auditExtraNote"
                         class="bby-input bby-audit-extra-note"
-                        placeholder="可选：本轮补充审读叮嘱（如：重点排查心理套话，保留人物口语特征）"
+                        :placeholder="isPolishMode ? '可选：本轮临时润色叮嘱（如：本楼情绪偏暗涌拉扯，对白保持简短克制）' : '可选：本轮补充审读叮嘱（如：重点排查心理套话，保留人物口语特征）'"
                       ></textarea>
                     </div>
+
+                    <!-- 两级嵌套作用范围折叠面板（可边改边看下方段落实时剥离） -->
+                    <Collapsible title="两级嵌套作用范围（正文提取与状态栏/生图块剥离）" class="bby-scope-inline-fold">
+                      <template #badge>
+                        <em class="bby-tab-count">
+                          {{ scopeSummary.enabledWhitelistTags.length ? `<${scopeSummary.enabledWhitelistTags.join('/')}>` : '整楼' }}
+                        </em>
+                      </template>
+                      <AuditScopePanel @toast="showToast" />
+                    </Collapsible>
+
+                    <p v-if="auditPartition.whitelistFallback" class="bby-field-hint">
+                      提示：当前楼层未包含白名单标签 &lt;{{ scopeSummary.enabledWhitelistTags.join('&gt; / &lt;') }}&gt;，已自动安全回退对整楼应用二级剥离规则。
+                    </p>
+
                     <div class="bby-carry-options">
                       <label class="bby-switch-row bby-carry-row">
                         <span>携带上下文轮数</span>
@@ -1783,15 +2606,33 @@ function onOverlayClick(event: MouseEvent): void {
                   </Collapsible>
 
                   <div class="bby-sheet">
-                    <div v-if="thinkingParagraphIds.size" class="bby-think-bar">
-                      <span>{{ penSettings.hideThinking ? '已收起' : '正在显示' }}思维链/草稿 {{ thinkingParagraphIds.size }} 行</span>
-                      <button class="bby-text-action" type="button" @click="penSettings.hideThinking = !penSettings.hideThinking">
-                        <Icon :name="penSettings.hideThinking ? 'eye' : 'eyeOff'" /> {{ penSettings.hideThinking ? '显示' : '收起' }}
-                      </button>
+                    <div
+                      v-if="workMode === 'audit' ? auditPartition.protectedIds.size > 0 : thinkingParagraphIds.size > 0"
+                      class="bby-think-bar"
+                    >
+                      <span v-if="workMode === 'audit'">
+                        {{ penSettings.hideThinking ? '已收起' : '正在显示' }}已剥离非正文 {{ auditPartition.scopeProtectedIds.size }} 行<template v-if="auditPartition.manualExcludedIds.size"> · 手动打叉排除 {{ auditPartition.manualExcludedIds.size }} 段</template>
+                      </span>
+                      <span v-else>
+                        {{ penSettings.hideThinking ? '已收起' : '正在显示' }}思维链/草稿 {{ thinkingParagraphIds.size }} 行
+                      </span>
+                      <span class="bby-think-bar-actions">
+                        <button
+                          v-if="workMode === 'audit' && manualExcludedIds.length"
+                          class="bby-text-action"
+                          type="button"
+                          @click="restoreAllExcludedParagraphs"
+                        >
+                          <Icon name="undo" /> 恢复全部排除
+                        </button>
+                        <button class="bby-text-action" type="button" @click="penSettings.hideThinking = !penSettings.hideThinking">
+                          <Icon :name="penSettings.hideThinking ? 'eye' : 'eyeOff'" /> {{ penSettings.hideThinking ? '显示全部' : '收起非正文' }}
+                        </button>
+                      </span>
                     </div>
                     <article
                       v-for="(paragraph, index) in ui.paragraphs"
-                      v-show="!isThinkingHidden(paragraph.id)"
+                      v-show="!isParagraphFolded(paragraph.id)"
                       :key="paragraph.id"
                       class="bby-para"
                       :class="{
@@ -1800,6 +2641,11 @@ function onOverlayClick(event: MouseEvent): void {
                         'is-selected': workMode === 'multi' && isMultiSelected(paragraph.id),
                         'is-audit-readonly': workMode === 'audit',
                         'is-audit-protected': workMode === 'audit' && auditPartition.protectedIds.has(paragraph.id),
+                        'is-polish-block-start':
+                          workMode === 'audit' &&
+                          isPolishMode &&
+                          !!polishBlockInfo(paragraph.id)?.isFirst &&
+                          (polishBlockInfo(paragraph.id)?.block ?? 0) > 1,
                       }"
                     >
                       <textarea
@@ -1828,12 +2674,55 @@ function onOverlayClick(event: MouseEvent): void {
                         </div>
                       </template>
                       <template v-else-if="workMode === 'audit'">
-                        <div class="bby-para-text">
-                          <span v-if="auditSegOf(paragraph.id) !== undefined" class="bby-para-seg-badge">
-                            seg:{{ auditSegOf(paragraph.id) }}
-                          </span>
-                          <span v-else class="bby-para-protected-badge">已保护</span>
-                          <span>{{ paragraph.text }}</span>
+                        <div class="bby-para-text bby-para-audit-row">
+                          <div class="bby-para-audit-body">
+                            <template v-if="auditSegmentOf(paragraph.id)">
+                              <span
+                                v-if="isPolishMode && polishBlockInfo(paragraph.id)"
+                                class="bby-para-block-badge"
+                              >
+                                block:{{ polishBlockInfo(paragraph.id)?.block }}
+                              </span>
+                              <span class="bby-para-seg-badge">
+                                seg:{{ auditSegOf(paragraph.id) }}
+                              </span>
+                              <span v-if="auditSegmentOf(paragraph.id)?.prefix" class="bby-para-shell-hint" title="写回时自动原样保留头尾外壳标签">
+                                {{ auditSegmentOf(paragraph.id)?.prefix }}
+                              </span>
+                              <span>{{ auditSegmentOf(paragraph.id)?.text }}</span>
+                              <span v-if="auditSegmentOf(paragraph.id)?.suffix" class="bby-para-shell-hint" title="写回时自动原样保留头尾外壳标签">
+                                {{ auditSegmentOf(paragraph.id)?.suffix }}
+                              </span>
+                            </template>
+                            <template v-else-if="auditPartition.manualExcludedIds.has(paragraph.id)">
+                              <span class="bby-para-protected-badge">手动排除</span>
+                              <span>{{ paragraph.text }}</span>
+                            </template>
+                            <template v-else>
+                              <span class="bby-para-protected-badge">已剥离</span>
+                              <span>{{ paragraph.text }}</span>
+                            </template>
+                          </div>
+                          <button
+                            v-if="auditSegOf(paragraph.id) !== undefined"
+                            type="button"
+                            class="bby-para-exclude-btn"
+                            :title="isPolishMode ? '本轮不润色此段（打叉锁定，写回时原位原样保留）' : '本轮不审读此段（打叉排除，写回时原样保留）'"
+                            aria-label="打叉排除本段"
+                            :disabled="generating || viewingGenerationTarget"
+                            @click="excludeAuditParagraph(paragraph.id)"
+                          >
+                            <Icon name="close" />
+                          </button>
+                          <button
+                            v-else-if="auditPartition.manualExcludedIds.has(paragraph.id)"
+                            type="button"
+                            class="bby-para-restore-btn"
+                            :title="isPolishMode ? '恢复参与润色' : '恢复参与审读'"
+                            @click="restoreAuditParagraph(paragraph.id)"
+                          >
+                            <Icon name="undo" /> 恢复
+                          </button>
                         </div>
                       </template>
                       <template v-else>
@@ -1893,9 +2782,20 @@ function onOverlayClick(event: MouseEvent): void {
                   >
                     <div class="bby-review-row-head">
                       <span class="bby-floor-number">{{ row.label }}</span>
-                      <span v-if="row.seg !== undefined" class="bby-tag">seg:{{ row.seg }}</span>
+                      <span v-if="row.block !== undefined" class="bby-tag">block:{{ row.block }}</span>
+                      <span v-else-if="row.seg !== undefined" class="bby-tag">seg:{{ row.seg }}</span>
                       <span class="bby-tag">
-                        {{ row.deleted ? (row.paragraphs.length > 1 ? `删除 ${row.paragraphs.length} 行` : '删除行') : (row.reason ? '审读修订' : row.marked ? '标注行' : '关联调整') }}
+                        {{
+                          row.deleted
+                            ? (row.paragraphs.length > 1 ? `删除 ${row.paragraphs.length} 行` : '删除行')
+                            : row.block !== undefined
+                              ? '全文润色'
+                              : row.reason
+                                ? '审读修订'
+                                : row.marked
+                                  ? '标注行'
+                                  : '关联调整'
+                        }}
                       </span>
                       <span v-if="rowEditedResult(row) !== null" class="bby-tag bby-tag-edited">已手改</span>
                       <button
@@ -1909,15 +2809,22 @@ function onOverlayClick(event: MouseEvent): void {
                       </button>
                     </div>
                     <div v-if="row.reason" class="bby-review-reason">
-                      <strong>审读病灶：</strong>{{ row.reason }}
+                      <strong>{{ row.block !== undefined ? '润色重点：' : '审读病灶：' }}</strong>{{ row.reason }}
                     </div>
                     <div class="bby-review-columns">
                       <div>
                         <span class="bby-review-label">原文</span>
-                        <p>{{ row.original }}</p>
+                        <p v-if="row.diff">
+                          <span
+                            v-for="(spanItem, spanIdx) in row.diff.originalSpans"
+                            :key="spanIdx"
+                            :class="{ 'bby-diff-del': spanItem.type === 'del' }"
+                          >{{ spanItem.text }}</span>
+                        </p>
+                        <p v-else>{{ row.original }}</p>
                       </div>
                       <div>
-                        <span class="bby-review-label">改写结果</span>
+                        <span class="bby-review-label">{{ row.block !== undefined ? '润色重写结果' : '改写结果' }}</span>
                         <template v-if="isEditingRow(row)">
                           <textarea
                             v-model="resultDraft"
@@ -1944,9 +2851,20 @@ function onOverlayClick(event: MouseEvent): void {
                             </button>
                           </div>
                         </template>
-                        <p v-else :class="{ 'bby-deleted-text': row.deleted || displayRowResult(row) === '' }">
-                          {{ row.deleted ? (row.paragraphs.length > 1 ? `（删除连续 ${row.paragraphs.length} 行）` : '（删除整行）') : (displayRowResult(row) === '' ? '（清空整行）' : displayRowResult(row)) }}
+                        <p
+                          v-else-if="row.deleted || displayRowResult(row) === ''"
+                          class="bby-deleted-text"
+                        >
+                          {{ row.deleted ? (row.paragraphs.length > 1 ? `（删除连续 ${row.paragraphs.length} 行）` : '（删除整行）') : '（清空整行）' }}
                         </p>
+                        <p v-else-if="row.diff">
+                          <span
+                            v-for="(spanItem, spanIdx) in row.diff.revisedSpans"
+                            :key="spanIdx"
+                            :class="{ 'bby-diff-add': spanItem.type === 'add' }"
+                          >{{ spanItem.text }}</span>
+                        </p>
+                        <p v-else>{{ displayRowResult(row) }}</p>
                       </div>
                     </div>
                     <div class="bby-decide">
@@ -1955,14 +2873,14 @@ function onOverlayClick(event: MouseEvent): void {
                         :class="{ 'is-active': reviewRowDecision(row) === 'reject' }"
                         @click="setReviewRowDecision(row, 'reject')"
                       >
-                        {{ row.paragraphs.length > 1 ? '丢弃本组' : '丢弃本行' }}
+                        {{ row.block !== undefined ? '丢弃本块' : row.paragraphs.length > 1 ? '丢弃本组' : '丢弃本行' }}
                       </button>
                       <button
                         type="button"
                         :class="{ 'is-active': reviewRowDecision(row) === 'accept' }"
                         @click="setReviewRowDecision(row, 'accept')"
                       >
-                        {{ row.paragraphs.length > 1 ? '应用本组' : '应用本行' }}
+                        {{ row.block !== undefined ? '应用本块' : row.paragraphs.length > 1 ? '应用本组' : '应用本行' }}
                       </button>
                     </div>
                   </div>
@@ -2058,7 +2976,7 @@ function onOverlayClick(event: MouseEvent): void {
                         :disabled="generating || replacing || !hasAuditRules || !auditPartition.segments.length"
                         @click="startFullAudit"
                       >
-                        <Icon :name="viewingGenerationTarget ? 'refresh' : 'shieldCheck'" :class="{ 'bby-spin': viewingGenerationTarget }" />
+                        <Icon :name="viewingGenerationTarget ? 'refresh' : (isPolishMode ? 'sparkles' : 'shieldCheck')" :class="{ 'bby-spin': viewingGenerationTarget }" />
                         {{ auditButtonLabel }}
                       </button>
                       <button
@@ -2202,6 +3120,52 @@ function onOverlayClick(event: MouseEvent): void {
                     </button>
                   </div>
                   <p v-else class="bby-field-hint">尚未添加快捷语句。</p>
+                </Collapsible>
+
+                <Collapsible title="两级嵌套作用范围（正文提取与剥离）">
+                  <AuditScopePanel @toast="showToast" />
+                </Collapsible>
+
+                <Collapsible title="自动审读与审读历史">
+                  <label class="bby-switch-row">
+                    <span class="bby-modal-label">生成结束自动触发全文审读</span>
+                    <input v-model="penSettings.autoAuditEnabled" type="checkbox" class="bby-checkbox" />
+                  </label>
+                  <p class="bby-field-hint">
+                    开启后，AI 回复生成结束（并等待黑名单重试与截断续写全部稳定）后自动按本楼「模型预设笺」匹配规则库进行单次逐段审读。
+                  </p>
+                  <div class="bby-field bby-setting-gap">
+                    <div class="bby-field-head"><span class="bby-modal-label">自动审读结果处理方式</span></div>
+                    <div class="bby-segmented bby-segmented-wrap">
+                      <button
+                        type="button"
+                        class="bby-seg"
+                        :class="{ 'is-on': penSettings.autoAuditApplyMode === 'confirm' }"
+                        @click="penSettings.autoAuditApplyMode = 'confirm'"
+                      >
+                        审完弹开对照确认（全通过不弹窗）
+                      </button>
+                      <button
+                        type="button"
+                        class="bby-seg"
+                        :class="{ 'is-on': penSettings.autoAuditApplyMode === 'silent' }"
+                        @click="penSettings.autoAuditApplyMode = 'silent'"
+                      >
+                        后台静默直接应用（可随时撤回原稿）
+                      </button>
+                    </div>
+                  </div>
+                  <label class="bby-modal-field bby-setting-gap">
+                    <span class="bby-modal-label">审读历史最多保留条数（3–30 条，本机 IndexedDB 独立存储）</span>
+                    <input v-model.number="penSettings.auditHistoryLimit" class="bby-input" type="number" min="3" max="30" step="1" />
+                    <span class="bby-field-hint">保存在浏览器 IndexedDB 中，不占用 localStorage，也不会拖慢跨设备设置同步。</span>
+                  </label>
+                  <div class="bby-section-action bby-setting-gap">
+                    <span class="bby-field-label">当前已存 {{ auditHistoryList.length }} 条完整审读记录</span>
+                    <button class="bby-button bby-btn-sm" type="button" @click="openHistoryModal()">
+                      <Icon name="history" /> 查看审读历史
+                    </button>
+                  </div>
                 </Collapsible>
 
                 <Collapsible title="自定义提示词">
@@ -2443,6 +3407,226 @@ function onOverlayClick(event: MouseEvent): void {
           <button class="bby-button" type="button" @click="closePrompt">取消</button>
           <button class="bby-button bby-primary" type="button" @click="savePrompt">完成</button>
         </footer>
+      </div>
+    </ModalMask>
+
+    <!-- 审读历史记录弹窗 -->
+    <ModalMask :open="historyModalOpen" @close="historyModalOpen = false">
+      <div
+        v-if="historyModalOpen"
+        class="bby-modal bby-history-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="审读历史记录"
+      >
+        <header class="bby-modal-head">
+          <span class="bby-modal-title">
+            <Icon name="history" /> 审读历史记录（最近 {{ penSettings.auditHistoryLimit }} 条）
+          </span>
+          <div class="bby-audit-badges">
+            <button
+              v-if="auditHistoryList.length"
+              class="bby-button bby-btn-sm bby-danger"
+              type="button"
+              @click="clearAllHistoryItems"
+            >
+              <Icon name="trash" /> 清空全部
+            </button>
+            <button class="bby-icon-mini" type="button" title="关闭" @click="historyModalOpen = false">
+              <Icon name="close" />
+            </button>
+          </div>
+        </header>
+
+        <div v-if="auditHistoryList.length" class="bby-history-layout">
+          <aside class="bby-history-sidebar" aria-label="历史记录列表">
+            <button
+              v-for="item in auditHistoryList"
+              :key="item.id"
+              type="button"
+              class="bby-history-item"
+              :class="{ 'is-active': selectedHistoryRecord?.id === item.id }"
+              @click="selectedHistoryId = item.id"
+            >
+              <div class="bby-history-item-top">
+                <span>#{{ item.floor }} {{ item.speaker }}</span>
+                <span class="bby-tag">{{ historySourceLabel(item.source, item.auditMode) }}</span>
+              </div>
+              <div class="bby-history-item-sub">
+                <span>
+                  {{
+                    item.changedCount
+                      ? (item.auditMode === 'polish' ? `润色 ${item.changedCount} 块` : `修订 ${item.changedCount} 段`)
+                      : (item.auditMode === 'polish' ? '保持原稿' : '全员通过')
+                  }}
+                </span>
+                <span>· {{ item.profileName }}</span>
+              </div>
+              <div class="bby-history-item-sub">
+                <span>{{ formatHistoryTime(item.createdAt) }}</span>
+                <span v-if="item.reverted">· 已撤回</span>
+                <span v-else-if="item.appliedFloorText">· 已应用</span>
+              </div>
+            </button>
+          </aside>
+
+          <section v-if="selectedHistoryRecord" class="bby-history-detail">
+            <div class="bby-history-detail-head">
+              <div class="bby-history-detail-meta">
+                <strong>#{{ selectedHistoryRecord.floor }} {{ selectedHistoryRecord.speaker }}</strong>
+                <span>· {{ selectedHistoryRecord.auditMode === 'polish' ? '全文润色' : '逐段审读' }}</span>
+                <span>· 方案：{{ selectedHistoryRecord.profileName }}</span>
+                <span v-if="selectedHistoryRecord.detectedModel">· 模型笺：{{ selectedHistoryRecord.detectedModel }}</span>
+                <span>· 渠道：{{ selectedHistoryRecord.channelLabel }}</span>
+                <span v-if="selectedHistoryRecord.auditMode === 'polish'">
+                  · 共 {{ selectedHistoryRecord.auditedCount }} 块 / 保持原稿 {{ selectedHistoryRecord.passedCount }} 块 / 重写 {{ selectedHistoryRecord.changedCount }} 块
+                </span>
+                <span v-else>
+                  · 共审 {{ selectedHistoryRecord.auditedCount }} 段 / 通过 {{ selectedHistoryRecord.passedCount }} 段 / 修订 {{ selectedHistoryRecord.changedCount }} 段
+                </span>
+              </div>
+              <div class="bby-audit-badges">
+                <button
+                  v-if="canRestoreHistoryToReview(selectedHistoryRecord)"
+                  class="bby-button bby-primary bby-btn-sm"
+                  type="button"
+                  @click="restoreHistoryToReview(selectedHistoryRecord)"
+                >
+                  <Icon name="undo" /> 恢复到对照审阅
+                </button>
+                <button
+                  v-if="canUndoHistoryRecord(selectedHistoryRecord)"
+                  class="bby-button bby-btn-sm"
+                  type="button"
+                  :disabled="saving"
+                  @click="undoAppliedHistoryRecord(selectedHistoryRecord)"
+                >
+                  <Icon name="undo" /> 一键撤回原稿
+                </button>
+                <button
+                  class="bby-button bby-btn-sm"
+                  type="button"
+                  @click="copyHistoryRawOutput(selectedHistoryRecord)"
+                >
+                  <Icon name="copy" /> 复制原始过程
+                </button>
+                <button
+                  class="bby-icon-mini bby-danger-hover"
+                  type="button"
+                  title="删除此条记录"
+                  @click="deleteHistoryItem(selectedHistoryRecord.id)"
+                >
+                  <Icon name="trash" />
+                </button>
+              </div>
+            </div>
+
+            <div class="bby-segmented">
+              <button
+                type="button"
+                class="bby-seg"
+                :class="{ 'is-on': historyDetailTab === 'changes' }"
+                @click="historyDetailTab = 'changes'"
+              >
+                {{ selectedHistoryRecord.auditMode === 'polish' ? '润色对照' : '修订对照' }} ({{ selectedHistoryRecord.changedCount }})
+              </button>
+              <button
+                type="button"
+                class="bby-seg"
+                :class="{ 'is-on': historyDetailTab === 'verdicts' }"
+                @click="historyDetailTab = 'verdicts'"
+              >
+                {{ selectedHistoryRecord.auditMode === 'polish' ? '分块评估全记录' : '逐段过堂全记录' }} ({{ selectedHistoryRecord.verdicts.length }})
+              </button>
+              <button
+                type="button"
+                class="bby-seg"
+                :class="{ 'is-on': historyDetailTab === 'raw' }"
+                @click="historyDetailTab = 'raw'"
+              >
+                AI 完整思考与输出
+              </button>
+            </div>
+
+            <div class="bby-history-detail-body">
+              <template v-if="historyDetailTab === 'changes'">
+                <p v-if="!selectedHistoryRecord.changedCount" class="bby-field-hint">
+                  本次{{ selectedHistoryRecord.auditMode === 'polish' ? `评估共 ${selectedHistoryRecord.auditedCount} 块均保持原稿` : `审读共 ${selectedHistoryRecord.auditedCount} 段全部通过` }}，无修改项。可切到右侧标签查看完整过程。
+                </p>
+                <div
+                  v-for="verdict in selectedHistoryRecord.verdicts.filter(v => !v.passed)"
+                  :key="verdict.seg"
+                  class="bby-history-verdict-card"
+                >
+                  <div class="bby-audit-badges">
+                    <span class="bby-floor-number">{{ verdictParagraphLabel(verdict) }}</span>
+                    <span v-if="verdict.block !== undefined || selectedHistoryRecord.auditMode === 'polish'" class="bby-tag">
+                      block:{{ verdict.block ?? verdict.seg }}
+                    </span>
+                    <span v-else class="bby-tag">seg:{{ verdict.seg }}</span>
+                  </div>
+                  <div class="bby-review-reason">
+                    <strong>{{ selectedHistoryRecord.auditMode === 'polish' ? '润色重点：' : '审读病灶：' }}</strong>{{ verdict.reason }}
+                  </div>
+                  <div class="bby-review-columns">
+                    <div>
+                      <span class="bby-review-label">原文</span>
+                      <p>
+                        <span
+                          v-for="(sp, sIdx) in diffForVerdict(verdict).originalSpans"
+                          :key="sIdx"
+                          :class="{ 'bby-diff-del': sp.type === 'del' }"
+                        >{{ sp.text }}</span>
+                      </p>
+                    </div>
+                    <div>
+                      <span class="bby-review-label">{{ selectedHistoryRecord.auditMode === 'polish' ? '润色重写结果' : '修订结果' }}</span>
+                      <p>
+                        <span
+                          v-for="(sp, sIdx) in diffForVerdict(verdict).revisedSpans"
+                          :key="sIdx"
+                          :class="{ 'bby-diff-add': sp.type === 'add' }"
+                        >{{ sp.text }}</span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else-if="historyDetailTab === 'verdicts'">
+                <div
+                  v-for="verdict in selectedHistoryRecord.verdicts"
+                  :key="verdict.seg"
+                  class="bby-history-verdict-card"
+                >
+                  <div class="bby-audit-badges">
+                    <span class="bby-floor-number">{{ verdictParagraphLabel(verdict) }}</span>
+                    <span v-if="verdict.block !== undefined || selectedHistoryRecord.auditMode === 'polish'" class="bby-tag">
+                      block:{{ verdict.block ?? verdict.seg }}
+                    </span>
+                    <span v-else class="bby-tag">seg:{{ verdict.seg }}</span>
+                    <span v-if="verdict.passed" class="bby-history-pass-pill">
+                      ✓ {{ selectedHistoryRecord.auditMode === 'polish' ? '保持原稿' : '通过' }}
+                    </span>
+                    <span v-else class="bby-audit-badge">
+                      {{ selectedHistoryRecord.auditMode === 'polish' ? '润色：' : '病灶：' }}{{ verdict.reason }}
+                    </span>
+                  </div>
+                  <p class="bby-history-verdict-text">
+                    {{ verdict.passed ? verdict.original : `${verdict.original}  →  ${verdict.replacement}` }}
+                  </p>
+                </div>
+              </template>
+
+              <template v-else>
+                <pre class="bby-history-raw">{{ selectedHistoryRecord.rawOutput || '（无原始输出记录）' }}</pre>
+              </template>
+            </div>
+          </section>
+        </div>
+        <p v-else class="bby-field-hint bby-history-empty">
+          暂无审读历史记录。执行一次全文逐段审读（或开启生成结束自动审读）后，完整的审读过程与修改前后对照都会自动保存在这里。
+        </p>
       </div>
     </ModalMask>
 

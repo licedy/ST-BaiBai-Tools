@@ -320,6 +320,67 @@
   background: var(--bby-surface-2);
   color: var(--bby-ink-soft);
 }
+.bby-audit-gear-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bby-audit-gear-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface-2);
+  color: var(--bby-ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.18s var(--bby-ease),
+    background 0.18s var(--bby-ease),
+    box-shadow 0.18s var(--bby-ease);
+}
+.bby-audit-gear-option:hover:not(:disabled) {
+  border-color: var(--bby-line-strong);
+}
+.bby-audit-gear-option.is-active {
+  border-color: var(--bby-accent);
+  background: var(--bby-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bby-accent) 28%, transparent);
+}
+.bby-audit-gear-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bby-audit-gear-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--bby-ink);
+}
+.bby-audit-gear-option.is-active .bby-audit-gear-title {
+  color: var(--bby-accent);
+}
+.bby-audit-gear-option small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--bby-ink-soft);
+}
+.bby-audit-style-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bby-audit-style-area {
+  min-height: 78px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
 .bby-audit-rules-box {
   display: flex;
   flex-direction: column;
@@ -342,6 +403,23 @@
 .bby-audit-extra-note {
   min-height: 58px;
   resize: vertical;
+}
+.bby-para-block-badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--bby-accent) 36%, transparent);
+  background: var(--bby-surface);
+  color: var(--bby-accent);
+  font-family: var(--bby-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+.bby-para.is-polish-block-start {
+  border-top: 1.5px dashed color-mix(in srgb, var(--bby-accent) 35%, var(--bby-line));
+  padding-top: 10px;
 }
 .bby-para-seg-badge {
   display: inline-block;
@@ -384,4 +462,646 @@
 .bby-review-reason strong {
   color: var(--bby-accent);
   margin-right: 4px;
+}
+
+/* —— 柔和红绿行内改动对比底色 —— */
+.bby-diff-del {
+  background: oklch(0.62 0.19 24 / 0.18);
+  border-bottom: 1px solid oklch(0.56 0.19 24 / 0.36);
+  color: inherit;
+  border-radius: 3px;
+  padding: 1px 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.bby-diff-add {
+  background: oklch(0.70 0.17 150 / 0.21);
+  border-bottom: 1px solid oklch(0.60 0.17 150 / 0.38);
+  color: inherit;
+  border-radius: 3px;
+  padding: 1px 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.bby-root[data-theme='night'] .bby-diff-del {
+  background: oklch(0.62 0.19 24 / 0.30);
+  border-bottom-color: oklch(0.68 0.18 24 / 0.45);
+}
+.bby-root[data-theme='night'] .bby-diff-add {
+  background: oklch(0.70 0.17 150 / 0.28);
+  border-bottom-color: oklch(0.74 0.16 150 / 0.45);
+}
+
+/* —— 审读段落右侧打叉排除与恢复 —— */
+.bby-para-audit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.bby-para-audit-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bby-para-exclude-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bby-ink-muted);
+  cursor: pointer;
+  opacity: 0.58;
+  transition:
+    opacity 0.18s var(--bby-ease),
+    background 0.18s var(--bby-ease),
+    color 0.18s var(--bby-ease),
+    border-color 0.18s var(--bby-ease);
+}
+.bby-para:hover .bby-para-exclude-btn,
+.bby-para-exclude-btn:focus-visible {
+  opacity: 1;
+  background: var(--bby-surface-2);
+  border-color: var(--bby-line);
+}
+.bby-para-exclude-btn:hover {
+  opacity: 1;
+  color: var(--bby-danger);
+  background: var(--bby-danger-soft);
+  border-color: color-mix(in srgb, var(--bby-danger) 32%, transparent);
+}
+.bby-para-restore-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--bby-line-strong);
+  border-radius: var(--bby-radius-pill);
+  background: var(--bby-surface);
+  color: var(--bby-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bby-para-restore-btn:hover {
+  background: var(--bby-accent-soft);
+}
+.bby-para-shell-hint {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bby-surface-2);
+  color: var(--bby-ink-muted);
+  font-family: var(--bby-font-mono);
+  font-size: 11px;
+}
+.bby-think-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* —— 多套规则库方案 + 模型预设笺识别条 + 自动审读栏 + 审读历史快捷横幅 —— */
+.bby-audit-history-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--bby-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--bby-accent) 34%, var(--bby-line));
+  background: var(--bby-accent-soft);
+  color: var(--bby-ink);
+  font-size: 12.5px;
+}
+.bby-audit-history-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bby-audit-slip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--bby-radius-sm);
+  border: 1px solid var(--bby-line);
+  background: var(--bby-surface-2);
+  font-size: 12.5px;
+  color: var(--bby-ink-soft);
+}
+.bby-audit-slip-info {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bby-audit-slip-info strong {
+  color: var(--bby-ink);
+  font-family: var(--bby-font-mono);
+  font-size: 12px;
+}
+.bby-audit-profile-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bby-audit-profile-select {
+  flex: 1 1 190px;
+  min-width: 150px;
+}
+.bby-audit-profile-meta {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(180px, 1.2fr);
+  gap: 8px;
+}
+.bby-audit-auto-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface-2);
+}
+.bby-audit-auto-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bby-ink);
+}
+.bby-audit-auto-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bby-scope-inline-fold {
+  margin-top: 2px;
+}
+
+/* —— 通用胶囊拨杆开关 (Toggle Pill) —— */
+.bby-toggle-pill {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border: 1px solid var(--bby-line-strong);
+  border-radius: 999px;
+  background: var(--bby-surface-2);
+  cursor: pointer;
+  transition:
+    background 0.2s var(--bby-ease),
+    border-color 0.2s var(--bby-ease);
+}
+.bby-toggle-pill.is-on {
+  background: var(--bby-accent);
+  border-color: var(--bby-accent);
+}
+.bby-toggle-knob {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px oklch(0 0 0 / 0.22);
+  transform: translateX(0);
+  transition: transform 0.2s var(--bby-ease);
+}
+.bby-toggle-pill.is-on .bby-toggle-knob {
+  transform: translateX(16px);
+}
+
+/* —— AuditScopePanel.vue 两级嵌套作用范围面板 —— */
+.bby-scope-root {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.bby-scope-banner {
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--bby-accent) 30%, var(--bby-line));
+  border-radius: var(--bby-radius);
+  background: var(--bby-accent-soft);
+  color: var(--bby-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.bby-scope-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bby-scope-section + .bby-scope-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--bby-line);
+}
+.bby-scope-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bby-scope-sec-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.bby-scope-level-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--bby-radius-pill);
+  background: var(--bby-accent-soft);
+  color: var(--bby-accent);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.bby-scope-sec-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--bby-ink);
+}
+.bby-scope-count {
+  font-size: 12px;
+  color: var(--bby-ink-muted);
+  font-weight: 500;
+}
+.bby-scope-sec-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.bby-scope-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--bby-ink-soft);
+  line-height: 1.5;
+}
+.bby-scope-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--bby-line-strong);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface-2);
+  transition: border-color 0.18s var(--bby-ease), background 0.18s var(--bby-ease);
+}
+.bby-scope-add-bar:focus-within {
+  border-color: var(--bby-accent);
+  background: var(--bby-surface);
+}
+.bby-scope-add-plus {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bby-accent);
+  cursor: pointer;
+}
+.bby-scope-add-plus:hover {
+  background: var(--bby-accent-soft);
+}
+.bby-scope-add-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--bby-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.bby-scope-add-input::placeholder {
+  color: var(--bby-ink-muted);
+}
+.bby-scope-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bby-scope-quick-label {
+  font-size: 12px;
+  color: var(--bby-ink-muted);
+}
+.bby-scope-quick-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-pill);
+  background: var(--bby-surface);
+  color: var(--bby-ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s var(--bby-ease),
+    color 0.16s var(--bby-ease),
+    border-color 0.16s var(--bby-ease);
+}
+.bby-scope-quick-chip:hover {
+  background: var(--bby-surface-2);
+  color: var(--bby-ink);
+  border-color: var(--bby-line-strong);
+}
+.bby-scope-item-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bby-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface);
+  transition: opacity 0.18s var(--bby-ease);
+}
+.bby-scope-item.is-off {
+  opacity: 0.56;
+}
+.bby-scope-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  cursor: pointer;
+}
+.bby-scope-item-main strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bby-ink);
+}
+.bby-scope-item-main code {
+  font-family: var(--bby-font-mono);
+  font-size: 11.5px;
+  color: var(--bby-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bby-scope-item-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.bby-scope-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bby-scope-group {
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius);
+  background: var(--bby-surface-2);
+  overflow: hidden;
+}
+.bby-scope-group.is-group-off {
+  opacity: 0.74;
+}
+.bby-scope-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.bby-scope-group-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bby-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.bby-scope-group-caret {
+  color: var(--bby-ink-muted);
+  transition: transform 0.2s var(--bby-ease);
+}
+.bby-scope-group-caret.is-collapsed {
+  transform: rotate(-90deg);
+}
+.bby-scope-group-items {
+  padding: 0 10px 10px;
+}
+.bby-scope-empty {
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 12px;
+  color: var(--bby-ink-muted);
+}
+.bby-scope-gm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.bby-scope-gm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bby-scope-gm-row .bby-input {
+  flex: 1 1 auto;
+}
+
+/* —— 审读历史记录弹窗 —— */
+.bby-history-modal {
+  width: min(860px, 94vw);
+  max-width: 860px;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+.bby-history-layout {
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 360px;
+  max-height: 64vh;
+  overflow: hidden;
+}
+.bby-history-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 4px;
+  border-right: 1px solid var(--bby-line);
+}
+.bby-history-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface);
+  color: var(--bby-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s var(--bby-ease), border-color 0.16s var(--bby-ease);
+}
+.bby-history-item:hover {
+  background: var(--bby-surface-2);
+}
+.bby-history-item.is-active {
+  border-color: var(--bby-accent);
+  background: var(--bby-accent-soft);
+}
+.bby-history-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.bby-history-item-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--bby-ink-muted);
+}
+.bby-history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+.bby-history-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--bby-line);
+}
+.bby-history-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--bby-ink-soft);
+}
+.bby-history-detail-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bby-history-verdict-card {
+  padding: 10px 12px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bby-history-pass-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--bby-radius-pill);
+  background: oklch(0.70 0.17 150 / 0.18);
+  color: var(--bby-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.bby-history-raw {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--bby-line);
+  border-radius: var(--bby-radius-sm);
+  background: var(--bby-surface-2);
+  color: var(--bby-ink);
+  font-family: var(--bby-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bby-pointer {
+  cursor: pointer;
+}
+.bby-history-verdict-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--bby-ink-soft);
+  white-space: pre-wrap;
+}
+.bby-history-empty {
+  padding: 18px 4px;
+}
+@media (max-width: 640px) {
+  .bby-audit-gear-bar,
+  .bby-audit-profile-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bby-history-layout {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 70vh;
+  }
+  .bby-history-sidebar {
+    max-height: 170px;
+    border-right: 0;
+    border-bottom: 1px solid var(--bby-line);
+    padding-bottom: 8px;
+  }
+  .bby-para-exclude-btn {
+    opacity: 0.9;
+  }
 }

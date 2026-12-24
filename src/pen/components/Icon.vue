@@ -34,6 +34,8 @@ const paths: Record<string, string> = {
   ghost: '<path d="M5 21V11a7 7 0 0 1 14 0v10l-2.5-1.8-2.3 1.8-2.2-1.8-2.3 1.8L5 21z"/><circle cx="9.5" cy="10.5" r="1"/><circle cx="14.5" cy="10.5" r="1"/>',
   camera: '<path d="M4 8.5h3l1.5-2.5h7L17 8.5h3a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="14" r="3.4"/>',
   shieldCheck: '<path d="M12 3.2 5 6.3v5.4c0 4.5 3 8.5 7 9.8 4-1.3 7-5.3 7-9.8V6.3z"/><path d="m9.2 12.2 2 2 3.8-4"/>',
+  history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5v4.8l3.2 2"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 };
 
 const markup = computed(() => paths[props.name] ?? '');

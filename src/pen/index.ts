@@ -1,6 +1,8 @@
 // 内置纯净二合一版柏宝砚入口：由柏宝箱「柏宝砚（AI 改写与全文逐段审读）」功能开关独立启停。
 // 全部样式以内联 <style> 注入 Shadow Root，保持单文件 bundle/index.js 零外部 CSS 依赖。
 import App from '@pen/App.vue';
+import { initializeAuditHistory } from '@pen/api/auditHistory';
+import { startAutoAuditWatcher, stopAutoAuditWatcher } from '@pen/api/autoAudit';
 import { initializePenSettings, penSettings } from '@pen/api/settings';
 import { initializeSharedChannels } from '@pen/api/sharedChannels';
 import { bindEditButtons, openQuickPenEntry, unbindEditButtons } from '@pen/editButton';
@@ -44,12 +46,18 @@ export function startPen(): void {
   if (started) return;
   started = true;
   bindEditButtons();
-  void Promise.all([initializeSharedChannels(), initializePenSettings()]).then(syncMount);
+  startAutoAuditWatcher();
+  void Promise.all([
+    initializeSharedChannels(),
+    initializePenSettings(),
+    initializeAuditHistory(),
+  ]).then(syncMount);
 }
 
 export function stopPen(): void {
   if (!started) return;
   started = false;
+  stopAutoAuditWatcher();
   unbindEditButtons();
   closePen();
   app?.unmount();

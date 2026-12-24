@@ -1,3 +1,7 @@
+import {
+  createDefaultAuditScope,
+  normalizeAuditScope,
+} from '@pen/api/fullAuditCore.js';
 import { getContext } from '@pen/st/context';
 import type { ThemeName } from '@pen/state/ui';
 import { reactive, watch } from 'vue';
@@ -16,6 +20,8 @@ export interface PenPrompts {
   chainOfThought: string;
   /** 全文逐段审读协议提示词:控制单次 API 逐段过堂裁决与输出格式;空串=用内置默认。 */
   auditProtocol: string;
+  /** 全文润色重写协议提示词:控制单次 API 分块通篇重写润色与防缩水守恒准则;空串=用内置默认。 */
+  polishProtocol: string;
 }
 
 /** 查找替换规则:对楼层全文做确定性替换,不经过 AI。 */
@@ -30,6 +36,56 @@ export interface ReplaceRule {
   /** 勾选后对当前楼层生效。 */
   enabled: boolean;
 }
+
+export interface WhitelistTagItem {
+  id: string;
+  tag: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface ProtectedTagGroup {
+  id: string;
+  name: string;
+  enabled: boolean;
+  collapsed: boolean;
+}
+
+export interface ProtectedTagItem {
+  id: string;
+  tag: string;
+  label: string;
+  groupId: string;
+  enabled: boolean;
+}
+
+export interface ShieldRegexItem {
+  id: string;
+  name: string;
+  pattern: string;
+  enabled: boolean;
+}
+
+export interface AuditScopeConfig {
+  whitelistTags: WhitelistTagItem[];
+  protectedGroups: ProtectedTagGroup[];
+  protectedTags: ProtectedTagItem[];
+  shieldRegexes: ShieldRegexItem[];
+}
+
+export interface AuditRuleProfile {
+  id: string;
+  name: string;
+  /** 模型预设笺关键字匹配（如 "claude" 或 "claude, sonnet"，逗号分隔，忽略大小写） */
+  modelKeywords: string;
+  rules: string;
+  /** 全文润色模式下的正向目标文风与润色导向（随当前方案一并保存与按模型切换） */
+  polishStyleGuide: string;
+  isDefault: boolean;
+}
+
+export type AuditExecutionMode = 'surgical' | 'polish';
+export type AutoAuditApplyMode = 'confirm' | 'silent';
 
 /** 楼层列表筛选:全部 / 角色 / 用户 / 隐藏 */
 export type FloorFilter = 'all' | 'char' | 'user' | 'hidden';
@@ -50,7 +106,7 @@ export interface PenSettings {
   theme: ThemeName;
   floorFilter: FloorFilter;
   floorOrder: FloorOrder;
-  /** 楼层预览和工作台收起思维链(<think> 等块),只影响显示 */
+  /** 楼层预览和工作台收起思维链与非正文保护块,只影响显示 */
   hideThinking: boolean;
   showOrb: boolean;
   /** 自定义悬浮球图标(ST 服务器图片路径),空=默认画笔 */
@@ -64,8 +120,20 @@ export interface PenSettings {
   phrases: QuickPhrase[];
   prompts: PenPrompts;
   replaceRules: ReplaceRule[];
-  /** 全文逐段审读专属写作规则库（如 <HARD_BAN>、<Rhetorical_Devices>、<LANGUAGE_OVERRIDE>），跨端同步保存 */
+  /** 旧版单份规则字段（保留向后兼容，实际读写统一走 auditRuleProfiles） */
   auditRules: string;
+  /** 多套写作审读规则库方案（可按模型预设笺识别的模型关键字自动切换，跨端同步） */
+  auditRuleProfiles: AuditRuleProfile[];
+  /** 两级嵌套作用范围配置（跨端同步） */
+  auditScope: AuditScopeConfig;
+  /** 审读执行档位：surgical=逐段审读（只修病灶）；polish=全文润色（通篇重写提质） */
+  auditMode: AuditExecutionMode;
+  /** 生成结束后自动触发全文审读/润色 */
+  autoAuditEnabled: boolean;
+  /** 自动审读完成后的处理模式：confirm=抓出病灶时弹开对照确认；silent=后台静默直接应用 */
+  autoAuditApplyMode: AutoAuditApplyMode;
+  /** 本机审读历史最多保留条数（默认 10 条） */
+  auditHistoryLimit: number;
 }
 
 const SETTINGS_KEY = 'baibai_pen';
@@ -203,6 +271,63 @@ function normalizeQuickPhrases(raw: unknown): QuickPhrase[] {
     .filter(item => item.name.trim() && item.instruction.trim());
 }
 
+function createDefaultAuditRuleProfiles(initialRules = ''): AuditRuleProfile[] {
+  return [
+    {
+      id: 'profile-default',
+      name: '默认通用规则',
+      modelKeywords: '',
+      rules: initialRules,
+      polishStyleGuide: '',
+      isDefault: true,
+    },
+  ];
+}
+
+function normalizeAuditRuleProfiles(rawProfiles: unknown, legacyAuditRules: string): AuditRuleProfile[] {
+  if (!Array.isArray(rawProfiles) || rawProfiles.length === 0) {
+    return createDefaultAuditRuleProfiles(legacyAuditRules);
+  }
+  const normalized = rawProfiles
+    .filter(item => item && typeof item === 'object')
+    .map((item, idx) => {
+      const prof = item as Partial<AuditRuleProfile>;
+      return {
+        id: typeof prof.id === 'string' && prof.id.trim() ? prof.id.trim() : `profile-${idx + 1}`,
+        name: typeof prof.name === 'string' && prof.name.trim() ? prof.name.trim() : `规则方案 ${idx + 1}`,
+        modelKeywords: typeof prof.modelKeywords === 'string' ? prof.modelKeywords.trim() : '',
+        rules: typeof prof.rules === 'string' ? prof.rules : '',
+        polishStyleGuide: typeof prof.polishStyleGuide === 'string' ? prof.polishStyleGuide : '',
+        isDefault: prof.isDefault === true,
+      };
+    });
+
+  if (normalized.length === 0) {
+    return createDefaultAuditRuleProfiles(legacyAuditRules);
+  }
+
+  // 确保至少且只有一个默认方案
+  let foundDefault = false;
+  for (const prof of normalized) {
+    if (prof.isDefault && !foundDefault) {
+      foundDefault = true;
+    } else {
+      prof.isDefault = false;
+    }
+  }
+  if (!foundDefault) {
+    normalized[0].isDefault = true;
+  }
+
+  // 若升级前老字段有内容而迁移首项为空，则无损补回
+  if (legacyAuditRules.trim() && normalized.every(p => !p.rules.trim())) {
+    const def = normalized.find(p => p.isDefault) ?? normalized[0];
+    def.rules = legacyAuditRules;
+  }
+
+  return normalized;
+}
+
 function defaults(): PenSettings {
   return {
     defaultChannelId: '',
@@ -218,16 +343,21 @@ function defaults(): PenSettings {
     orbSize: 48,
     quickPhraseDefaultsVersion: QUICK_PHRASE_DEFAULTS_VERSION,
     phrases: cloneDefaultQuickPhrases(),
-    prompts: { jailbreak: '', chainOfThought: '', auditProtocol: '' },
+    prompts: { jailbreak: '', chainOfThought: '', auditProtocol: '', polishProtocol: '' },
     replaceRules: [],
     auditRules: '',
+    auditRuleProfiles: createDefaultAuditRuleProfiles(''),
+    auditScope: createDefaultAuditScope() as AuditScopeConfig,
+    auditMode: 'surgical',
+    autoAuditEnabled: false,
+    autoAuditApplyMode: 'confirm',
+    auditHistoryLimit: 10,
   };
 }
 
 function normalizeFloorFilter(value: Record<string, unknown>): FloorFilter {
   const filter = value.floorFilter;
   if (filter === 'all' || filter === 'char' || filter === 'user' || filter === 'hidden') return filter;
-  // 旧版只有「显示 User 消息」开关(默认关=只看 AI 楼层),老用户沿用原来看到的列表
   if ('showUserFloors' in value) return value.showUserFloors === true ? 'all' : 'char';
   return 'all';
 }
@@ -248,6 +378,10 @@ export function normalizePenSettings(raw: unknown): PenSettings {
       value.theme === 'st'
       ? value.theme
       : 'day';
+  const legacyAuditRules = typeof value.auditRules === 'string' ? value.auditRules : '';
+  const profiles = normalizeAuditRuleProfiles(value.auditRuleProfiles, legacyAuditRules);
+  const defaultProfile = profiles.find(p => p.isDefault) ?? profiles[0];
+
   return {
     defaultChannelId: typeof value.defaultChannelId === 'string' ? value.defaultChannelId : '',
     defaultContextRounds:
@@ -274,12 +408,19 @@ export function normalizePenSettings(raw: unknown): PenSettings {
         typeof value.prompts?.chainOfThought === 'string' ? value.prompts.chainOfThought : '',
       auditProtocol:
         typeof value.prompts?.auditProtocol === 'string' ? value.prompts.auditProtocol : '',
+      polishProtocol:
+        typeof value.prompts?.polishProtocol === 'string' ? value.prompts.polishProtocol : '',
     },
-    // 旧版本曾内置两条界面占位规则；加载时清理，之后规则库只保留用户规则。
     replaceRules: Array.isArray(value.replaceRules)
       ? normalizeReplaceRules(value.replaceRules)
       : [],
-    auditRules: typeof value.auditRules === 'string' ? value.auditRules : '',
+    auditRules: defaultProfile?.rules ?? legacyAuditRules,
+    auditRuleProfiles: profiles,
+    auditScope: normalizeAuditScope(value.auditScope) as AuditScopeConfig,
+    auditMode: value.auditMode === 'polish' ? 'polish' : 'surgical',
+    autoAuditEnabled: value.autoAuditEnabled === true,
+    autoAuditApplyMode: value.autoAuditApplyMode === 'silent' ? 'silent' : 'confirm',
+    auditHistoryLimit: clampNumber(value.auditHistoryLimit, 3, 30, 10),
   };
 }
 
@@ -290,6 +431,10 @@ let ready = false;
 function persist(): void {
   const context = getContext();
   if (!context?.extensionSettings) return;
+  const def = penSettings.auditRuleProfiles.find(p => p.isDefault) ?? penSettings.auditRuleProfiles[0];
+  if (def && penSettings.auditRules !== def.rules) {
+    penSettings.auditRules = def.rules;
+  }
   context.extensionSettings[SETTINGS_KEY] = JSON.parse(JSON.stringify(penSettings));
   context.saveSettingsDebounced?.();
 }
