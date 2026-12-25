@@ -1,5 +1,9 @@
 import { getContext, setMessageText, type STContext, type STMessage } from '@pen/st/context';
 import { openPen } from '@pen/state/ui';
+import {
+  safeRefreshMessageDisplay,
+  wakeTavernHelperRenderForMessage,
+} from '../../chat/messageRefreshSafe.js';
 
 function findMessage(floor: number): HTMLElement | null {
   return document.querySelector<HTMLElement>(`#chat .mes[mesid="${floor}"]`);
@@ -67,15 +71,31 @@ async function refreshRenderedMessage(
   floor: number,
 ): Promise<void> {
   const existing = findMessage(floor);
-  if (!existing) return;
+  if (!existing) {
+    await wakeTavernHelperRenderForMessage(floor, {
+      emitUpdated: true,
+      emitThRender: true,
+      emitEdited: true,
+      allowManagedRedisplay: false,
+    }).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但事件通知失败', error);
+    });
+    return;
+  }
 
-  if (typeof context.updateMessageBlock === 'function') {
-    try {
-      await context.updateMessageBlock(floor, message);
+  try {
+    const refreshed = await safeRefreshMessageDisplay(floor, message, {
+      emitUpdated: true,
+      emitThRender: true,
+      emitEdited: true,
+      allowManagedRedisplay: true,
+      updateBlockFn: context.updateMessageBlock,
+    });
+    if (refreshed) {
       return;
-    } catch {
-      // 局部刷新失败时回退到完整重载。
     }
+  } catch {
+    // 局部刷新失败时回退到完整重载。
   }
 
   try {
@@ -83,6 +103,12 @@ async function refreshRenderedMessage(
   } catch (error) {
     console.warn('[柏宝砚] 楼层已保存，但界面刷新失败', error);
   }
+  await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
+    console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
+  });
+  await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
+    console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
+  });
 }
 
 /**
@@ -134,22 +160,18 @@ export async function applyFloorText(
   }
 
   if (settleActiveEditor(floor, message.mes)) {
-    // 取消编辑会重建 .mes_text，但酒馆原生取消流程不会派发 MESSAGE_UPDATED，需先补发以唤醒酒馆助手重新渲染变量状态栏 iframe
-    await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
-      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
-    });
-    await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
-      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
+    // 取消编辑会重建 .mes_text，补发精准唤醒事件（含 TH_REQUEST_RENDER_MESSAGE 与托管 ChatSurface 兜底）并通知 MESSAGE_EDITED
+    await wakeTavernHelperRenderForMessage(floor, {
+      emitUpdated: true,
+      emitThRender: true,
+      emitEdited: true,
+      allowManagedRedisplay: true,
+    }).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但状态栏刷新唤醒失败', error);
     });
   } else {
-    // 严格先重绘 DOM 再依次派发 MESSAGE_UPDATED（唤醒酒馆助手渲染前端代码块/变量状态栏）与 MESSAGE_EDITED（通知变量等数据监听）
+    // 严格先清外部旧状态栏、重绘 DOM、去重收敛，再唤醒酒馆助手 / TauriTavern 托管 ChatSurface 与数据监听
     await refreshRenderedMessage(context, message, floor);
-    await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
-      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
-    });
-    await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
-      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
-    });
   }
   return 'saved';
 }

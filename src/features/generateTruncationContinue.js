@@ -23,6 +23,7 @@ import {
     normalizeAnchorMode,
     stitchSplitReasoningAfterContinue,
 } from './generateTruncationContinueCore.js';
+import { safeRefreshMessageDisplay } from '../chat/messageRefreshSafe.js';
 import { isCurrentGenerationStopped } from './generationLifecycle.js';
 import { extensionState, settings } from './state.js';
 
@@ -369,12 +370,14 @@ function tryStitchSplitReasoning(run, context, messageId, message) {
         }
 
         if (typeof context.updateMessageBlock === 'function') {
-            context.updateMessageBlock(messageId, message);
-            const eventSource = script.eventSource || context.eventSource;
-            const eventTypes = script.event_types || context.event_types;
-            if (eventSource && typeof eventSource.emit === 'function' && eventTypes?.MESSAGE_UPDATED) {
-                void Promise.resolve(eventSource.emit(eventTypes.MESSAGE_UPDATED, messageId)).catch(() => {});
-            }
+            void safeRefreshMessageDisplay(messageId, message, {
+                emitUpdated: true,
+                emitThRender: true,
+                allowManagedRedisplay: true,
+                updateBlockFn: context.updateMessageBlock,
+            }).catch((error) => {
+                console.debug(`${LOG_PREFIX} [截断续写] 安全刷新楼层失败`, error);
+            });
         }
         if (typeof script.saveChatConditional === 'function') {
             void script.saveChatConditional();

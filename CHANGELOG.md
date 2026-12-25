@@ -2,6 +2,21 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.11] - 2026-12-25
+### 状态栏双份渲染 / 编辑框外残留 & 变量状态栏爆代码彻底修复
+- **新增统一安全刷新与常驻状态栏卫生守护模块（`src/chat/messageRefreshSafeCore.js`、`src/chat/messageRefreshSafe.js`、`src/chat/index.js`、`src/features/settingsPanel.js`）**：
+  - 统一接管柏宝箱全部 5 处 `updateMessageBlock` 刷新入口（流式正则补渲、生成期间翻页、柏宝砚写回、三击段落编辑、截断续写思维链缝合）：重绘 `.mes_text` 前先精准清理直接挂在 `.mes_block` 外部的旧状态栏卡片，重绘后自动去重收敛，彻底杜绝双份状态栏。
+  - **独立常驻状态栏卫生守护（不依赖「未隐藏楼层自动补救」开关，默认始终生效）**：监听楼层稳定渲染与铅笔编辑态（`#curEditTextarea`），自动收敛 `.mes_block` 外部重复状态栏并在点开铅笔编辑时自动隐藏外部残留状态栏、退出编辑后自动恢复并去重，同时精准兼容共存插件（如 `Veridis-Rewrite / ST-Purifier` 在检测到柏宝箱时额外补发 `CHARACTER_MESSAGE_RENDERED` 的场景）。
+  - **兼容标准酒馆、酒馆助手流式渲染与 TauriTavern 2.5 托管虚拟化 ChatSurface**：刷新后精准派发酒馆助手私有事件 `TH_REQUEST_RENDER_MESSAGE`（绝不误惊动普通状态栏脚本）；在 TauriTavern 2.5 托管 ChatSurface（`isManagedOwnershipRequired() === true`，JS-Slash-Runner 关闭 `useMessageIframeRuntimesStore`）下若局部重绘后仍残留未挂载的前端 `<pre><code>`，自动触发局部 `redisplayChat({ startIndex, fade: false })` 让宿主完整挂载变量状态栏 iframe，彻底根治变量状态栏爆代码。
+- **修复「流式生成跳过美化正则」末帧漏渲与异步包装竞态（`src/chat/streamingRegexDefer.js`）**：
+  - 严格限定仅跳过纯显示美化正则（`markdownOnly === true && !promptOnly`）；移除对 `async onProgressStreaming` 的错误同步 `try/finally` 包裹，改为追踪 `isFinal` 帧深度与末帧跳过状态（`__bbtDeferredOnLastRender`），确保最终帧完整执行变量状态栏正则、不再在 `GENERATION_ENDED` 无条件洗掉已挂载的 iframe，并在中断或末帧漏渲时走 `safeRefreshMessageDisplay` 安全补渲。
+- **修复「生成期间翻页」异步代理切换竞态与外部状态栏孤儿残留（`src/chat/generationSwipePreview.js`）**：
+  - 仅对同步 DOM 写入方法（`writeMesText` / `updateReasoningUI`）执行 `mesid` 代理切换，移除对 `async onProgressStreaming / onReasoningStreaming / onFinishStreaming` 的错误同步代理包装；暂存实时楼层节点时同步收拢 `.mes_block` 外部状态栏节点，回切/提交页改走 `safeRefreshMessageDisplay`。
+- **加固「状态栏渲染守护」的宿主渲染判定与精准唤醒（`src/chat/statusBarRenderGuard.js`）**：
+  - 修正 `hasAnyHostRenderedInElement` 将无 `iframe` 的裸 `.TH-render` 折叠壳误判为已渲染的问题；存在酒馆助手或托管 ChatSurface 时优先通过 `wakeTavernHelperRenderForMessage` 精准唤醒，不再广播 `CHARACTER_MESSAGE_RENDERED`。
+- **补充自动化单元测试（`scripts/test-message-refresh-safe.mjs`）**：
+  - 覆盖 `<newspaper>` 双格式提取、外部状态栏精准去重（含防误删校验）、前端 HTML 代码识别及流式美化正则严格筛选规则。
+
 ## [1.6.10] - 2026-12-25
 ### 预设条目批量多选（含一起拖动）& 未插入条目下拉列表严格过滤同步
 - **预设列表新增「批量多选模式」（`src/preset/multiSelectCore.js`、`src/preset/vueModel.js`、`src/preset/vueRender.js`、`src/preset/vueDrag.js`、`src/preset/dragCustom.js`、`src/preset/listActions.js`、`src/preset/globalLibrary.js`）**：

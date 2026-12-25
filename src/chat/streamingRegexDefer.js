@@ -4,9 +4,11 @@
 // 本实现通过拦截 streamingProcessor 的同步流式预览渲染 (writeMesText / onProgressStreaming non-final)，
 // 在单次同步 messageFormatting 调用栈内临时跳过替换内容包含 ``` 的美化正则，并在 finally 中立即恢复；
 // 生成结束 (isFinished / isFinal) 或中断补渲时正常执行完整美化正则。
-import { chat, event_types, eventSource, streamingProcessor, updateMessageBlock } from '@sillytavern/script';
+import { chat, event_types, eventSource, streamingProcessor } from '@sillytavern/script';
 import { getScriptsByType, regex_placement, SCRIPT_TYPES } from '@sillytavern/scripts/extensions/regex/engine';
 import { STREAMING_REGEX_DEFER_BRIDGE_KEY, STREAMING_REGEX_DEFER_REPLACE_MARKER, STREAMING_REGEX_DEFER_STATE_KEY } from './constants.js';
+import { safeRefreshMessageDisplay } from './messageRefreshSafe.js';
+import { shouldDeferStreamingRegexScript } from './messageRefreshSafeCore.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 
 const STREAMING_PROCESSOR_PATCH_FLAG = '__baiBaiToolkitStreamingRegexDeferPatched';
@@ -31,19 +33,10 @@ function runWithoutStreamingRegexDefer(callback) {
 }
 
 function isStreamingBeautifyRegexScript(script) {
-    if (!script || script.disabled) {
-        return false;
-    }
-
-    if (typeof script.replaceString !== 'string' || !script.replaceString.includes(STREAMING_REGEX_DEFER_REPLACE_MARKER)) {
-        return false;
-    }
-
-    if (Array.isArray(script.placement) && script.placement.length > 0 && !script.placement.includes(regex_placement.AI_OUTPUT)) {
-        return false;
-    }
-
-    return true;
+    return shouldDeferStreamingRegexScript(script, {
+        replaceMarker: STREAMING_REGEX_DEFER_REPLACE_MARKER,
+        aiOutputPlacement: regex_placement.AI_OUTPUT,
+    });
 }
 
 function temporarilyDisableStreamingBeautifyRegexes(processor) {
@@ -76,11 +69,14 @@ function temporarilyDisableStreamingBeautifyRegexes(processor) {
     }
 
     if (restorers.length > 0 && processor && processor.messageId >= 0) {
+        processor.__bbtDeferredOnLastRender = true;
         const state = getStreamingRegexDeferState();
         const message = chat?.[processor.messageId];
         if (message && state.pending?.processor !== processor) {
             state.pending = { processor, messageId: processor.messageId, message };
         }
+    } else if (processor) {
+        processor.__bbtDeferredOnLastRender = false;
     }
 
     return restorers;
@@ -92,8 +88,12 @@ function runWithStreamingBeautifyRegexesDeferred(processor, callback) {
         || !processor
         || processor.isFinished
         || processor.isStopped
+        || (processor.__bbtFinalFrameDepth || 0) > 0
         || !(processor.messageId >= 0)
     ) {
+        if (processor && typeof processor === 'object') {
+            processor.__bbtDeferredOnLastRender = false;
+        }
         return callback();
     }
 
@@ -136,16 +136,32 @@ function ensureStreamingProcessorPatched(processor = streamingProcessor) {
         };
     }
 
+    // onProgressStreaming 是 async 方法：严禁在同步 try/finally 里临时改写 script.disabled，
+    // 仅追踪 isFinal 帧深度，确保最终帧调用 writeMesText 时不会错误跳过变量状态栏正则。
     if (typeof processor.onProgressStreaming === 'function') {
         const originalOnProgressStreaming = processor.onProgressStreaming;
         processor.onProgressStreaming = function (messageId, text, isFinal, ...rest) {
-            if (!isFinal && typeof this.writeMesText !== 'function') {
-                return runWithStreamingBeautifyRegexesDeferred(
-                    this,
-                    () => originalOnProgressStreaming.call(this, messageId, text, isFinal, ...rest),
-                );
+            if (!isFinal) {
+                return originalOnProgressStreaming.call(this, messageId, text, isFinal, ...rest);
             }
-            return originalOnProgressStreaming.call(this, messageId, text, isFinal, ...rest);
+
+            this.__bbtFinalFrameDepth = (this.__bbtFinalFrameDepth || 0) + 1;
+            this.__bbtDeferredOnLastRender = false;
+            const release = () => {
+                this.__bbtFinalFrameDepth = Math.max(0, (this.__bbtFinalFrameDepth || 1) - 1);
+            };
+
+            try {
+                const result = originalOnProgressStreaming.call(this, messageId, text, isFinal, ...rest);
+                if (result && typeof result.then === 'function') {
+                    return result.finally(release);
+                }
+                release();
+                return result;
+            } catch (error) {
+                release();
+                throw error;
+            }
         };
     }
 }
@@ -180,7 +196,7 @@ function applyStreamingRegexDefer() {
         ensureStreamingProcessorPatched();
     });
 
-    // 抢在其它监听器(酒馆助手重建 iframe、生成结束定位等)之前补渲,让它们拿到完整渲染后的楼层。
+    // 抢在其它监听器(酒馆助手重建 iframe、生成结束定位等)之前按需补渲，仅在确实发生过中断或末帧漏渲时介入。
     registerFirst(event_types.CHARACTER_MESSAGE_RENDERED, () => flushStreamingRegexDeferredRender({ emitUpdated: false }));
     registerFirst(event_types.GENERATION_ENDED, () => flushStreamingRegexDeferredRender({ emitUpdated: true }));
 
@@ -207,14 +223,18 @@ function beforeStreamingRegexScript(script, text, context) {
         || context?.isMarkdown !== true
         || context.depth !== 0
         || context.placement !== regex_placement.AI_OUTPUT
-        || script?.disabled
-        || typeof script?.replaceString !== 'string'
-        || !script.replaceString.includes(STREAMING_REGEX_DEFER_REPLACE_MARKER)) {
+        || !isStreamingBeautifyRegexScript(script)) {
         return undefined;
     }
 
     const processor = streamingProcessor;
-    if (!processor || processor.isFinished || processor.isStopped || !(processor.messageId >= 0)) {
+    if (
+        !processor
+        || processor.isFinished
+        || processor.isStopped
+        || (processor.__bbtFinalFrameDepth || 0) > 0
+        || !(processor.messageId >= 0)
+    ) {
         return undefined;
     }
 
@@ -223,6 +243,7 @@ function beforeStreamingRegexScript(script, text, context) {
         return undefined;
     }
 
+    processor.__bbtDeferredOnLastRender = true;
     const state = getStreamingRegexDeferState();
     if (state.pending?.processor !== processor) {
         state.pending = { processor, messageId: processor.messageId, message };
@@ -239,27 +260,33 @@ function flushStreamingRegexDeferredRender({ emitUpdated = false } = {}) {
     }
 
     const { processor, messageId, message } = pending;
-    if (!processor.isStopped) {
-        // 还在生成就继续等;已经 isFinished 的那次最终渲染不会跳过,不用补。
+    const needsFlush = Boolean(processor.isStopped || processor.__bbtDeferredOnLastRender === true);
+
+    if (!needsFlush) {
+        // 最终帧已经带着完整美化正则正常渲染过，直接清掉标记，绝不二次重绘洗掉酒馆助手 iframe。
         if (processor.isFinished) {
             state.pending = null;
         }
         return;
     }
 
+    if (!processor.isStopped && !processor.isFinished) {
+        return;
+    }
+
     state.pending = null;
+    processor.__bbtDeferredOnLastRender = false;
     if (chat[messageId] !== message) {
         return;
     }
 
-    try {
-        updateMessageBlock(messageId, message);
-        if (emitUpdated && typeof eventSource?.emit === 'function' && event_types?.MESSAGE_UPDATED) {
-            void Promise.resolve(eventSource.emit(event_types.MESSAGE_UPDATED, messageId)).catch(() => {});
-        }
-    } catch (error) {
+    void safeRefreshMessageDisplay(messageId, message, {
+        emitUpdated,
+        emitThRender: emitUpdated,
+        allowManagedRedisplay: true,
+    }).catch((error) => {
         console.debug(`${LOG_PREFIX} streaming regex deferred render failed`, error);
-    }
+    });
 }
 
 // 纯前端实现无需依赖柏宝库修改 engine.js，在 TauriTavern 2.5 与原版酒馆下均原生支持。

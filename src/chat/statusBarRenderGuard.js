@@ -24,6 +24,10 @@ import {
     STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS,
     STREAMING_REGEX_DEFER_REPLACE_MARKER,
 } from './constants.js';
+import {
+    isManagedTauriTavernChatSurface,
+    wakeTavernHelperRenderForMessage,
+} from './messageRefreshSafe.js';
 import { LOG_PREFIX, extensionState, settings } from './state.js';
 import {
     isRenderedGraphicDescriptor,
@@ -1265,7 +1269,8 @@ function hasAnyHostRenderedInElement(root) {
         return false;
     }
 
-    if (root.querySelector('iframe:not(.bbt-sbrg-iframe), .TH-render, [id^="TH-message--"], canvas')) {
+    // 严禁把裸 .TH-render（如折叠代码块的壳，内部并无 iframe）误判为宿主已渲染
+    if (root.querySelector('iframe:not(.bbt-sbrg-iframe), [id^="TH-message--"], canvas')) {
         return true;
     }
 
@@ -1357,6 +1362,25 @@ function emitNativeRenderForMessage(state, mesId) {
     const eventTypes = scriptModule.event_types;
     if (!eventSource || typeof eventSource.emit !== 'function' || !eventTypes) {
         return false;
+    }
+
+    // 优先走酒馆助手私有渲染事件与 TauriTavern 托管 ChatSurface 局部补渲，
+    // 绝不广播 CHARACTER_MESSAGE_RENDERED 惊动普通状态栏脚本（避免双份挂载）。
+    if (globalThis.TavernHelper || isManagedTauriTavernChatSurface()) {
+        state.emittingInternalEvent = true;
+        try {
+            void wakeTavernHelperRenderForMessage(mesId, {
+                emitUpdated: false,
+                emitThRender: true,
+                allowManagedRedisplay: true,
+            });
+            return true;
+        } catch (error) {
+            console.debug(`${LOG_PREFIX} statusBarRenderGuard TavernHelper wake failed`, error);
+            return false;
+        } finally {
+            state.emittingInternalEvent = false;
+        }
     }
 
     const chatList = Array.isArray(scriptModule.chat) ? scriptModule.chat : [];

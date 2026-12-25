@@ -23,6 +23,11 @@ import {
     resolveSwipeGenerationSnapshot,
     stepSwipePreviewIndex,
 } from './generationSwipePreviewCore.js';
+import {
+    getExternalMesBlockNodes,
+    isLikelyExternalStatusBarNode,
+    safeRefreshMessageDisplay,
+} from './messageRefreshSafe.js';
 import { refreshModelPresetSlipForMessage } from './modelPresetSlip.js';
 import {
     cleanupFrontendBlocksInContainer,
@@ -373,16 +378,31 @@ function parkLiveNodesToBackground(session, mesEl) {
     proxy.appendChild(proxyBlock);
     sink.appendChild(proxy);
 
+    const chatArr = getChatArray();
+    const message = chatArr[session.mesId];
+    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
+    const liveExternalStatusNodes = getExternalMesBlockNodes(mesEl)
+        .filter(node => isLikelyExternalStatusBarNode(node, messageText));
+
+    const nodesToParkSet = new Set([
+        ...liveReasoningDetails,
+        ...liveExternalStatusNodes,
+        liveMesText,
+    ]);
+    const orderedNodesToPark = Array.from(mesBlock.children).filter(node => nodesToParkSet.has(node));
+    if (!orderedNodesToPark.includes(liveMesText)) {
+        orderedNodesToPark.push(liveMesText);
+    }
+
     const anchor = document.createComment('bbt-gsp-live-anchor');
-    const firstLiveNode = liveReasoningDetails[0] || liveMesText;
+    const firstLiveNode = orderedNodesToPark[0] || liveMesText;
     firstLiveNode.parentNode?.insertBefore(anchor, firstLiveNode);
 
     session.isApplyingDom = true;
     try {
-        for (const detailsEl of liveReasoningDetails) {
-            proxyBlock.appendChild(detailsEl);
+        for (const node of orderedNodesToPark) {
+            proxyBlock.appendChild(node);
         }
-        proxyBlock.appendChild(liveMesText);
     } finally {
         session.isApplyingDom = false;
     }
@@ -525,7 +545,7 @@ function ensureStreamingProcessorShielded(processor = getActiveStreamingProcesso
         enumerable: false,
     });
 
-    const wrapMethod = (methodName, markRefreshOnCall = false) => {
+    const wrapSyncDomWriter = (methodName, markRefreshOnCall = false) => {
         if (typeof processor[methodName] !== 'function') {
             return;
         }
@@ -548,11 +568,35 @@ function ensureStreamingProcessorShielded(processor = getActiveStreamingProcesso
         };
     };
 
-    wrapMethod('writeMesText', false);
-    wrapMethod('onProgressStreaming', true);
-    wrapMethod('onReasoningStreaming', false);
-    wrapMethod('updateReasoningUI', false);
-    wrapMethod('onFinishStreaming', true);
+    // async 方法（onProgressStreaming / onReasoningStreaming / onFinishStreaming）绝不包在同步切换 mesid 的 try/finally 里，
+    // 否则遇到第一个 await 就会提前把 mesid 换回前台，引发异步写入错位与外部状态栏双份挂载；
+    // 仅标记需补刷，真实 DOM 隔离由同步 writeMesText / updateReasoningUI + mesBlockObserver 完成。
+    const wrapAsyncLifecycleMethod = (methodName, markRefreshOnCall = false) => {
+        if (typeof processor[methodName] !== 'function') {
+            return;
+        }
+        const original = processor[methodName];
+        processor[methodName] = function (...args) {
+            const state = getPreviewState();
+            const session = state.session;
+            if (
+                markRefreshOnCall
+                && session
+                && isSessionPeeking(session)
+                && session.liveParked
+                && Number(this?.messageId) === session.mesId
+            ) {
+                session.liveNeedsNativeRefresh = true;
+            }
+            return original.apply(this, args);
+        };
+    };
+
+    wrapSyncDomWriter('writeMesText', false);
+    wrapSyncDomWriter('updateReasoningUI', false);
+    wrapAsyncLifecycleMethod('onProgressStreaming', true);
+    wrapAsyncLifecycleMethod('onReasoningStreaming', false);
+    wrapAsyncLifecycleMethod('onFinishStreaming', true);
 }
 
 function attachSameOriginIframeSwipePassthrough(container) {
@@ -828,30 +872,13 @@ function refreshNativeLiveMessage(mesId, message) {
     if (!message || !Number.isInteger(mesId) || mesId < 0) {
         return;
     }
-    let updated = false;
-    try {
-        const ctx = getStContext();
-        runWithoutStreamingRegexDefer(() => {
-            if (typeof scriptModule.updateMessageBlock === 'function') {
-                scriptModule.updateMessageBlock(mesId, message);
-                updated = true;
-            } else if (typeof ctx?.updateMessageBlock === 'function') {
-                ctx.updateMessageBlock(mesId, message);
-                updated = true;
-            }
-        });
-        // updateMessageBlock 会重建 .mes_text 为原始 <pre><code> 且不派发任何渲染事件；
-        // 补发单次 MESSAGE_UPDATED 让酒馆助手原生重新渲染变量状态栏 iframe，既不爆代码也不插双份兜底框
-        if (updated) {
-            const eventSource = scriptModule.eventSource || ctx?.eventSource;
-            const eventTypes = scriptModule.event_types || ctx?.event_types;
-            if (eventSource && typeof eventSource.emit === 'function' && eventTypes?.MESSAGE_UPDATED) {
-                void Promise.resolve(eventSource.emit(eventTypes.MESSAGE_UPDATED, mesId)).catch(() => {});
-            }
-        }
-    } catch (error) {
+    void safeRefreshMessageDisplay(mesId, message, {
+        emitUpdated: true,
+        emitThRender: true,
+        allowManagedRedisplay: true,
+    }).catch((error) => {
         console.debug(`${LOG_PREFIX} generation swipe preview refresh live message failed`, error);
-    }
+    });
 }
 
 function cleanupDomForMessage(mesEl) {
@@ -1162,12 +1189,10 @@ async function commitCurrentPreviewSwipeAfterGeneration() {
 
     try {
         const ctx = getStContext();
-        runWithoutStreamingRegexDefer(() => {
-            if (typeof scriptModule.updateMessageBlock === 'function') {
-                scriptModule.updateMessageBlock(mesId, message);
-            } else if (typeof ctx?.updateMessageBlock === 'function') {
-                ctx.updateMessageBlock(mesId, message);
-            }
+        await safeRefreshMessageDisplay(mesId, message, {
+            emitUpdated: false,
+            emitThRender: true,
+            allowManagedRedisplay: true,
         });
 
         const mesEl = getMessageElementById(mesId);

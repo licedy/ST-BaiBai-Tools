@@ -7,6 +7,7 @@ import {
     STATUS_BAR_RENDER_GUARD_SHELL_CLASS,
     STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS,
 } from './constants.js';
+import { safeRefreshMessageDisplay } from './messageRefreshSafe.js';
 import { ensureMobileMessageEditCaretVisible } from './mobileKeyboard.js';
 import {
     applyEditedTextToMessageObject,
@@ -540,24 +541,12 @@ async function openParagraphEditorForEvent(event, pointerOverride = null) {
         // 同步更新 mes 与当前激活 swipe，杜绝刷新后回退成旧文本
         applyEditedTextToMessageObject(message, finalText);
 
-        if (typeof scriptModule.updateMessageBlock === 'function') {
-            scriptModule.updateMessageBlock(mesId, message);
-        } else {
-            const ctx = globalThis.SillyTavern?.getContext?.();
-            ctx?.updateMessageBlock?.(mesId, message);
-        }
-
-        // 通知宿主与扩展（酒馆助手、状态栏等）楼层已编辑更新
-        const eventSource = scriptModule.eventSource;
-        const eventTypes = scriptModule.event_types;
-        if (eventSource && typeof eventSource.emit === 'function' && eventTypes) {
-            if (eventTypes.MESSAGE_EDITED) {
-                void eventSource.emit(eventTypes.MESSAGE_EDITED, mesId);
-            }
-            if (eventTypes.MESSAGE_UPDATED) {
-                void eventSource.emit(eventTypes.MESSAGE_UPDATED, mesId);
-            }
-        }
+        await safeRefreshMessageDisplay(mesId, message, {
+            emitUpdated: true,
+            emitThRender: true,
+            emitEdited: true,
+            allowManagedRedisplay: true,
+        });
 
         // 若底部另有楼层正在流式，先保持内存与 DOM 生效并在流式结束后自动补存盘；否则立刻存盘
         if (isAnyGenerationActive()) {
