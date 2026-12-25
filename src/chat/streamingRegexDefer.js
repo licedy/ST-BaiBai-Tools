@@ -181,9 +181,8 @@ function applyStreamingRegexDefer() {
     });
 
     // 抢在其它监听器(酒馆助手重建 iframe、生成结束定位等)之前补渲,让它们拿到完整渲染后的楼层。
-    for (const event of [event_types.GENERATION_ENDED, event_types.CHARACTER_MESSAGE_RENDERED]) {
-        registerFirst(event, flushStreamingRegexDeferredRender);
-    }
+    registerFirst(event_types.CHARACTER_MESSAGE_RENDERED, () => flushStreamingRegexDeferredRender({ emitUpdated: false }));
+    registerFirst(event_types.GENERATION_ENDED, () => flushStreamingRegexDeferredRender({ emitUpdated: true }));
 
     if (event_types.CHAT_CHANGED) {
         eventSource.on(event_types.CHAT_CHANGED, () => {
@@ -232,7 +231,7 @@ function beforeStreamingRegexScript(script, text, context) {
     return text;
 }
 
-function flushStreamingRegexDeferredRender() {
+function flushStreamingRegexDeferredRender({ emitUpdated = false } = {}) {
     const state = getStreamingRegexDeferState();
     const pending = state.pending;
     if (!pending) {
@@ -255,6 +254,9 @@ function flushStreamingRegexDeferredRender() {
 
     try {
         updateMessageBlock(messageId, message);
+        if (emitUpdated && typeof eventSource?.emit === 'function' && event_types?.MESSAGE_UPDATED) {
+            void Promise.resolve(eventSource.emit(event_types.MESSAGE_UPDATED, messageId)).catch(() => {});
+        }
     } catch (error) {
         console.debug(`${LOG_PREFIX} streaming regex deferred render failed`, error);
     }

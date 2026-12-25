@@ -3,12 +3,13 @@ import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { PRESET_DRAG_ACTIVE_CLASS, PRESET_DRAG_INDICATOR_CLASS, PRESET_DRAG_INTERACTIVE_SELECTOR, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_VUE_DRAGGING_BODY_CLASS, PRESET_VUE_DRAG_PLACEMENT_LISTENER_KEY, PRESET_VUE_DRAG_READY_FEEDBACK_CLASS, PRESET_VUE_DYNAMIC_DRAG_DELAY_HANDLER_KEY, PRESET_VUE_EMPTY_INSERT_THRESHOLD_PX, PRESET_VUE_GROUP_DROP_SURFACE_SELECTOR, PRESET_VUE_GROUP_DROP_TARGET_CLASS, PRESET_VUE_GROUP_HEADER_CUSTOM_DRAG_LISTENER_KEY, PRESET_VUE_GROUP_HEADER_DRAG_SUPPRESS_MS, PRESET_VUE_GROUP_HEADER_TOGGLE_DISTANCE_PX, PRESET_VUE_POINTER_START_THRESHOLD_PX, PRESET_VUE_TOP_LEVEL_DRAGGABLE_CLASS, PRESET_VUE_TOUCH_DRAG_DELAY_MS, PRESET_VUE_TOUCH_SCROLL_GUARD_KEY, PRESET_VUE_TOUCH_START_THRESHOLD_PX, refreshPromptManagerTokensDebounced } from './constants.js';
 import { autoScrollPromptManagerDragContainer, clearPromptManagerCustomDragPending, disablePromptManagerStockSortable, getPresetDragPoint, getPromptManagerDragScrollContainer } from './dragCustom.js';
 import { closePresetPromptActionMenus } from './listActions.js';
+import { movePromptBatchToGroupIndex, movePromptBatchToTopLevelIndex } from './multiSelectCore.js';
 import { getPresetVuePromptGroupAssignmentsFromModel, schedulePresetVuePromptOrderSaveAfterDrop } from './pendingChanges.js';
 import { isPresetVuePromptSearchFiltering } from './search.js';
 import { extensionState, settings } from './state.js';
 import { areStringArraysEqual } from './util.js';
 import { cancelPresetVuePromptBodyHeightAnimations, getPresetVuePromptListManagerState, getPromptManagerListElement, isPresetVuePromptDragLockSettingEnabled, isPresetVuePromptDragLocked, isPresetVuePromptGroupBodyMounted, isPresetVuePromptListDragging } from './vueList.js';
-import { getPresetVuePromptFlatIds, sanitizePresetVuePromptListModel, togglePresetVuePromptGroupCollapsed } from './vueModel.js';
+import { getPresetVuePromptFlatIds, getPresetVuePromptMultiSelectedIds, isPresetVuePromptMultiSelectActive, isPresetVuePromptMultiSelected, sanitizePresetVuePromptListModel, setPresetVuePromptMultiDraggingIds, togglePresetVuePromptGroupCollapsed } from './vueModel.js';
 import { renderPresetVuePromptRow } from './vueRender.js';
 
 function isPresetVuePromptTopLevelDragMoveAllowed(event, originalEvent) {
@@ -26,7 +27,7 @@ function isPresetVuePromptTopLevelDragMoveAllowed(event, originalEvent) {
 
     const dragged = manager.draggedItem ?? event?.draggedContext?.element;
 
-    if (dragged?.type !== 'prompt' && dragged?.type !== 'group') {
+    if (dragged?.type !== 'prompt' && dragged?.type !== 'prompt-batch' && dragged?.type !== 'group') {
         clearPresetVuePromptManualDragPlacement(manager);
         return false;
     }
@@ -50,7 +51,7 @@ function isPresetVuePromptGroupDragMoveAllowed(event, originalEvent) {
 
     const dragged = manager.draggedItem ?? event?.draggedContext?.element;
 
-    if (dragged?.type !== 'prompt') {
+    if (dragged?.type !== 'prompt' && dragged?.type !== 'prompt-batch') {
         clearPresetVuePromptManualDragPlacement(manager);
         return false;
     }
@@ -239,12 +240,36 @@ function beginPresetVuePromptManualDragWithItem(model, draggedItem, event) {
         return false;
     }
 
+    let resolvedDraggedItem = draggedItem;
+
+    if (
+        draggedItem.type === 'prompt'
+        && isPresetVuePromptMultiSelectActive(model)
+        && isPresetVuePromptMultiSelected(model, draggedItem.id)
+    ) {
+        const selectedIds = getPresetVuePromptMultiSelectedIds(model);
+
+        if (selectedIds.length > 1) {
+            resolvedDraggedItem = {
+                type: 'prompt-batch',
+                id: draggedItem.id,
+                ids: selectedIds,
+            };
+        }
+    }
+
     manager.groupHeaderGesture = null;
     manager.currentTopLevelDropIndex = null;
     manager.currentDropTargetGroupId = null;
     manager.currentDropTargetElement = null;
-    manager.draggedItem = draggedItem;
-    manager.draggedPromptId = manager.draggedItem?.type === 'prompt' ? manager.draggedItem.id : null;
+    manager.draggedItem = resolvedDraggedItem;
+    manager.draggedPromptId = (resolvedDraggedItem?.type === 'prompt' || resolvedDraggedItem?.type === 'prompt-batch')
+        ? resolvedDraggedItem.id
+        : null;
+    setPresetVuePromptMultiDraggingIds(
+        model,
+        resolvedDraggedItem?.type === 'prompt-batch' ? resolvedDraggedItem.ids : [],
+    );
     manager.dragLayoutCache = createPresetVuePromptManualDragLayoutCache(model, manager.draggedItem);
     manager.dragScrollContainer = list instanceof HTMLElement
         ? getPromptManagerDragScrollContainer(list)
@@ -255,6 +280,7 @@ function beginPresetVuePromptManualDragWithItem(model, draggedItem, event) {
     notifyPresetVuePromptDragStarted();
     capturePresetVuePromptDragSnapshot(model);
     startPresetVuePromptManualDragPlacementListeners(manager);
+    updatePresetVuePromptMultiDragBadge(manager, resolvedDraggedItem, getPresetDragPoint(event));
     updatePresetVuePromptManualDragPlacementFromEvent(event);
     return true;
 }
@@ -364,6 +390,8 @@ function updatePresetVuePromptManualDragPlacement(model, point) {
         return false;
     }
 
+    updatePresetVuePromptMultiDragBadge(manager, draggedItem, point);
+
     const placement = getPresetVuePromptManualDragPlacementAtPoint(model, draggedItem, point);
 
     if (!placement) {
@@ -391,7 +419,7 @@ function getPresetVuePromptManualDragPlacementAtPoint(model, draggedItem, point)
         return null;
     }
 
-    if (draggedItem.type === 'prompt') {
+    if (draggedItem.type === 'prompt' || draggedItem.type === 'prompt-batch') {
         const groupPlacement = getPresetVuePromptManualGroupDropPlacementAtPoint(model, draggedItem, point, layout);
 
         if (groupPlacement) {
@@ -474,6 +502,7 @@ function getPresetVuePromptManualDragLayoutCache(model, draggedItem) {
         cache
         && cache.draggedItem?.type === draggedItem?.type
         && cache.draggedItem?.id === draggedItem?.id
+        && (cache.draggedItem?.ids?.length ?? 0) === (draggedItem?.ids?.length ?? 0)
         && getPresetVuePromptManualDragLayoutScrollSignature(cache) === cache.scrollSignature
     ) {
         return cache;
@@ -722,6 +751,10 @@ function isPresetVuePromptDraggedDomElement(element, draggedItem) {
             && element.dataset.presetGroupId === draggedItem.id;
     }
 
+    if (draggedItem.type === 'prompt-batch') {
+        return Array.isArray(draggedItem.ids) && draggedItem.ids.includes(element.dataset.pmIdentifier);
+    }
+
     return draggedItem.type === 'prompt' && element.dataset.pmIdentifier === draggedItem.id;
 }
 
@@ -800,6 +833,43 @@ function clearPresetVuePromptManualDragPlacement(manager = getPresetVuePromptLis
     clearPresetVuePromptManualDragIndicator(manager);
 }
 
+function ensurePresetVuePromptMultiDragBadge(manager = getPresetVuePromptListManagerState()) {
+    if (manager.multiDragBadgeElement instanceof HTMLElement && manager.multiDragBadgeElement.isConnected) {
+        return manager.multiDragBadgeElement;
+    }
+
+    const badge = document.createElement('div');
+    badge.className = 'bai-bai-preset-multi-drag-badge';
+    document.body.append(badge);
+    manager.multiDragBadgeElement = badge;
+    return badge;
+}
+
+function updatePresetVuePromptMultiDragBadge(manager, draggedItem, point) {
+    if (draggedItem?.type !== 'prompt-batch' || !Array.isArray(draggedItem.ids) || draggedItem.ids.length <= 1 || !point) {
+        clearPresetVuePromptMultiDragBadge(manager);
+        return;
+    }
+
+    const badge = ensurePresetVuePromptMultiDragBadge(manager);
+    const label = t`正在移动 ${draggedItem.ids.length} 条`;
+
+    if (badge.textContent !== label) {
+        badge.textContent = label;
+    }
+
+    const maxX = Math.max(8, (window.innerWidth || 0) - 140);
+    const maxY = Math.max(8, (window.innerHeight || 0) - 36);
+    const left = Math.min(Math.max(8, Math.round(point.clientX + 14)), maxX);
+    const top = Math.min(Math.max(8, Math.round(point.clientY - 14)), maxY);
+    badge.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+}
+
+function clearPresetVuePromptMultiDragBadge(manager = getPresetVuePromptListManagerState()) {
+    manager.multiDragBadgeElement?.remove?.();
+    manager.multiDragBadgeElement = null;
+}
+
 function clearPresetVuePromptManualDragState(manager = getPresetVuePromptListManagerState()) {
     stopPresetVuePromptManualDragPlacementListeners();
 
@@ -814,6 +884,7 @@ function clearPresetVuePromptManualDragState(manager = getPresetVuePromptListMan
     }
 
     clearPresetVuePromptManualDragPlacement(manager);
+    clearPresetVuePromptMultiDragBadge(manager);
     manager.draggedItem = null;
     manager.dragLayoutCache = null;
     manager.dragScrollContainer = null;
@@ -829,6 +900,16 @@ function applyPresetVuePromptManualDrop(model, placement) {
 
     if (draggedItem.type === 'group') {
         return movePresetVuePromptGroupToTopLevelIndex(model, draggedItem.id, placement.index);
+    }
+
+    if (draggedItem.type === 'prompt-batch') {
+        if (placement.targetType === 'group') {
+            return movePromptBatchToGroupIndex(model, draggedItem.ids, placement.groupId, placement.index);
+        }
+
+        return movePromptBatchToTopLevelIndex(model, draggedItem.ids, placement.index, {
+            minIndex: getPresetVuePromptTopLevelContentStartIndex(model),
+        });
     }
 
     if (draggedItem.type !== 'prompt') {
@@ -1336,7 +1417,7 @@ function shouldSuppressPresetVuePromptGroupHeaderToggle(manager) {
 
 function isPresetVuePromptGroupHeaderInteractiveEvent(event) {
     const target = event.target instanceof Element ? event.target : null;
-    return Boolean(target?.closest('.bai-bai-preset-group-actions, .bai-bai-preset-group-toggle'));
+    return Boolean(target?.closest('.bai-bai-preset-group-actions, .bai-bai-preset-group-toggle, .bai-bai-preset-group-multi-checkbox'));
 }
 
 function getPresetVuePointerEventPoint(event) {
@@ -1812,6 +1893,7 @@ function setPresetVuePromptDragging(model, dragging) {
     setPresetVuePromptDragScrollGuardEnabled(model.dragging);
 
     if (!model.dragging) {
+        setPresetVuePromptMultiDraggingIds(model, []);
         clearPresetVuePromptDragReadyFeedback();
         clearPresetVuePromptManualDragState();
         clearPresetVuePromptDropTarget();

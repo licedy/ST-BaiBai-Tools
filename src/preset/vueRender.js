@@ -15,7 +15,7 @@ import { isPresetUpgradeMigrateEnabled, openPresetUpgradeMigrateModal } from './
 import { isPresetGroupingEnabled } from './util.js';
 import { applyPresetVueDragGestureOptions, beginPresetVuePromptGroupHeaderGesture, beginPresetVuePromptManualDrag, canPutPresetVuePromptIntoGroupList, canPutPresetVuePromptIntoTopLevelList, cancelPresetVuePromptGroupHeaderGesture, consumePresetVuePromptDragChange, finishPresetVuePromptGroupHeaderGesture, finishPresetVuePromptManualDrag, getPresetVuePromptDragHandleSelector, handlePresetVuePromptGroupHeaderClickFallback, isPresetVuePromptDragStartFiltered, isPresetVuePromptGroupDragMoveAllowed, isPresetVuePromptTopLevelDragMoveAllowed, movePresetVuePromptGroupHeaderGesture, renderPresetVuePromptGroupBody, setPresetVuePromptDragging } from './vueDrag.js';
 import { getPresetVuePromptListManagerState, isPresetVuePromptDragLockSettingEnabled, isPresetVuePromptDragLocked, togglePresetVuePromptDragLocked } from './vueList.js';
-import { cancelPresetVuePromptGroupRangeSelection, deletePresetVuePromptGroup, getPresetVuePromptRangeClasses, handlePresetVuePromptRangeSelectionClick, renamePresetVuePromptGroup, startPresetVuePromptGroupRangeSelection, togglePresetVuePromptGroupCollapsed, togglePresetVuePromptGroupEnabled, updatePresetVuePromptRangeSelectionHover } from './vueModel.js';
+import { batchAddSelectedPresetVuePromptsToGlobalLibrary, batchDeleteSelectedPresetVuePrompts, batchGroupSelectedPresetVuePrompts, batchSetPresetVuePromptsEnabled, cancelPresetVuePromptGroupRangeSelection, clearPresetVuePromptMultiSelection, deletePresetVuePromptGroup, exitPresetVuePromptMultiSelectMode, getPresetVuePromptGroupMultiSelectState, getPresetVuePromptMultiSelectedIds, getPresetVuePromptRangeClasses, handlePresetVuePromptRangeSelectionClick, invertVisiblePresetVuePrompts, isPresetVuePromptMultiDraggingMember, isPresetVuePromptMultiSelectActive, isPresetVuePromptMultiSelected, renamePresetVuePromptGroup, selectAllVisiblePresetVuePrompts, startPresetVuePromptGroupRangeSelection, togglePresetVuePromptGroupCollapsed, togglePresetVuePromptGroupEnabled, togglePresetVuePromptGroupMultiSelect, togglePresetVuePromptMultiSelectItem, togglePresetVuePromptMultiSelectMode, updatePresetVuePromptRangeSelectionHover } from './vueModel.js';
 
 function buildPresetVuePromptListItems() {
     const promptOrder = promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter) ?? [];
@@ -139,6 +139,7 @@ function createPresetVuePromptListRootComponent(vue, vueDraggableNext, model) {
 function renderPresetVuePromptListHeader(h, model) {
     const prefix = promptManager?.configuration?.prefix ?? '';
     const selecting = Boolean(model?.rangeSelection?.active);
+    const multiSelecting = isPresetVuePromptMultiSelectActive(model);
     // 锁按钮只反映用户自己的设置;搜索筛选时的临时暂停拖拽不算锁定。
     const dragLocked = isPresetVuePromptDragLockSettingEnabled();
     const searchOpen = isPresetVuePromptSearchOpen(model);
@@ -147,6 +148,7 @@ function renderPresetVuePromptListHeader(h, model) {
         class: [
             `${prefix}prompt_manager_list_head`,
             searchOpen ? 'bai-bai-preset-list-head-searching' : '',
+            multiSelecting ? 'bai-bai-preset-list-head-multiselect' : '',
         ],
         key: 'header',
     }, [
@@ -167,6 +169,22 @@ function renderPresetVuePromptListHeader(h, model) {
                     },
                 })
                 : null,
+            h('span', {
+                class: [
+                    'menu_button',
+                    'fa-solid',
+                    multiSelecting ? 'fa-square-check' : 'fa-list-check',
+                    'bai-bai-preset-multi-select-toggle',
+                    multiSelecting ? 'bai-bai-preset-multi-select-toggle-active' : '',
+                ],
+                title: multiSelecting ? t`退出批量多选模式` : t`进入批量多选模式（批量开关/分组/删除/一起拖动）`,
+                'aria-pressed': multiSelecting ? 'true' : 'false',
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    togglePresetVuePromptMultiSelectMode(model);
+                },
+            }),
             selecting
                 ? h('span', {
                     class: 'menu_button fa-solid fa-xmark',
@@ -204,6 +222,128 @@ function renderPresetVuePromptListHeader(h, model) {
             }),
         ]),
         ...(searchOpen ? renderPresetVuePromptSearchBar(h, model) : []),
+        ...(multiSelecting ? [renderPresetVuePromptMultiSelectBar(h, model)] : []),
+    ]);
+}
+
+function renderPresetVuePromptMultiSelectBar(h, model) {
+    const selectedIds = getPresetVuePromptMultiSelectedIds(model);
+    const count = selectedIds.length;
+    const hasSelection = count > 0;
+
+    return h('div', {
+        class: 'bai-bai-preset-multi-select-bar',
+        key: 'multi-select-bar',
+        onClick: event => event.stopPropagation(),
+    }, [
+        h('div', { class: 'bai-bai-preset-multi-select-row' }, [
+            h('span', { class: 'bai-bai-preset-multi-select-summary' }, [
+                h('strong', null, t`已选 ${count} 条`),
+                !isPresetVuePromptDragLocked() && hasSelection
+                    ? h('small', { class: 'bai-bai-preset-multi-select-drag-tip' }, t` · 拖动任意选中行可一起移动`)
+                    : null,
+            ]),
+            h('span', { class: 'bai-bai-preset-multi-select-quick' }, [
+                h('button', {
+                    type: 'button',
+                    class: 'menu_button bai-bai-preset-multi-quick-btn',
+                    title: t`全选当前可见条目`,
+                    onClick: event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        selectAllVisiblePresetVuePrompts(model);
+                    },
+                }, t`全选`),
+                h('button', {
+                    type: 'button',
+                    class: 'menu_button bai-bai-preset-multi-quick-btn',
+                    title: t`反选当前可见条目`,
+                    onClick: event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        invertVisiblePresetVuePrompts(model);
+                    },
+                }, t`反选`),
+                h('button', {
+                    type: 'button',
+                    class: 'menu_button bai-bai-preset-multi-quick-btn',
+                    disabled: !hasSelection,
+                    title: t`清空已选`,
+                    onClick: event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        clearPresetVuePromptMultiSelection(model);
+                    },
+                }, t`清空`),
+            ]),
+        ]),
+        h('div', { class: 'bai-bai-preset-multi-select-actions' }, [
+            h('button', {
+                type: 'button',
+                class: 'menu_button bai-bai-preset-multi-action-btn',
+                disabled: !hasSelection,
+                title: t`批量开启所选条目`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    batchSetPresetVuePromptsEnabled(model, true);
+                },
+            }, [h('i', { class: 'fa-solid fa-toggle-on' }), h('span', null, t`开启`)]),
+            h('button', {
+                type: 'button',
+                class: 'menu_button bai-bai-preset-multi-action-btn',
+                disabled: !hasSelection,
+                title: t`批量关闭所选条目`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    batchSetPresetVuePromptsEnabled(model, false);
+                },
+            }, [h('i', { class: 'fa-solid fa-toggle-off' }), h('span', null, t`关闭`)]),
+            h('button', {
+                type: 'button',
+                class: 'menu_button bai-bai-preset-multi-action-btn',
+                disabled: !hasSelection,
+                title: t`新建分组、移入已有分组或移出分组`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void batchGroupSelectedPresetVuePrompts(model);
+                },
+            }, [h('i', { class: 'fa-solid fa-folder-tree' }), h('span', null, t`分组`)]),
+            h('button', {
+                type: 'button',
+                class: 'menu_button bai-bai-preset-multi-action-btn',
+                disabled: !hasSelection,
+                title: t`批量加入全局库`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void batchAddSelectedPresetVuePromptsToGlobalLibrary(model);
+                },
+            }, [h('i', { class: 'fa-solid fa-bookmark' }), h('span', null, t`全局库`)]),
+            h('button', {
+                type: 'button',
+                class: 'menu_button caution bai-bai-preset-multi-action-btn',
+                disabled: !hasSelection,
+                title: t`批量仅移除或彻底删除所选条目`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void batchDeleteSelectedPresetVuePrompts(model);
+                },
+            }, [h('i', { class: 'fa-solid fa-trash-can' }), h('span', null, t`删除`)]),
+            h('button', {
+                type: 'button',
+                class: 'menu_button bai-bai-preset-multi-action-btn bai-bai-preset-multi-exit-btn',
+                title: t`退出多选模式`,
+                onClick: event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    exitPresetVuePromptMultiSelectMode(model);
+                },
+            }, [h('i', { class: 'fa-solid fa-xmark' }), h('span', null, t`退出`)]),
+        ]),
     ]);
 }
 
@@ -393,6 +533,30 @@ function renderPresetVuePromptGroup(h, vueDraggableNext, item) {
             onClick: event => handlePresetVuePromptGroupHeaderClickFallback(event, item.groupId),
         }, [
             h('span', { class: 'bai-bai-preset-group-title', title: item.name }, [
+                isPresetVuePromptMultiSelectActive(model)
+                    ? (() => {
+                        const groupMultiState = getPresetVuePromptGroupMultiSelectState(model, item);
+                        const iconClass = groupMultiState === 'all'
+                            ? 'fa-solid fa-square-check'
+                            : groupMultiState === 'partial'
+                                ? 'fa-solid fa-square-minus'
+                                : 'fa-regular fa-square';
+                        return h('span', {
+                            class: [
+                                'bai-bai-preset-group-multi-checkbox',
+                                iconClass,
+                                groupMultiState !== 'none' ? 'bai-bai-preset-multi-checkbox-checked' : '',
+                            ],
+                            title: groupMultiState === 'all' ? t`取消全选此分组` : t`全选此分组内条目`,
+                            onPointerdown: event => event.stopPropagation(),
+                            onClick: event => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                togglePresetVuePromptGroupMultiSelect(model, item.groupId);
+                            },
+                        });
+                    })()
+                    : null,
                 h('span', {
                     class: [
                         'menu_button',
@@ -463,6 +627,32 @@ function formatPresetVuePromptGroupCount(item) {
     return `(${enabled}/${total})`;
 }
 
+function handlePresetVuePromptRowClick(manager, item, event) {
+    const model = manager?.state;
+    if (model?.rangeSelection?.active) {
+        handlePresetVuePromptRangeSelectionClick(model, item, event);
+        return;
+    }
+
+    if (!isPresetVuePromptMultiSelectActive(model) || item?.type !== 'prompt') {
+        return;
+    }
+
+    // 刚结束批量拖拽时忽略释放瞬间触发的 click，避免误取消勾选当前拖拽项
+    if (Date.now() - Number(manager.lastDragEndedAt || 0) < 350) {
+        return;
+    }
+
+    const target = event?.target instanceof Element ? event.target : null;
+    if (target?.closest('.prompt_manager_prompt_controls, .bai-bai-preset-prompt-actions, .menu_button, .drag-handle, button, input, select, textarea')) {
+        return;
+    }
+
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    togglePresetVuePromptMultiSelectItem(model, item.id, { shiftKey: Boolean(event?.shiftKey) });
+}
+
 function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = false, favoriteMirror = false } = {}) {
     const prefix = promptManager?.configuration?.prefix ?? '';
     const prompt = item.prompt;
@@ -470,6 +660,9 @@ function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = fals
     const markerClass = prompt.marker ? `${prefix}prompt_manager_marker` : '';
     const importantClass = getPromptImportantClass(prompt, prefix);
     const manager = getPresetVuePromptListManagerState();
+    const multiSelecting = !favoriteMirror && isPresetVuePromptMultiSelectActive(manager.state);
+    const multiSelected = multiSelecting && isPresetVuePromptMultiSelected(manager.state, prompt.identifier);
+    const multiDraggingMember = multiSelecting && isPresetVuePromptMultiDraggingMember(manager.state, prompt.identifier);
     const rangeClasses = favoriteMirror ? [] : getPresetVuePromptRangeClasses(manager.state, item);
     const searchView = favoriteMirror ? null : getPresetVuePromptSearchView(manager.state);
     const searchRow = searchView?.rows.get(prompt.identifier) ?? null;
@@ -484,6 +677,9 @@ function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = fals
             markerClass,
             importantClass,
             ...rangeClasses,
+            multiSelecting ? 'bai-bai-preset-multi-selectable' : '',
+            multiSelected ? 'bai-bai-preset-multi-selected' : '',
+            multiDraggingMember ? 'bai-bai-preset-multi-dragging-member' : '',
             searchView && !searchRow?.visible ? 'bai-bai-preset-search-miss' : '',
         ],
         'data-pm-identifier': prompt.identifier,
@@ -491,7 +687,7 @@ function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = fals
         'data-preset-favorite-mirror': favoriteMirror ? 'true' : undefined,
         key: favoriteMirror ? `favorite:${prompt.identifier}` : prompt.identifier,
         onClickCapture: favoriteMirror ? undefined : event => handlePresetVuePromptRangeSelectionClick(manager.state, item, event),
-        onClick: favoriteMirror ? undefined : event => handlePresetVuePromptRangeSelectionClick(manager.state, item, event),
+        onClick: favoriteMirror ? undefined : event => handlePresetVuePromptRowClick(manager, item, event),
         onMouseenter: favoriteMirror ? undefined : () => updatePresetVuePromptRangeSelectionHover(manager.state, item),
     }, [
         favoriteMirror
@@ -501,8 +697,18 @@ function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = fals
             }, '\u2630')
             : h('span', { class: 'drag-handle ui-sortable-handle' }, '\u2630'),
         renderPresetVuePromptNameCell(h, prompt, prefix, {
-            allowInspect: !favoriteMirror,
+            allowInspect: !favoriteMirror && !multiSelecting,
             searchView: searchRow?.nameHit ? searchView : null,
+            multiSelect: multiSelecting
+                ? {
+                    selected: multiSelected,
+                    onToggle: event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        togglePresetVuePromptMultiSelectItem(manager.state, prompt.identifier, { shiftKey: Boolean(event.shiftKey) });
+                    },
+                }
+                : null,
         }),
         h('span', null, [
             h('span', { class: 'prompt_manager_prompt_controls' }, renderPresetVuePromptControls(h, prompt, item, { favoriteMirror })),
@@ -521,7 +727,7 @@ function renderPresetVuePromptRow(h, item, { topLevel = false, groupChild = fals
     ]);
 }
 
-function renderPresetVuePromptNameCell(h, prompt, prefix, { allowInspect = true, searchView = null } = {}) {
+function renderPresetVuePromptNameCell(h, prompt, prefix, { allowInspect = true, searchView = null, multiSelect = null } = {}) {
     const promptName = prompt.name ?? '';
     const nameContent = searchView ? renderPresetVuePromptSearchHighlight(h, promptName, searchView) : promptName;
     const isMarkerPrompt = prompt.marker && prompt.injection_position !== INJECTION_POSITION.ABSOLUTE;
@@ -537,6 +743,20 @@ function renderPresetVuePromptNameCell(h, prompt, prefix, { allowInspect = true,
     };
     const role = promptRoles[iconLookup];
     const children = [];
+
+    if (multiSelect) {
+        children.push(
+            h('span', {
+                class: [
+                    'bai-bai-preset-multi-checkbox',
+                    multiSelect.selected ? 'fa-solid fa-square-check bai-bai-preset-multi-checkbox-checked' : 'fa-regular fa-square',
+                ],
+                title: multiSelect.selected ? t`取消勾选（按住 Shift 点击可连选）` : t`勾选此条目（按住 Shift 点击可连选）`,
+                onClick: multiSelect.onToggle,
+            }),
+            ' ',
+        );
+    }
 
     if (isMarkerPrompt) children.push(renderPresetVueIcon(h, 'fa-fw fa-solid fa-thumb-tack', 'Marker'), ' ');
     if (isSystemPrompt) children.push(renderPresetVueIcon(h, 'fa-fw fa-solid fa-square-poll-horizontal', 'Global Prompt'), ' ');

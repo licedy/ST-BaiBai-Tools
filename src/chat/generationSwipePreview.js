@@ -828,20 +828,30 @@ function refreshNativeLiveMessage(mesId, message) {
     if (!message || !Number.isInteger(mesId) || mesId < 0) {
         return;
     }
+    let updated = false;
     try {
         const ctx = getStContext();
         runWithoutStreamingRegexDefer(() => {
             if (typeof scriptModule.updateMessageBlock === 'function') {
                 scriptModule.updateMessageBlock(mesId, message);
+                updated = true;
             } else if (typeof ctx?.updateMessageBlock === 'function') {
                 ctx.updateMessageBlock(mesId, message);
+                updated = true;
             }
         });
+        // updateMessageBlock 会重建 .mes_text 为原始 <pre><code> 且不派发任何渲染事件；
+        // 补发单次 MESSAGE_UPDATED 让酒馆助手原生重新渲染变量状态栏 iframe，既不爆代码也不插双份兜底框
+        if (updated) {
+            const eventSource = scriptModule.eventSource || ctx?.eventSource;
+            const eventTypes = scriptModule.event_types || ctx?.event_types;
+            if (eventSource && typeof eventSource.emit === 'function' && eventTypes?.MESSAGE_UPDATED) {
+                void Promise.resolve(eventSource.emit(eventTypes.MESSAGE_UPDATED, mesId)).catch(() => {});
+            }
+        }
     } catch (error) {
         console.debug(`${LOG_PREFIX} generation swipe preview refresh live message failed`, error);
     }
-    // 不再 120ms 抢跑强插内置兜底 iframe，交由宿主/酒馆助手原生渲染；
-    // 若用户显式开启了「状态栏自动补救」，将由 statusBarRenderGuard 等待缓冲期后按需补救。
 }
 
 function cleanupDomForMessage(mesEl) {

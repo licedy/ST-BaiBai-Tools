@@ -2092,6 +2092,112 @@ async function addPresetPromptToGlobalLibrary(promptId) {
     }
 }
 
+async function addPresetPromptsBatchToGlobalLibrary(promptIds) {
+    const uniqueIds = Array.from(new Set((Array.isArray(promptIds) ? promptIds : []).filter(Boolean)));
+    if (uniqueIds.length === 0) {
+        toastr.warning(t`请先勾选要添加到全局库的条目。`);
+        return { addedCount: 0, skippedCount: 0 };
+    }
+
+    const promptOrder = promptManager?.activeCharacter
+        ? promptManager.getPromptOrderForCharacter?.(promptManager.activeCharacter)
+        : null;
+    const currentPresetName = getCurrentPresetNameForGlobalLibrary();
+    const prompts = Array.isArray(promptManager?.serviceSettings?.prompts)
+        ? promptManager.serviceSettings.prompts
+        : [];
+    const promptById = new Map(prompts.filter(p => p?.identifier).map(p => [String(p.identifier), p]));
+    const links = getCurrentPresetGlobalLibraryLinks();
+    const library = await loadPresetGlobalPromptLibrary({ showLoading: false });
+    const existingItemIds = new Set(library.items.map(item => item.id));
+    const existingNames = new Set(library.items.map(item => normalizePresetGlobalPromptLibraryName(item.name)));
+
+    const itemsToAdd = [];
+    const addedLinkPairs = [];
+    let skippedCount = 0;
+
+    for (const promptId of uniqueIds) {
+        const sourcePrompt = promptManager?.getPromptById?.(promptId);
+        if (!sourcePrompt) {
+            skippedCount += 1;
+            continue;
+        }
+
+        const linkedId = links[promptId]?.itemId;
+        const normalizedName = normalizePresetGlobalPromptLibraryName(sourcePrompt.name);
+        if ((linkedId && existingItemIds.has(linkedId)) || existingNames.has(normalizedName)) {
+            skippedCount += 1;
+            continue;
+        }
+
+        const orderIndex = Array.isArray(promptOrder)
+            ? promptOrder.findIndex(entry => entry?.identifier === promptId)
+            : -1;
+        const orderEntry = orderIndex >= 0
+            ? promptOrder[orderIndex]
+            : promptManager?.getPromptOrderEntry?.(promptManager.activeCharacter, promptId);
+        const defaultAnchor = Array.isArray(promptOrder) && orderIndex >= 0
+            ? buildDefaultAnchorFromRuntime(promptOrder, orderIndex)
+            : null;
+        const presetPlacements = {};
+
+        if (Array.isArray(promptOrder) && orderIndex >= 0 && currentPresetName) {
+            const placement = buildGlobalLibraryPlacementRecord(promptOrder, promptById, orderIndex, {
+                groupName: getPresetPromptGroupNameById(promptId),
+                presetName: currentPresetName,
+            });
+            if (placement?.familyKey) {
+                presetPlacements[placement.familyKey] = placement;
+            }
+        }
+
+        const item = {
+            id: uuidv4(),
+            name: normalizedName,
+            content: typeof sourcePrompt.content === 'string' ? sourcePrompt.content : String(sourcePrompt.content ?? ''),
+            role: normalizePresetGlobalLibraryRole(sourcePrompt.role),
+            enabled: orderEntry ? orderEntry.enabled !== false : true,
+            injection_position: normalizePresetGlobalLibraryInjectionPosition(sourcePrompt.injection_position),
+            injection_depth: normalizePresetGlobalLibraryNumber(sourcePrompt.injection_depth, 4),
+            injection_order: normalizePresetGlobalLibraryNumber(sourcePrompt.injection_order, 100),
+            injection_trigger: normalizePresetGlobalLibraryTriggers(sourcePrompt.injection_trigger),
+            forbid_overrides: Boolean(sourcePrompt.forbid_overrides),
+            defaultAnchor,
+            presetPlacements,
+            groupId: null,
+        };
+
+        itemsToAdd.push(item);
+        addedLinkPairs.push([promptId, item.id]);
+        existingItemIds.add(item.id);
+        existingNames.add(normalizedName);
+    }
+
+    if (itemsToAdd.length === 0) {
+        toastr.info(t`所选条目均已在全局库中，无需重复添加。`);
+        return { addedCount: 0, skippedCount };
+    }
+
+    try {
+        await updatePresetGlobalPromptLibrary(currentLibrary => {
+            currentLibrary.items.push(...itemsToAdd);
+            return currentLibrary;
+        });
+        const now = Date.now();
+        for (const [promptId, itemId] of addedLinkPairs) {
+            links[promptId] = { itemId, syncedAt: now };
+        }
+        saveCurrentPresetGlobalLibraryLinks(links);
+        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 条已存在）` : '';
+        toastr.success(`已批量添加 ${itemsToAdd.length} 条到全局库${skipNote}。`);
+        return { addedCount: itemsToAdd.length, skippedCount };
+    } catch (error) {
+        console.debug(`${LOG_PREFIX} Failed to batch add preset prompts to global library`, error);
+        toastr.error(t`批量添加到全局库失败。`);
+        return { addedCount: 0, skippedCount };
+    }
+}
+
 let recordPlacementsDebounceTimer = null;
 
 function scheduleRecordCurrentPresetGlobalLibraryPlacements(delayMs = 550) {
@@ -3321,6 +3427,7 @@ function isPresetPromptAssignedToExistingGroup(promptId) {
 
 export {
     addPresetPromptToGlobalLibrary,
+    addPresetPromptsBatchToGlobalLibrary,
     applyRecordedGlobalLibraryPlacementsToCurrentPreset,
     beginPresetGlobalLibraryDialogOpen,
     buildPresetVueGlobalLibraryDraggableProps,

@@ -370,6 +370,11 @@ function tryStitchSplitReasoning(run, context, messageId, message) {
 
         if (typeof context.updateMessageBlock === 'function') {
             context.updateMessageBlock(messageId, message);
+            const eventSource = script.eventSource || context.eventSource;
+            const eventTypes = script.event_types || context.event_types;
+            if (eventSource && typeof eventSource.emit === 'function' && eventTypes?.MESSAGE_UPDATED) {
+                void Promise.resolve(eventSource.emit(eventTypes.MESSAGE_UPDATED, messageId)).catch(() => {});
+            }
         }
         if (typeof script.saveChatConditional === 'function') {
             void script.saveChatConditional();

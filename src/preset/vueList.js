@@ -1,6 +1,7 @@
 import { t } from '@sillytavern/scripts/i18n';
 import { promptManager } from '@sillytavern/scripts/openai';
 import { getStringHash } from '@sillytavern/scripts/utils';
+import { installPresetPromptAppendSelectSyncHandlers, syncPresetPromptAppendSelect } from './appendSelectFilter.js';
 import { PRESET_DRAG_READY_CLASS, PRESET_DRAG_STYLE_ID, PRESET_GROUP_GENERATION_GATE_PATCH_KEY, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_VUE_COLLAPSE_ANIMATION_MS, PRESET_VUE_DRAGGING_BODY_CLASS, PRESET_VUE_FAVORITES_ENTRY_ID, PRESET_VUE_GLOBAL_LIBRARY_ENTRY_ID, PRESET_VUE_LIST_GAP_VARIABLE, PRESET_VUE_LIST_HOST_CLASS, PRESET_VUE_LIST_MANAGER_KEY, PRESET_VUE_LIST_RENDER_PATCH_KEY } from './constants.js';
 import { applyPresetDragOptimization, applyPresetDragOptimizationCss, cancelPromptManagerCustomDragPending, clearPromptManagerCustomDragList, finishPromptManagerCustomDrag, installPresetDragOptimizationHandlers, isPromptManagerReadyForCustomDrag, patchPromptManagerDraggable, preparePromptManagerCustomDragList, removePresetDragOptimizationHandlers, restorePromptManagerStockDraggable } from './dragCustom.js';
 import { getCurrentPresetPromptFavoritesState } from './favorites.js';
@@ -16,6 +17,7 @@ import { buildPresetVuePromptListItems, createPresetVuePromptListRootComponent }
 function applyPresetGrouping() {
     installPresetExportPendingChangesGuard();
     installPresetUpdatePendingChangesGuard();
+    installPresetPromptAppendSelectSyncHandlers();
     applyPresetGroupRenameCleanup();
 
     if (!isPresetGroupingEnabled()) {
@@ -646,6 +648,7 @@ function installPresetVuePromptListRenderPatch() {
             syncPromptManagerListElementReferenceForRender(this);
             const result = await originalRenderPromptManager.apply(this, args);
             syncPromptManagerListElementReferenceForRender(this);
+            syncPresetPromptAppendSelect();
             return result;
         };
         patchedRenderPromptManager.__baiBaiToolkitPresetVueListPatched = true;
@@ -915,6 +918,12 @@ function createPresetVuePromptListModel() {
             endId: null,
             hoverId: null,
         },
+        multiSelection: {
+            active: false,
+            selectedIds: {},
+            lastAnchorId: null,
+            draggingIds: {},
+        },
         search: {
             open: false,
             query: '',
@@ -922,6 +931,32 @@ function createPresetVuePromptListModel() {
             collapsedGroups: {},
         },
     };
+}
+
+function prunePresetVuePromptMultiSelectionState(model) {
+    const multi = model?.multiSelection;
+    if (!multi || typeof multi !== 'object') {
+        return;
+    }
+
+    const validIds = new Set(getCurrentPresetPromptOrderIds());
+    const nextSelected = {};
+    let changed = false;
+
+    for (const [id, selected] of Object.entries(multi.selectedIds ?? {})) {
+        if (selected && validIds.has(id)) {
+            nextSelected[id] = true;
+        } else {
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        multi.selectedIds = nextSelected;
+    }
+    if (multi.lastAnchorId && !validIds.has(multi.lastAnchorId)) {
+        multi.lastAnchorId = null;
+    }
 }
 
 function syncPresetVuePromptListManagerState() {
@@ -938,6 +973,7 @@ function syncPresetVuePromptListManagerState() {
     const { renderSignature, structureSignature } = getPresetVuePromptListSyncSignatures(manager);
     if (renderSignature && manager.lastSyncSignature === renderSignature) {
         syncPresetVueGlobalLibrarySelectionState(manager.state);
+        prunePresetVuePromptMultiSelectionState(manager.state);
         manager.lastStructureSignature = structureSignature;
 
         // 签名不含条目内容:搜索过滤中要让编辑过内容的条目按新内容重新匹配。
@@ -945,14 +981,17 @@ function syncPresetVuePromptListManagerState() {
             manager.state.search.revision += 1;
         }
 
+        syncPresetPromptAppendSelect();
         return true;
     }
 
     syncPresetVueGlobalLibraryModelState(manager.state);
     manager.state.items = buildPresetVuePromptListItems();
     syncPresetVuePromptGroupBodyMountState(manager.state);
+    prunePresetVuePromptMultiSelectionState(manager.state);
     manager.lastSyncSignature = renderSignature;
     manager.lastStructureSignature = structureSignature;
+    syncPresetPromptAppendSelect();
     return true;
 }
 

@@ -494,12 +494,14 @@ ${hostHandleColumnInflow ? '' : `
     align-self: center !important;
 }
 
-#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_list_head.bai-bai-preset-list-head-searching {
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_list_head.bai-bai-preset-list-head-searching,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_list_head.bai-bai-preset-list-head-multiselect {
     row-gap: 6px !important;
 }
 
 #completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-search-bar,
-#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-search-empty {
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-search-empty,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-bar {
     grid-column: 1 / -1;
     min-width: 0;
 }
@@ -558,7 +560,96 @@ ${hostHandleColumnInflow ? '' : `
     text-align: center;
 }
 
-#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-list-head-actions .bai-bai-preset-search-toggle-active {
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-list-head-actions .bai-bai-preset-search-toggle-active,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-list-head-actions .bai-bai-preset-multi-select-toggle-active {
+    color: var(--SmartThemeQuoteColor) !important;
+    opacity: 1 !important;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor) 38%, var(--SmartThemeBorderColor));
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 8%, var(--SmartThemeBlurTintColor));
+    box-sizing: border-box;
+    font-size: calc(var(--mainFontSize) * 0.85);
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-summary {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px;
+    min-width: 0;
+    color: var(--SmartThemeBodyColor);
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-drag-tip {
+    opacity: 0.72;
+    font-size: calc(var(--mainFontSize) * 0.76);
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-quick,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-select-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-quick-btn,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-action-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 2px 7px !important;
+    font-size: calc(var(--mainFontSize) * 0.8) !important;
+    line-height: 1.35 !important;
+    white-space: nowrap !important;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-quick-btn:disabled,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-action-btn:disabled {
+    opacity: 0.42 !important;
+    cursor: not-allowed !important;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-exit-btn {
+    margin-left: auto !important;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-checkbox,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-group-multi-checkbox {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    margin-right: 4px;
+    opacity: 0.7;
+    transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-checkbox:hover,
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-group-multi-checkbox:hover {
+    opacity: 1;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-multi-checkbox-checked {
     color: var(--SmartThemeQuoteColor) !important;
     opacity: 1 !important;
 }
@@ -1322,6 +1413,43 @@ body.${PRESET_VUE_DRAGGING_BODY_CLASS} #completion_prompt_manager ${PRESET_PROMP
 #completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} .bai-bai-preset-range-inside {
     outline: 2px solid var(--SmartThemeQuoteColor);
     outline-offset: -2px;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_prompt.bai-bai-preset-multi-selectable {
+    cursor: pointer;
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_prompt.bai-bai-preset-multi-selected {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 16%, transparent) !important;
+    box-shadow: inset 3px 0 0 var(--SmartThemeQuoteColor);
+}
+
+#completion_prompt_manager ${PRESET_PROMPT_MANAGER_LIST_SELECTOR} li.completion_prompt_manager_prompt.bai-bai-preset-multi-dragging-member {
+    opacity: 0.35 !important;
+}
+
+.bai-bai-preset-multi-drag-badge {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 50020;
+    pointer-events: none;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background-color: var(--SmartThemeQuoteColor, #4a78d1);
+    color: #fff;
+    font-size: calc(var(--mainFontSize, 14px) * 0.85);
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+    will-change: transform;
+}
+
+.bai-bai-preset-batch-group-hint {
+    margin: 0 0 8px;
+    font-size: calc(var(--mainFontSize) * 0.9);
+    opacity: 0.85;
 }
 
 .${PRESET_DRAG_SOURCE_CLASS} {

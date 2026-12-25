@@ -2,6 +2,17 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.10] - 2026-12-25
+### 预设条目批量多选（含一起拖动）& 未插入条目下拉列表严格过滤同步
+- **预设列表新增「批量多选模式」（`src/preset/multiSelectCore.js`、`src/preset/vueModel.js`、`src/preset/vueRender.js`、`src/preset/vueDrag.js`、`src/preset/dragCustom.js`、`src/preset/listActions.js`、`src/preset/globalLibrary.js`）**：
+  - 在预设列表头部右侧动作栏新增多选模式切换图标（`fa-list-check` / 激活态 `fa-square-check`），点击进入/退出多选模式（与原有框选建组模式互斥）。
+  - 多选模式下每条提示词行首显示复选框、每个分组头部显示整组勾选框（支持全选 / 半选 / 取消全选），支持点击整行勾选及桌面端 `Shift + 点击` 连续区间勾选；顶栏下方展示紧凑批量工具栏（`已选 N 条`、`全选` / `反选` / `清空`、**批量开启**、**批量关闭**、**批量分组（新建分组 / 移入已有分组 / 移出分组）**、**批量加入全局库**、**批量删除（仅从列表移除 / 彻底删除）** 与 **退出**）。
+  - **支持多选条目一起拖动**：在多选模式下拖动任意一条已勾选条目时，自动升级为批量拖拽（跟随鼠标显示 `正在移动 N 条` 浮动角标、其余被拖拽成员半透明提示），可将全部选中条目按原相对顺序整体拖放至顶层任意位置或任意已展开分组内部指定位置，落位后统一保存顺序与分组归属。
+- **底部未插入条目下拉列表（`#completion_prompt_manager_footer_append_prompt`）严格过滤与实时同步（`src/preset/appendSelectFilter.js`、`src/preset/vueList.js`、`src/preset/switchFast.js`、`src/preset/listActions.js`）**：
+  - 每次列表渲染、切换预设、插入/移除/删除条目以及打开下拉列表前，严格按当前有效 `promptOrder` 剔除所有已插入条目，仅保留真正未插入的条目（自动去重并排序，全部已插入时显示禁用占位项 `（当前无未插入条目）`），兼容原生 `<select>` 与 Select2 实时刷新，彻底解决已插入条目残留或列表不同步的问题。
+- **补充自动化单元测试（`scripts/test-preset-multi-select.mjs`）**：
+  - 覆盖视觉顺序排序、`Shift` 双向连选、批量拖拽至顶层/分组内部、批量新建/移入/移出分组及空组清理、未插入下拉严格过滤去重等全部核心逻辑。
+
 ## [1.6.9] - 2026-12-25
 ### 预设升级迁移新增「当前对照模式（两版当前保存状态直接对比）」
 - **新增显式对比模式切换（`src/preset/upgradeMigrateCore.js`、`src/preset/upgradeMigrate.js`）**：

@@ -134,11 +134,19 @@ export async function applyFloorText(
   }
 
   if (settleActiveEditor(floor, message.mes)) {
+    // 取消编辑会重建 .mes_text，但酒馆原生取消流程不会派发 MESSAGE_UPDATED，需先补发以唤醒酒馆助手重新渲染变量状态栏 iframe
+    await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
+    });
     await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
       console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
     });
   } else {
+    // 严格先重绘 DOM 再依次派发 MESSAGE_UPDATED（唤醒酒馆助手渲染前端代码块/变量状态栏）与 MESSAGE_EDITED（通知变量等数据监听）
     await refreshRenderedMessage(context, message, floor);
+    await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
+    });
     await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
       console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
     });

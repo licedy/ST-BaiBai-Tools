@@ -7,6 +7,7 @@ import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { renderTemplateAsync } from '@sillytavern/scripts/templates';
 import { getTokenizerModel } from '@sillytavern/scripts/tokenizers';
 import { escapeHtml, getStringHash } from '@sillytavern/scripts/utils';
+import { installPresetPromptAppendSelectSyncHandlers, syncPresetPromptAppendSelect } from './appendSelectFilter.js';
 import { FORCE_EDIT_PROMPTS, FORCE_TOGGLE_PROMPTS, OPENAI_PRESET_DELETE_SELECTOR, OPENAI_PRESET_SELECT_SELECTOR, PRESET_CHAT_LOADED_HANDLER_KEY, PRESET_CHAT_LOAD_RENDER_SUPPRESS_MS, PRESET_CONTEXT_INJECTION_PROMPT_IDS, PRESET_CONTEXT_TOKEN_REFRESH_DELAY_MS, PRESET_CONTEXT_TOKEN_REFRESH_KEY, PRESET_CONTEXT_TOKEN_REFRESH_MAX_ATTEMPTS, PRESET_CONTEXT_TOKEN_REFRESH_RETRY_MS, PRESET_CONTEXT_TOKEN_REFRESH_SELF_SUPPRESS_MS, PRESET_DELETE_HANDLER_KEY, PRESET_EFFECTIVE_TOKEN_HEADER_CLASS, PRESET_EFFECTIVE_TOKEN_HEADER_PENDING_TEXT, PRESET_EFFECTIVE_TOKEN_HEADER_TITLE, PRESET_LIST_ACTION_HANDLER_KEY, PRESET_MODEL_CHANGE_HANDLER_KEY, PRESET_PROMPT_MANAGER_LIST_SELECTOR, PRESET_SELECT_CHANGE_HANDLER_KEY, PRESET_SWITCH_BEFORE_HANDLER_KEY, PRESET_SWITCH_HANDLER_KEY, PROMPT_MANAGER_TOKEN_REFRESH_BUSY_DELAY_MS, PROMPT_MANAGER_TOKEN_REFRESH_FAST_DELAY_MS, refreshPromptManagerTokensAfterPresetSwitchDebounced } from './constants.js';
 import { patchPromptManagerDraggable, preparePromptManagerCustomDragList } from './dragCustom.js';
 import { isPresetGlobalLibraryDialogOpen } from './globalLibrary.js';
@@ -20,6 +21,7 @@ import { getPresetVuePromptListManagerState, getPromptManagerListElement, instal
 import { isPresetPromptDeleteOrDetachAllowed, renderNativePromptControlsHtml } from './vueRender.js';
 
 function applyPresetSwitchOptimization() {
+    installPresetPromptAppendSelectSyncHandlers();
     if (!settings.presetSwitchOptimizationEnabled) {
         removePresetSwitchOptimization();
         return;
@@ -688,6 +690,7 @@ async function renderPromptManagerListWithoutTokenStats() {
         promptManager.error = null;
         await promptManager.renderPromptManager();
         await renderPromptManagerListItemsFast({ skipVueSyncIfCurrentCycle: true });
+        syncPresetPromptAppendSelect();
         schedulePromptManagerDraggableInit();
 
         if (typeof scrollTop === 'number') {
@@ -792,6 +795,7 @@ async function renderPromptManagerListItemsFast({ skipVueSyncIfCurrentCycle = fa
     }
 
     promptManagerList.innerHTML = listItemHtml;
+    syncPresetPromptAppendSelect();
 }
 
 function renderPromptManagerListRow({
