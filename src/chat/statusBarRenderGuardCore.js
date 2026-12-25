@@ -111,9 +111,16 @@ function shouldAllowNativeRenderEmit({
     maxNativeRetries = 1,
     lastAttemptAt = 0,
     minRetryIntervalMs = 600,
+    blockAlreadyHasHostRender = false,
 } = {}) {
     const normalizedMesId = normalizeMessageId(mesId);
     if (normalizedMesId === null) {
+        return false;
+    }
+
+    // 该楼层（含 .mes_block 范围）若已存在任意宿主/第三方真实渲染产物，严禁重发 CHARACTER_MESSAGE_RENDERED，
+    // 防止监听该事件且未去重的前端状态栏脚本被再次唤醒画出双份内容
+    if (blockAlreadyHasHostRender) {
         return false;
     }
 

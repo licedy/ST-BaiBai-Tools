@@ -722,6 +722,8 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
         }
 
         if (isMessageEditing(mesEl)) {
+            restoreUnhiddenFallbackFramesInScope(state, mesEl);
+            restoreHiddenFloorShellsInScope(state, mesEl);
             continue;
         }
 
@@ -1258,7 +1260,47 @@ function findUnrenderedFrontendPres(mesText) {
     return result;
 }
 
+function hasAnyHostRenderedInElement(root) {
+    if (!(root instanceof HTMLElement)) {
+        return false;
+    }
+
+    if (root.querySelector('iframe:not(.bbt-sbrg-iframe), .TH-render, [id^="TH-message--"], canvas')) {
+        return true;
+    }
+
+    const svgs = root.querySelectorAll('svg');
+    for (const svg of svgs) {
+        if (!svg.closest(`.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}, .${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`) && isNonIconRenderedSvg(svg)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function findFallbackWrapperForPre(state, pre) {
+    const tracked = state.unhiddenFrameByPre.get(pre);
+    if (tracked instanceof HTMLElement && tracked.isConnected) {
+        return tracked;
+    }
+
+    const next = pre.nextElementSibling;
+    if (next instanceof HTMLElement && next.classList.contains(STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS)) {
+        return next;
+    }
+
+    return null;
+}
+
 function reconcileHostRenderedBlocks(state, mesText) {
+    const isHistPreview = mesText.dataset?.bbtGspHistText === 'true';
+
+    // 若用户已关闭未隐藏楼层自动补救，立刻清掉普通楼层中任何残留的内置兜底框
+    if (!isHistPreview && !isAutoRecoverEnabled()) {
+        restoreUnhiddenFallbackFramesInScope(state, mesText);
+    }
+
     const pres = mesText.querySelectorAll('pre');
     for (const pre of pres) {
         if (!(pre instanceof HTMLElement)) {
@@ -1269,12 +1311,34 @@ function reconcileHostRenderedBlocks(state, mesText) {
             continue;
         }
 
-        if (state.unhiddenFrameByPre.get(pre)) {
+        const fallbackWrapper = findFallbackWrapperForPre(state, pre);
+        if (fallbackWrapper) {
+            state.unhiddenFrameByPre.set(pre, fallbackWrapper);
             removeUnhiddenFallbackFrame(state, pre);
         }
 
         if (state.shellByPre.get(pre)) {
             removeHiddenFloorShell(state, pre);
+        }
+    }
+
+    // 兜底巡检所有 .bbt-sbrg-unhidden-frame，彻底清除未登记或 <pre> 已被宿主替换移除的孤儿兜底框
+    const wrappers = mesText.querySelectorAll(`.${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`);
+    if (wrappers.length > 0) {
+        const scopeHasHostRender = hasAnyHostRenderedInElement(mesText);
+        for (const wrapper of wrappers) {
+            const prev = wrapper.previousElementSibling;
+            const prevIsPre = prev instanceof HTMLElement && prev.tagName === 'PRE';
+            if (prevIsPre) {
+                if (hasHostRenderedSibling(prev)) {
+                    state.unhiddenFrameByPre.set(prev, wrapper);
+                    removeUnhiddenFallbackFrame(state, prev);
+                }
+            } else if (scopeHasHostRender) {
+                restoreHiddenHostCollapseButtons(wrapper);
+                cleanupIframesInside(state, wrapper);
+                wrapper.remove();
+            }
         }
     }
 }
@@ -1326,6 +1390,8 @@ function recoverUnhiddenFloorFrontendBlocks(state, mesEl, mesText, mesId, allowF
     const retryKey = getRetryRecordKey(mesId, unrenderedPres.length);
     const record = state.retryMap.get(retryKey) || { attempts: 0, lastAt: 0 };
     const now = Date.now();
+    const blockScope = mesEl.querySelector('.mes_block') || mesEl;
+    const blockAlreadyHasHostRender = hasAnyHostRenderedInElement(blockScope);
 
     if (shouldAllowNativeRenderEmit({
         mesId,
@@ -1337,6 +1403,7 @@ function recoverUnhiddenFloorFrontendBlocks(state, mesEl, mesText, mesId, allowF
         maxNativeRetries: STATUS_BAR_RENDER_GUARD_MAX_NATIVE_RETRIES,
         lastAttemptAt: record.lastAt,
         minRetryIntervalMs: 600,
+        blockAlreadyHasHostRender,
     })) {
         record.attempts += 1;
         record.lastAt = now;
@@ -2280,6 +2347,9 @@ function renderFrontendBlocksInContainer(container, { mesId = null, enableSwipeB
     const pres = findUnrenderedFrontendPres(container);
     let renderedCount = 0;
     for (const pre of pres) {
+        if (findFallbackWrapperForPre(state, pre)) {
+            continue;
+        }
         const rawHtml = extractPreCodeText(pre);
         const wrapper = document.createElement('div');
         wrapper.className = STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS;
@@ -2292,8 +2362,10 @@ function renderFrontendBlocksInContainer(container, { mesId = null, enableSwipeB
         });
         wrapper.append(iframe);
 
+        hideHostCollapseButtonsForPre(pre, wrapper);
         pre.classList.add(STATUS_BAR_RENDER_GUARD_PRE_HIDDEN_CLASS);
         pre.insertAdjacentElement('afterend', wrapper);
+        state.unhiddenFrameByPre.set(pre, wrapper);
         renderedCount += 1;
     }
     return renderedCount;

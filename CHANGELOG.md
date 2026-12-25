@@ -2,6 +2,19 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.8] - 2026-12-25
+### 状态栏双份渲染与编辑态冲突彻底修复
+- **修复「生成期间翻页」绕过自动补救开关 120ms 抢跑强插兜底框导致状态栏出现两次的 Bug（`src/chat/generationSwipePreview.js`）**：
+  - 移除 `refreshNativeLiveMessage` 中无视 `statusBarAutoRecoverEnabled` 开关、仅等 120ms 就向真实 `.mes_text` 强插 `.bbt-sbrg-unhidden-frame` 的逻辑，改为完全交由宿主/酒馆助手原生渲染。
+  - 在 `restoreLiveNodesFromBackground` 中对 `.mes_text` 与 `.mes_reasoning_details` 做迁回去重，杜绝前台残留双份正文容器；在 `handleClickCapture`、DOM 完整性观察器与 `MESSAGE_EDITED` 事件中增加编辑态让位逻辑，点击铅笔进入编辑时先安全卸载预览态，绝不与编辑框抢 DOM。
+- **加固「状态栏渲染守护」的去重追踪、孤儿回收与编辑态清理（`src/chat/statusBarRenderGuard.js`、`src/chat/statusBarRenderGuardCore.js`）**：
+  - 修复 `renderFrontendBlocksInContainer` 插入兜底框未去重且未登记 `state.unhiddenFrameByPre` 的缺陷；增强 `reconcileHostRenderedBlocks` 全量巡检并回收孤儿/关闭自动补救后的残留兜底框；楼层进入编辑态时同步清理残留兜底框与折叠壳。
+  - 在 `shouldAllowNativeRenderEmit` 中新增 `blockAlreadyHasHostRender` 保护：同楼层已存在宿主/第三方渲染产物（如 `TH-render` / 第三方 `iframe` 等）时，禁止再次广播 `CHARACTER_MESSAGE_RENDERED`。
+- **修正柏宝砚写回楼层后的事件派发顺序（`src/pen/st/openFloor.ts`）**：
+  - 非编辑态写回楼层改为先执行 `updateMessageBlock` 完成 DOM 重绘，再派发单次 `MESSAGE_EDITED`（不再在重绘前先发一次 `MESSAGE_EDITED`、重绘后再额外补发 `MESSAGE_UPDATED`），避免监听渲染事件的外部状态栏脚本被连续唤醒两次。
+- **开发总规则更新（`DEV_RULES.md`）**：
+  - 在 §1.1 永久写入封包版 TauriTavern 无 F12 开发者工具的硬性环境约束，后续排查严禁要求打开 F12 或 Console 控制台。
+
 ## [1.6.7] - 2026-12-24
 ### 柏宝砚新增「全文润色（通篇重写提质 · 源头自然避雷）」双档位模式
 - **新增「逐段审读（只修病灶）」与「全文润色（通篇重写提质）」双档位自由切换（`src/pen/App.vue`、`src/pen/api/fullAuditCore.js`、`src/pen/api/fullAudit.ts`）**：

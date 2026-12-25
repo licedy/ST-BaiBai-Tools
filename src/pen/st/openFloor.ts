@@ -133,13 +133,14 @@ export async function applyFloorText(
     throw error;
   }
 
-  await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
-    console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
-  });
-  if (!settleActiveEditor(floor, message.mes)) {
+  if (settleActiveEditor(floor, message.mes)) {
+    await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
+    });
+  } else {
     await refreshRenderedMessage(context, message, floor);
-    await emitMessageEvent(context, context.eventTypes?.MESSAGE_UPDATED, floor).catch(error => {
-      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_UPDATED 事件发送失败', error);
+    await emitMessageEvent(context, context.eventTypes?.MESSAGE_EDITED, floor).catch(error => {
+      console.warn('[柏宝砚] 楼层已保存，但 MESSAGE_EDITED 事件发送失败', error);
     });
   }
   return 'saved';

@@ -411,8 +411,29 @@ function restoreLiveNodesFromBackground(session, mesEl) {
         const nodesToRestore = [];
 
         if (session.bgProxyBlock instanceof HTMLElement) {
-            // 把代理块内可能由流式新挂载的所有节点（含新出现的思维链与 .mes_text）按原顺序全部迁回
-            nodesToRestore.push(...Array.from(session.bgProxyBlock.childNodes));
+            // 把代理块内可能由流式新挂载的所有节点按原顺序迁回，同时对 .mes_text / .mes_reasoning_details 去重（只保留最新一份）
+            const rawChildren = Array.from(session.bgProxyBlock.childNodes);
+            const liveTextNodes = rawChildren.filter(
+                node => node instanceof HTMLElement && node.classList.contains('mes_text'),
+            );
+            const latestLiveText = liveTextNodes.length > 0 ? liveTextNodes[liveTextNodes.length - 1] : null;
+            const liveReasoningNodes = rawChildren.filter(
+                node => node instanceof HTMLElement && node.classList.contains('mes_reasoning_details'),
+            );
+            const latestLiveReasoning = liveReasoningNodes.length > 0 ? liveReasoningNodes[liveReasoningNodes.length - 1] : null;
+
+            for (const node of rawChildren) {
+                if (node instanceof HTMLElement && node.classList.contains('mes_text') && node !== latestLiveText) {
+                    cleanupFrontendBlocksInContainer(node);
+                    node.remove();
+                    continue;
+                }
+                if (node instanceof HTMLElement && node.classList.contains('mes_reasoning_details') && node !== latestLiveReasoning) {
+                    node.remove();
+                    continue;
+                }
+                nodesToRestore.push(node);
+            }
         } else {
             for (const detailsEl of session.liveReasoningDetails || []) {
                 if (detailsEl instanceof HTMLElement) {
@@ -421,6 +442,19 @@ function restoreLiveNodesFromBackground(session, mesEl) {
             }
             if (session.liveMesText instanceof HTMLElement) {
                 nodesToRestore.push(session.liveMesText);
+            }
+        }
+
+        // 若前台 mesBlock 已存在同类型残留节点，迁回前先清理避免重复并存
+        if (mesBlock) {
+            const restoringHasText = nodesToRestore.some(node => node instanceof HTMLElement && node.classList.contains('mes_text'));
+            if (restoringHasText) {
+                mesBlock.querySelectorAll(':scope > .mes_text').forEach((existingText) => {
+                    if (!nodesToRestore.includes(existingText)) {
+                        cleanupFrontendBlocksInContainer(existingText);
+                        existingText.remove();
+                    }
+                });
             }
         }
 
@@ -640,6 +674,11 @@ function installMesBlockIntegrityObserver(session, mesEl) {
             return;
         }
 
+        // 用户点开楼层原生铅笔编辑框时，严禁抢回或重插历史 .mes_text，立刻放行给编辑器
+        if (mesBlock.querySelector('#curEditTextarea, .edit_textarea')) {
+            return;
+        }
+
         const histEl = session.histMesText;
         const sentinelIntact = histEl instanceof HTMLElement
             && histEl.isConnected
@@ -801,15 +840,8 @@ function refreshNativeLiveMessage(mesId, message) {
     } catch (error) {
         console.debug(`${LOG_PREFIX} generation swipe preview refresh live message failed`, error);
     }
-
-    // 兜底确保返回的新生成页中的前端状态栏也已完成渲染
-    setTimeout(() => {
-        const mesEl = getMessageElementById(mesId);
-        const mesText = mesEl?.querySelector('.mes_text');
-        if (mesText instanceof HTMLElement) {
-            renderFrontendBlocksInContainer(mesText, { mesId });
-        }
-    }, 120);
+    // 不再 120ms 抢跑强插内置兜底 iframe，交由宿主/酒馆助手原生渲染；
+    // 若用户显式开启了「状态栏自动补救」，将由 statusBarRenderGuard 等待缓冲期后按需补救。
 }
 
 function cleanupDomForMessage(mesEl) {
@@ -1513,6 +1545,16 @@ function handleClickCapture(event) {
         return;
     }
 
+    // 1.5 用户在预览态下点击目标楼层的铅笔编辑按钮时，先安全卸载预览节点还原真实 DOM，避免双 .mes_text / 残留状态栏
+    const editBtn = target.closest('.mes_edit');
+    if (editBtn instanceof HTMLElement) {
+        const editMesEl = editBtn.closest('.mes[mesid]');
+        if (editMesEl instanceof HTMLElement && Number(editMesEl.getAttribute('mesid')) === session.mesId) {
+            teardownSession({ restoreCounter: true, refreshLiveDom: false });
+        }
+        return;
+    }
+
     // 2. 拦截当前生成中楼层的原生 .swipe_left / .swipe_right 点击
     const swipeArrow = target.closest('.swipe_left, .swipe_right');
     if (!(swipeArrow instanceof HTMLElement)) {
@@ -1581,6 +1623,12 @@ function installGenerationSwipePreview() {
     });
     addEvent(eventTypes.MESSAGE_DELETED, () => {
         teardownSession({ restoreCounter: false, refreshLiveDom: false });
+    });
+    addEvent(eventTypes.MESSAGE_EDITED, (mesId) => {
+        const current = getPreviewState().session;
+        if (current && Number(mesId) === current.mesId) {
+            teardownSession({ restoreCounter: true, refreshLiveDom: false });
+        }
     });
 
     state.clickCaptureHandler = (event) => handleClickCapture(event);

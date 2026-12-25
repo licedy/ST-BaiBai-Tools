@@ -149,6 +149,20 @@ test('shouldAllowNativeRenderEmit blocks re-emit on freshly generated messages a
         }),
         false,
     );
+
+    // 同一楼层若已存在宿主/第三方渲染产物（如 TH-render / 非兜底 iframe），严禁再次广播 CHARACTER_MESSAGE_RENDERED
+    assert.equal(
+        shouldAllowNativeRenderEmit({
+            mesId: 4,
+            now,
+            recentlyGeneratedMesId: null,
+            lastGenerationEndedAt: 0,
+            attempts: 0,
+            maxNativeRetries: 1,
+            blockAlreadyHasHostRender: true,
+        }),
+        false,
+    );
 });
 
 test('isRenderedGraphicDescriptor recognizes third-party rendered graphics without flagging plain text or story paragraphs', () => {
