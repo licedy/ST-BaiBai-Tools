@@ -811,18 +811,28 @@ function describePayloadChanges(targetEntry, sourceEntry, changedFields = []) {
     return labels;
 }
 
-function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, baselineSnapshot = null } = {}) {
+function buildPresetUpgradeMigrationPlan({
+    sourceSnapshot,
+    targetSnapshot,
+    baselineSnapshot = null,
+    compareMode = 'auto',
+} = {}) {
     const sourceEntries = Array.isArray(sourceSnapshot?.entries) ? sourceSnapshot.entries : [];
     const targetEntries = Array.isArray(targetSnapshot?.entries) ? targetSnapshot.entries : [];
     const baselineEntries = Array.isArray(baselineSnapshot?.entries) ? baselineSnapshot.entries : null;
-    const hasBaseline = Boolean(baselineSnapshot && baselineEntries && baselineEntries.length > 0);
-    const mode = hasBaseline ? 'three-way' : 'two-way';
+    const hasStoredBaseline = Boolean(baselineSnapshot && baselineEntries && baselineEntries.length > 0);
+    const normalizedCompareMode = compareMode === 'two-way' || compareMode === 'three-way'
+        ? compareMode
+        : 'auto';
+    const useBaseline = hasStoredBaseline && normalizedCompareMode !== 'two-way';
+    const mode = useBaseline ? 'three-way' : 'two-way';
+    const forcedTwoWay = hasStoredBaseline && normalizedCompareMode === 'two-way';
 
     const sourceTargetMatch = matchEntriesBetweenSnapshots(sourceEntries, targetEntries);
-    const baselineSourceMatch = hasBaseline
+    const baselineSourceMatch = useBaseline
         ? matchEntriesBetweenSnapshots(baselineEntries, sourceEntries)
         : null;
-    const baselineTargetMatch = hasBaseline
+    const baselineTargetMatch = useBaseline
         ? matchEntriesBetweenSnapshots(baselineEntries, targetEntries)
         : null;
 
@@ -855,7 +865,7 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
         }
 
         // 三方模式下：如果该条目原本就在「原厂 1.2」里，说明是作者在 1.3 主动删掉的官方条目，不应误判为用户缝入
-        if (hasBaseline && baselineSourceMatch.targetToSource.has(sourceEntry.identifier)) {
+        if (useBaseline && baselineSourceMatch.targetToSource.has(sourceEntry.identifier)) {
             continue;
         }
 
@@ -879,7 +889,7 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
             continue;
         }
 
-        const baselineEntry = hasBaseline
+        const baselineEntry = useBaseline
             ? (baselineSourceMatch.targetToSource.get(sourceEntry.identifier)
                 || baselineTargetMatch.targetToSource.get(targetEntry.identifier)
                 || null)
@@ -887,7 +897,7 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
 
         // 2a. 开关状态比对
         if (sourceEntry.enabled !== targetEntry.enabled) {
-            if (hasBaseline && baselineEntry) {
+            if (useBaseline && baselineEntry) {
                 const userToggled = sourceEntry.enabled !== baselineEntry.enabled;
                 if (userToggled) {
                     toggleChanges.push({
@@ -932,7 +942,7 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
             ? buildCompactTextDiffPreview(targetEntry.content, sourceEntry.content)
             : null;
 
-        if (hasBaseline && baselineEntry) {
+        if (useBaseline && baselineEntry) {
             const userModified = !comparePromptPayloads(baselineEntry, sourceEntry).equal;
             const authorModified = !comparePromptPayloads(baselineEntry, targetEntry).equal;
 
@@ -979,7 +989,7 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
                 continue;
             }
         } else {
-            // 两方对比模式（无原厂留底）：默认不盲目覆盖，列出来让用户按需勾选（例如勾「正文字数」）
+            // 两方对比模式（无原厂留底，或用户主动切换当前对照模式）：默认不盲目覆盖，列出来让用户按需勾选（例如勾「正文字数」）
             contentChanges.push({
                 id: `content:${targetEntry.identifier}`,
                 targetId: targetEntry.identifier,
@@ -998,9 +1008,12 @@ function buildPresetUpgradeMigrationPlan({ sourceSnapshot, targetSnapshot, basel
 
     return {
         mode,
+        compareMode: normalizedCompareMode,
+        hasBaseline: hasStoredBaseline,
+        forcedTwoWay,
         sourceName: sourceSnapshot?.presetName || '',
         targetName: targetSnapshot?.presetName || '',
-        baselineCapturedAt: hasBaseline ? baselineSnapshot.capturedAt : null,
+        baselineCapturedAt: hasStoredBaseline ? baselineSnapshot.capturedAt : null,
         addedEntries,
         toggleChanges,
         contentChanges,

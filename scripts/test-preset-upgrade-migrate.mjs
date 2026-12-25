@@ -348,3 +348,43 @@ test('compact fingerprint baseline produces identical 3-way migration plan as fu
     assert.ok(compactPlan.contentChanges[0].diffPreview);
     assert.deepEqual(compactPlan.contentChanges[0].diffPreview, fullPlan.contentChanges[0].diffPreview);
 });
+
+test('forced two-way compareMode bypasses stale baseline equal to customized source and exposes all diffs', () => {
+    // 模拟老预设首次打开时已改过，静默留底误把“修改后的最新状态”当成了原厂留底
+    const staleBaseline = compactBaselineSnapshot(
+        createPresetSnapshot(buildUserCustomizedV12(), { presetName: '老预设 1.2', capturedAt: 1000 }),
+        '老预设 1.2',
+    );
+    const source = createPresetSnapshot(buildUserCustomizedV12(), { presetName: '老预设 1.2', capturedAt: 2000 });
+    const target = createPresetSnapshot(buildAuthorV13(), { presetName: '老预设 1.3', capturedAt: 3000 });
+
+    const threeWayPlan = buildPresetUpgradeMigrationPlan({
+        sourceSnapshot: source,
+        targetSnapshot: target,
+        baselineSnapshot: staleBaseline,
+        compareMode: 'auto',
+    });
+    assert.equal(threeWayPlan.mode, 'three-way');
+    assert.equal(threeWayPlan.hasBaseline, true);
+    assert.equal(threeWayPlan.forcedTwoWay, false);
+    assert.equal(threeWayPlan.summary.totalActionable, 0);
+
+    // 切换到「当前对照模式」后，跳过失真留底，完整检出全部新增、开关与内容差异
+    const twoWayPlan = buildPresetUpgradeMigrationPlan({
+        sourceSnapshot: source,
+        targetSnapshot: target,
+        baselineSnapshot: staleBaseline,
+        compareMode: 'two-way',
+    });
+    assert.equal(twoWayPlan.mode, 'two-way');
+    assert.equal(twoWayPlan.hasBaseline, true);
+    assert.equal(twoWayPlan.forcedTwoWay, true);
+    assert.ok(twoWayPlan.addedEntries.some(item => item.sourceEntry.name === '顶部状态栏' && item.selectedByDefault === true));
+    assert.ok(twoWayPlan.addedEntries.some(item => item.sourceEntry.name === '尾部状态栏' && item.selectedByDefault === true));
+    assert.equal(twoWayPlan.toggleChanges.length, 2);
+    assert.ok(twoWayPlan.toggleChanges.every(item => item.selectedByDefault === true));
+    assert.equal(twoWayPlan.contentChanges.length, 2);
+    assert.ok(twoWayPlan.contentChanges.every(item => item.selectedByDefault === false));
+    assert.ok(twoWayPlan.contentChanges.every(item => Array.isArray(item.diffPreview?.lines) && item.diffPreview.lines.length > 0));
+});
+

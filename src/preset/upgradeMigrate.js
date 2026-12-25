@@ -542,14 +542,20 @@ function ensureUpgradeMigrateStyles() {
 .bbt-um-controls {
     flex: 0 0 auto;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    flex-direction: column;
     gap: 8px;
     padding: 9px 14px;
     border-bottom: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.12));
     background: var(--bbt-um-surface, rgba(128, 128, 145, 0.08));
 }
-.bbt-um-controls label {
+.bbt-um-control-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.bbt-um-controls label,
+.bbt-um-control-label {
     font-weight: 600;
     white-space: nowrap;
 }
@@ -557,6 +563,48 @@ function ensureUpgradeMigrateStyles() {
     flex: 1 1 190px;
     min-width: 0;
     margin: 0 !important;
+}
+.bbt-um-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px;
+    border-radius: 7px;
+    border: 1px solid var(--bbt-um-border, rgba(255, 255, 255, 0.16));
+    background: var(--bbt-um-card-bg, rgba(0, 0, 0, 0.14));
+}
+.bbt-um-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    opacity: 0.78;
+    transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.bbt-um-mode-btn:hover:not(:disabled) {
+    opacity: 1;
+    background: rgba(128, 128, 145, 0.14);
+}
+.bbt-um-mode-btn.is-active[data-compare-mode="three-way"] {
+    opacity: 1;
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(16, 185, 129, 0.5);
+}
+.bbt-um-mode-btn.is-active[data-compare-mode="two-way"] {
+    opacity: 1;
+    background: rgba(217, 148, 30, 0.2);
+    border-color: rgba(217, 148, 30, 0.55);
+}
+.bbt-um-mode-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
 }
 .bbt-um-status {
     flex: 0 0 auto;
@@ -575,6 +623,11 @@ function ensureUpgradeMigrateStyles() {
 .bbt-um-status.is-twoway {
     border-color: rgba(217, 148, 30, 0.45);
     background: rgba(217, 148, 30, 0.12);
+}
+.bbt-um-inline-action {
+    margin-left: 6px;
+    vertical-align: baseline;
+    font-weight: 600;
 }
 .bbt-um-body {
     flex: 1 1 auto;
@@ -742,9 +795,26 @@ function ensureUpgradeMigrateStyles() {
 }
 .bbt-um-empty {
     text-align: center;
-    padding: 26px 12px;
+    padding: 26px 14px;
+    opacity: 0.88;
+    line-height: 1.65;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+.bbt-um-empty-hint {
+    font-size: 12px;
     opacity: 0.78;
-    line-height: 1.6;
+    max-width: 480px;
+}
+.bbt-um-empty-action {
+    margin: 2px 0 0 !important;
+    padding: 6px 14px !important;
+    width: auto !important;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 6px;
 }
 .bbt-um-footer {
     flex: 0 0 auto;
@@ -1032,8 +1102,21 @@ async function openPresetUpgradeMigrateModal() {
             <span class="menu_button fa-solid fa-xmark bbt-um-close" title="关闭"></span>
         </div>
         <div class="bbt-um-controls">
-            <label for="bbt_um_source_select">旧版来源预设：</label>
-            <select id="bbt_um_source_select" class="text_pole bbt-um-select"></select>
+            <div class="bbt-um-control-row">
+                <label for="bbt_um_source_select">旧版来源预设：</label>
+                <select id="bbt_um_source_select" class="text_pole bbt-um-select"></select>
+            </div>
+            <div class="bbt-um-control-row">
+                <span class="bbt-um-control-label">对比模式：</span>
+                <div class="bbt-um-mode-switch" role="group" aria-label="对比模式">
+                    <button type="button" class="bbt-um-mode-btn" data-compare-mode="three-way">
+                        <i class="fa-solid fa-layer-group"></i> 原厂留底模式
+                    </button>
+                    <button type="button" class="bbt-um-mode-btn" data-compare-mode="two-way">
+                        <i class="fa-solid fa-code-compare"></i> 当前对照模式
+                    </button>
+                </div>
+            </div>
         </div>
         <div class="bbt-um-status" id="bbt_um_status"></div>
         <div class="bbt-um-body" id="bbt_um_body"></div>
@@ -1055,6 +1138,8 @@ async function openPresetUpgradeMigrateModal() {
     document.body.appendChild(backdrop);
 
     const selectEl = dialog.querySelector('#bbt_um_source_select');
+    const threeWayModeBtn = dialog.querySelector('.bbt-um-mode-btn[data-compare-mode="three-way"]');
+    const twoWayModeBtn = dialog.querySelector('.bbt-um-mode-btn[data-compare-mode="two-way"]');
     const statusEl = dialog.querySelector('#bbt_um_status');
     const bodyEl = dialog.querySelector('#bbt_um_body');
     const summaryEl = dialog.querySelector('#bbt_um_selected_summary');
@@ -1066,11 +1151,12 @@ async function openPresetUpgradeMigrateModal() {
         option.value = candidate.name;
         option.textContent = candidate.hasBaseline
             ? `${candidate.name}（已有原厂留底）`
-            : `${candidate.name}（两版对比）`;
+            : `${candidate.name}（无留底 · 当前对照）`;
         selectEl.appendChild(option);
     }
 
     let currentPlan = null;
+    let compareModePreference = 'auto';
     const selectedIds = new Set();
     const expandedDiffIds = new Set();
     const collapsedSectionKeys = new Set();
@@ -1175,8 +1261,25 @@ async function openPresetUpgradeMigrateModal() {
         `;
     };
 
+    const syncModeButtons = () => {
+        const hasBaseline = Boolean(currentPlan?.hasBaseline);
+        const activeMode = currentPlan?.mode || 'two-way';
+        if (threeWayModeBtn instanceof HTMLButtonElement) {
+            threeWayModeBtn.disabled = !hasBaseline;
+            threeWayModeBtn.classList.toggle('is-active', activeMode === 'three-way');
+            threeWayModeBtn.title = hasBaseline
+                ? '使用已记录的原厂静默留底做三方精确对比（自动过滤作者新版更新）'
+                : '所选来源预设暂无原厂留底，仅可使用当前对照模式';
+        }
+        if (twoWayModeBtn instanceof HTMLButtonElement) {
+            twoWayModeBtn.classList.toggle('is-active', activeMode === 'two-way');
+            twoWayModeBtn.title = '跳过原厂留底，直接拿来源预设与当前预设现在保存的状态逐项对比迁移';
+        }
+    };
+
     const renderCurrentPlan = ({ preserveScroll = true } = {}) => {
         const prevScrollTop = preserveScroll ? bodyEl.scrollTop : 0;
+        syncModeButtons();
 
         if (!currentPlan) {
             bodyEl.innerHTML = '<div class="bbt-um-empty">无法读取所选旧版预设。</div>';
@@ -1186,13 +1289,27 @@ async function openPresetUpgradeMigrateModal() {
 
         statusEl.className = `bbt-um-status ${currentPlan.mode === 'three-way' ? 'is-threeway' : 'is-twoway'}`;
         if (currentPlan.mode === 'three-way') {
-            statusEl.innerHTML = `<strong>精确三方对比模式</strong>（已命中「${escapeHtml(currentPlan.sourceName)}」原厂静默留底）：已自动识别你的新增/开关/内容修改，并自动保留作者新版更新 <strong>${currentPlan.authorUpdatedCount}</strong> 项不覆盖。`;
+            statusEl.innerHTML = `<strong>原厂留底模式（三方对比）</strong>（已命中「${escapeHtml(currentPlan.sourceName)}」原厂静默留底）：已自动识别你的新增/开关/内容修改，并自动保留作者新版更新 <strong>${currentPlan.authorUpdatedCount}</strong> 项不覆盖。<button type="button" class="bbt-um-mini-btn bbt-um-inline-action" data-switch-mode="two-way">留底不准？切当前对照</button>`;
+        } else if (currentPlan.forcedTwoWay) {
+            statusEl.innerHTML = `<strong>当前对照模式（两版直接对比）</strong>（已跳过「${escapeHtml(currentPlan.sourceName)}」的留底记录，直接拿当前保存状态对比）：独有缝入条目与开关差异已默认勾选；内容/属性差异默认不勾，请展开对比按需勾选。<button type="button" class="bbt-um-mini-btn bbt-um-inline-action" data-switch-mode="three-way">切回原厂留底</button>`;
         } else {
-            statusEl.innerHTML = `<strong>两版直接对比模式</strong>（「${escapeHtml(currentPlan.sourceName)}」为早先旧预设尚无原厂留底）：独有缝入条目与开关差异已默认勾选；内容差异默认不勾，请按需勾选你自己改过的条目（如正文字数）。`;
+            statusEl.innerHTML = `<strong>当前对照模式（两版直接对比）</strong>（「${escapeHtml(currentPlan.sourceName)}」尚无原厂留底，直接拿当前保存状态对比）：独有缝入条目与开关差异已默认勾选；内容差异默认不勾，请按需勾选你自己改过的条目（如正文字数）。`;
         }
 
         if (currentPlan.summary.totalActionable === 0) {
-            bodyEl.innerHTML = `<div class="bbt-um-empty">当前预设与「${escapeHtml(currentPlan.sourceName)}」没有需要迁移的差异项${currentPlan.authorUpdatedCount > 0 ? `（已自动保留作者新版更新 ${currentPlan.authorUpdatedCount} 项）` : ''}。</div>`;
+            if (currentPlan.mode === 'three-way') {
+                bodyEl.innerHTML = `
+                    <div class="bbt-um-empty">
+                        <div>当前预设与「${escapeHtml(currentPlan.sourceName)}」在原厂留底模式下没有检出需要迁移的差异项${currentPlan.authorUpdatedCount > 0 ? `（有 ${currentPlan.authorUpdatedCount} 项被判定为作者新版更新）` : ''}。</div>
+                        <div class="bbt-um-empty-hint">如果该旧预设的留底误记录成了你修改后的最新状态，可切换到「当前对照模式」，直接拿两版当前保存状态逐项对比迁移。</div>
+                        <button type="button" class="menu_button bbt-um-empty-action" data-switch-mode="two-way">
+                            <i class="fa-solid fa-code-compare"></i> 一键切换到当前对照模式
+                        </button>
+                    </div>
+                `;
+            } else {
+                bodyEl.innerHTML = `<div class="bbt-um-empty"><div>当前预设与「${escapeHtml(currentPlan.sourceName)}」当前保存的状态完全一致，没有需要迁移的差异项。</div></div>`;
+            }
             updateFooterSummary();
             return;
         }
@@ -1321,6 +1438,7 @@ async function openPresetUpgradeMigrateModal() {
             sourceSnapshot,
             targetSnapshot,
             baselineSnapshot,
+            compareMode: compareModePreference,
         });
 
         selectedIds.clear();
@@ -1419,6 +1537,38 @@ async function openPresetUpgradeMigrateModal() {
                 checkbox.checked = !checkbox.checked;
                 checkbox.dispatchEvent(new Event('change', { bubbles: true }));
             }
+        }
+    });
+
+    const switchCompareMode = nextMode => {
+        if (nextMode !== 'three-way' && nextMode !== 'two-way') {
+            return;
+        }
+        if (nextMode === 'three-way' && !baselines[selectEl.value]) {
+            toastr.info('所选来源预设暂无原厂留底，只能使用当前对照模式。');
+            return;
+        }
+        compareModePreference = nextMode === 'three-way' ? 'auto' : 'two-way';
+        rebuildPlanForSource(selectEl.value);
+    };
+
+    threeWayModeBtn?.addEventListener('click', () => {
+        switchCompareMode('three-way');
+    });
+    twoWayModeBtn?.addEventListener('click', () => {
+        switchCompareMode('two-way');
+    });
+
+    dialog.addEventListener('click', event => {
+        const target = event.target instanceof Element ? event.target : null;
+        const switchBtn = target?.closest('[data-switch-mode]');
+        if (!switchBtn) {
+            return;
+        }
+        event.preventDefault();
+        const nextMode = switchBtn.getAttribute('data-switch-mode');
+        if (nextMode) {
+            switchCompareMode(nextMode);
         }
     });
 
