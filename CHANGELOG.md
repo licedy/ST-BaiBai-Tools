@@ -2,6 +2,22 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.13] - 2026-12-25
+### 预设条目状态管理：「未记录」展开面板精简文案并新增一键「忽略」
+- **精简「未记录」展开标题并新增贴右「忽略」可点击项（`src/preset/entryStatesCore.js`、`src/preset/entryStates.js`）**：
+  - 移除「未记录」展开面板顶部冗余的 `（再次点击收起）` 提示语，在标题行右侧新增与折叠态 `/N 未记录` 同款轻量配色的 **`忽略`** 可点击标签。
+  - 点击 **`忽略`** 后，仅将当前预设在该状态版本中尚未记录的新条目统一记为“未开启（`false`）”，不改动该状态原有的任何已记录条目开关、分组供电、世界书或 API 绑定，也不会影响当前正在使用的实时开关；保存后该状态版本不再重复弹出 `/N 未记录` 提醒。
+- **补充自动化单元测试（`scripts/test-preset-entry-states.mjs`）**：
+  - 验证忽略操作仅将未记录条目写入 `false`、完整保留原有存档状态与绑定配置、消除未记录提醒且后续应用状态时保持被忽略条目关闭。
+
+## [1.6.12] - 2026-12-25
+### 预设条目复制清除系统锁定标记 & 解锁误复制“僵尸副本”彻底删除
+- **新增预设条目复制清洗与删除安全判定核心模块（`src/preset/promptSafetyCore.js`、`src/preset/listActions.js`、`src/preset/vueRender.js`）**：
+  - **源头修复复制 Bug**：`copyPresetPromptEntry` 复制任意条目（含酒馆内置系统锁定条目或占位锚点）时，强制将新副本的 `system_prompt` 与 `marker` 均重置为 `false`，杜绝再产生无法删除的副本。
+  - **解锁历史遗留误复制副本的彻底删除**：精准保留对酒馆原生 12 个内置核心条目（`main`、`nsfw`、`jailbreak`、`chatHistory`、`worldInfoBefore/After`、`charDescription`、`charPersonality`、`scenario`、`personaDescription`、`dialogueExamples`、`enhanceDefinitions`）及非 UUID 扩展锚点的防误删保护；对带 `system_prompt: true` / `marker: true` 但内部 ID 非原生受保护核心 ID 的复制品（如随机 UUID 副本），自动解锁单条「彻底删除」与多选「批量彻底删除」。
+- **补充自动化单元测试（`scripts/test-preset-prompt-safety.mjs`）**：
+  - 覆盖 12 个原生核心条目保护、非 UUID 扩展锚点保护、误复制 UUID 副本与假系统条目解锁删除，以及复制清洗不污染原对象校验。
+
 ## [1.6.11] - 2026-12-25
 ### 状态栏双份渲染 / 编辑框外残留 & 变量状态栏爆代码彻底修复
 - **新增统一安全刷新与常驻状态栏卫生守护模块（`src/chat/messageRefreshSafeCore.js`、`src/chat/messageRefreshSafe.js`、`src/chat/index.js`、`src/features/settingsPanel.js`）**：

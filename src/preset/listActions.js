@@ -15,6 +15,7 @@ import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListWithout
 import { isPresetGroupingEnabled } from './util.js';
 import { getPresetVuePromptListManagerState, getPromptManagerListElement, isPresetVuePromptListManagerActive, syncPresetVuePromptListManagerState } from './vueList.js';
 import { startPresetVuePromptGroupRangeSelection } from './vueModel.js';
+import { sanitizeCopiedPresetPrompt } from './promptSafetyCore.js';
 import { isPresetPromptDeleteOrDetachAllowed } from './vueRender.js';
 
 async function handlePresetPromptActionButtonClick(event, action = null) {
@@ -648,16 +649,16 @@ async function copyPresetPromptEntry(promptId) {
 
     const copyId = createUniquePresetPromptIdentifier();
     const sourcePromptIndex = promptManager.serviceSettings.prompts.findIndex(prompt => prompt?.identifier === promptId);
-    const promptCopy = structuredClone(sourcePrompt);
+    const promptCopy = sanitizeCopiedPresetPrompt(sourcePrompt, {
+        copyId,
+        copyName: createPresetPromptCopyName(sourcePrompt.name),
+    });
     const sourceOrderEntry = promptOrder[sourceOrderIndex] ?? {};
     const orderCopy = {
         ...structuredClone(sourceOrderEntry),
         identifier: copyId,
         enabled: sourceOrderEntry.enabled !== false,
     };
-
-    promptCopy.identifier = copyId;
-    promptCopy.name = createPresetPromptCopyName(sourcePrompt.name);
 
     if (sourcePromptIndex >= 0) {
         promptManager.serviceSettings.prompts.splice(sourcePromptIndex + 1, 0, promptCopy);

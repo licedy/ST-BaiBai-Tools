@@ -14,6 +14,7 @@ import {
     getOrderedPromptEntries,
     getProviderLabel,
     groupVersionsByPrefix,
+    ignoreUnrecordedEntriesInVersion,
     normalizeApiProvider,
     normalizeEntryStatesConfig,
     normalizeFilterMode,
@@ -193,6 +194,64 @@ test('computeVersionDiff separates whole-group power diffs, entry diffs, and unr
     assert.equal(diff.unrecordedOff.length, 1);
     assert.equal(diff.unrecordedOff[0].identifier, 'p_new_off');
     assert.equal(diff.totalUnrecorded, 2);
+});
+
+test('ignoreUnrecordedEntriesInVersion marks only unrecorded entries as false and clears unrecorded reminders', () => {
+    const orderedEntries = [
+        { identifier: 'p_keep_on', name: '原开启条目', enabled: false },
+        { identifier: 'p_keep_off', name: '原关闭条目', enabled: true },
+        { identifier: 'p_new_style_on', name: '新缝入文风A', enabled: true },
+        { identifier: 'p_new_style_off', name: '新缝入文风B', enabled: false },
+    ];
+    const version = {
+        id: 'v_ignore',
+        name: '日常状态',
+        states: {
+            p_keep_on: true,
+            p_keep_off: false,
+        },
+        groupStates: { g1: true },
+        worldBindings: ['世界书1'],
+        apiBindingId: 'api-1',
+    };
+
+    const res = ignoreUnrecordedEntriesInVersion(version, orderedEntries);
+    assert.equal(res.ignoredCount, 2);
+    assert.deepEqual(res.ignoredIds, ['p_new_style_on', 'p_new_style_off']);
+    assert.deepEqual(version.states, {
+        p_keep_on: true,
+        p_keep_off: false,
+        p_new_style_on: false,
+        p_new_style_off: false,
+    });
+    assert.deepEqual(version.groupStates, { g1: true });
+    assert.deepEqual(version.worldBindings, ['世界书1']);
+    assert.equal(version.apiBindingId, 'api-1');
+
+    // 再次点击或后续对比时不再有任何未记录条目提醒
+    const secondRes = ignoreUnrecordedEntriesInVersion(version, orderedEntries);
+    assert.equal(secondRes.ignoredCount, 0);
+
+    const diffAfter = computeVersionDiff({
+        orderedEntries,
+        version,
+    });
+    assert.equal(diffAfter.totalUnrecorded, 0);
+    assert.equal(diffAfter.unrecordedOn.length, 0);
+    assert.equal(diffAfter.unrecordedOff.length, 0);
+    // 当前开启的新文风A在该状态中已明确为关闭，因此归入正常开关差异
+    assert.deepEqual(diffAfter.currOnVerOff.map(x => x.identifier), ['p_keep_off', 'p_new_style_on']);
+    assert.deepEqual(diffAfter.currOffVerOn.map(x => x.identifier), ['p_keep_on']);
+
+    // 应用该状态时，被忽略的新条目保持关闭，原有已记录条目按原存档恢复
+    const orderToApply = orderedEntries.map(e => ({ identifier: e.identifier, enabled: e.enabled }));
+    applyStatesToOrderArray(orderToApply, version.states);
+    assert.deepEqual(orderToApply, [
+        { identifier: 'p_keep_on', enabled: true },
+        { identifier: 'p_keep_off', enabled: false },
+        { identifier: 'p_new_style_on', enabled: false },
+        { identifier: 'p_new_style_off', enabled: false },
+    ]);
 });
 
 test('extractVersionGroupName and groupVersionsByPrefix support bracket and delimiter prefixes', () => {

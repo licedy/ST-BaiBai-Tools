@@ -26,6 +26,7 @@ import {
     getOrderedPromptEntries,
     getProviderLabel,
     groupVersionsByPrefix,
+    ignoreUnrecordedEntriesInVersion,
     normalizeApiProvider,
     normalizeEntryStatesConfig,
     normalizeFilterMode,
@@ -1681,6 +1682,20 @@ async function overwriteVersionWithCurrent(presetName, versionId) {
     return ver;
 }
 
+async function ignoreUnrecordedForVersion(presetName, versionId) {
+    const config = getPresetEntryStates(presetName);
+    const ver = config.versions.find(v => v.id === versionId);
+    if (!ver) {
+        throw new Error('状态版本不存在');
+    }
+    const orderedEntries = getOrderedPromptEntries(getActivePresetData(presetName));
+    const { ignoredCount } = ignoreUnrecordedEntriesInVersion(ver, orderedEntries);
+    if (ignoredCount > 0) {
+        await savePresetEntryStates(presetName, config);
+    }
+    return ignoredCount;
+}
+
 async function setVersionApiBinding(presetName, versionId, apiObj) {
     const config = getPresetEntryStates(presetName);
     const ver = config.versions.find(v => v.id === versionId);
@@ -2237,6 +2252,15 @@ function injectStyles() {
         }
         .es-unrecorded-btn:hover { opacity: 0.85; }
 
+        .es-ignore-unrecorded-btn {
+          display: inline-block; padding: 0 6px; border-radius: 3px;
+          background: var(--es-diff-unrec-bg, rgba(143, 107, 71, 0.13));
+          color: var(--es-diff-unrec, #8f6b47);
+          font-weight: 600; cursor: pointer; text-decoration: underline;
+          flex-shrink: 0; user-select: none;
+        }
+        .es-ignore-unrecorded-btn:hover { opacity: 0.85; }
+
         .es-btn-sm { white-space: nowrap; padding: 2px 7px !important; font-size: 11px !important; line-height: 1.3 !important; width: auto !important; margin: 0 !important; flex-shrink: 0; }
         .es-icon-btn { display: inline-flex !important; align-items: center; justify-content: center; min-width: 26px; padding: 3px 5px !important; line-height: 1; font-size: 12px !important; width: auto !important; margin: 0 !important; flex-shrink: 0; }
         .es-icon-btn i, .es-icon-btn span { pointer-events: none; }
@@ -2365,7 +2389,7 @@ function buildUnrecordedDrawerHtml(presetName, version) {
         return '<div style="opacity:0.8;">当前预设没有未记录的新条目</div>';
     }
 
-    let out = `<div style="font-weight:600; margin-bottom:4px;">未在此版本中记录的条目共 ${diff.totalUnrecorded} 个（再次点击收起）：</div>`;
+    let out = `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;"><span style="font-weight:600;">未在此版本中记录的条目共 ${diff.totalUnrecorded} 个：</span><span class="es-ignore-unrecorded-btn" title="将这些未记录条目在此状态中设为未开启，不再提醒未记录">忽略</span></div>`;
     if (diff.unrecordedOn.length > 0) {
         out += `<div class="es-diff-section"><span class="es-diff-title-unrec">● 当前开启 / 该状态未记录 (${diff.unrecordedOn.length})：</span><div>${renderTagList(diff.unrecordedOn)}</div></div>`;
     }
@@ -2854,6 +2878,24 @@ function bindContainerEvents($root) {
     $root.on('click.esEvents', '.es-unrecorded-btn', function (e) {
         e.stopPropagation();
         toggleCardDrawer($(this).closest('.es-version-item'), '.es-unrecorded-drawer', buildUnrecordedDrawerHtml);
+    });
+
+    $root.on('click.esEvents', '.es-ignore-unrecorded-btn', async function (e) {
+        e.stopPropagation();
+        const versionId = $(this).closest('.es-version-item').attr('data-version-id');
+        const presetName = getLoadedPresetName();
+        if (!presetName || !versionId) {
+            return;
+        }
+        try {
+            const ignoredCount = await ignoreUnrecordedForVersion(presetName, versionId);
+            refreshAllVisiblePanels(true);
+            if (ignoredCount > 0) {
+                notify('success', `已在此状态中忽略 ${ignoredCount} 个新条目（设为未开启）`);
+            }
+        } catch (err) {
+            notify('error', `忽略未记录条目失败: ${err.message}`);
+        }
     });
 
     $root.on('click.esEvents', '.es-diff-btn', function (e) {

@@ -195,6 +195,36 @@ function applyStatesToOrderArray(orderArr, statesMap) {
     }
 }
 
+/**
+ * 将当前预设中尚未在该状态版本里记录的新条目统一记为未开启（false），不改动任何已记录条目、分组供电或绑定配置。
+ */
+function ignoreUnrecordedEntriesInVersion(version, orderedEntries) {
+    if (!version || typeof version !== 'object') {
+        return { ignoredCount: 0, ignoredIds: [] };
+    }
+    const entries = Array.isArray(orderedEntries) ? orderedEntries : [];
+    const nextStates = version.states && typeof version.states === 'object' ? { ...version.states } : {};
+    const ignoredIds = [];
+
+    for (let i = 0; i < entries.length; i += 1) {
+        const id = entries[i]?.identifier;
+        if (!id || Object.prototype.hasOwnProperty.call(nextStates, id)) {
+            continue;
+        }
+        nextStates[id] = false;
+        ignoredIds.push(id);
+    }
+
+    if (ignoredIds.length > 0) {
+        version.states = nextStates;
+    }
+
+    return {
+        ignoredCount: ignoredIds.length,
+        ignoredIds,
+    };
+}
+
 function createEmptyGroupSnapshot() {
     return {
         hasGroups: false,
@@ -491,6 +521,7 @@ export {
     getOrderedPromptEntries,
     getProviderLabel,
     groupVersionsByPrefix,
+    ignoreUnrecordedEntriesInVersion,
     normalizeApiProvider,
     normalizeEntryStatesConfig,
     normalizeFilterMode,

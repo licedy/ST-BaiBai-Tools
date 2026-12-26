@@ -8,6 +8,7 @@ import { renderPresetVuePromptGlobalLibrary } from './globalLibrary.js';
 import { getPresetPromptGroupState, normalizePresetPromptGroupState } from './groupState.js';
 import { closePresetPromptActionMenus, handlePresetPromptActionButtonClick, togglePresetPromptActionMenu } from './listActions.js';
 import { schedulePresetVuePromptOrderSaveAfterDrop } from './pendingChanges.js';
+import { isPresetPromptDeletable } from './promptSafetyCore.js';
 import { getPresetVuePromptSearchView, isPresetVuePromptSearchFiltering, isPresetVuePromptSearchGroupCollapsed, isPresetVuePromptSearchOpen, renderPresetVuePromptSearchBar, renderPresetVuePromptSearchHighlight, renderPresetVuePromptSearchSnippet, renderPresetVuePromptSearchToggle } from './search.js';
 import { settings } from './state.js';
 import { calculatePresetEffectivePromptTokenTotal, formatPresetEffectiveTokenHeaderText, getPromptImportantClass, getPromptTokenWarning } from './switchFast.js';
@@ -924,7 +925,7 @@ function renderPresetVuePromptControls(h, prompt, item, { favoriteMirror = false
 }
 
 function isPresetPromptDeleteOrDetachAllowed(prompt) {
-    return Boolean(prompt && (promptManager?.isPromptDeletionAllowed?.(prompt) ?? prompt.system_prompt === false));
+    return isPresetPromptDeletable(prompt, promptManager?.isPromptDeletionAllowed?.(prompt));
 }
 
 function renderPresetVuePromptActionButton(h, { action, icon, text, caution = false, extraClasses = [], onClick = null }) {
