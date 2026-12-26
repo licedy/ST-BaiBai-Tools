@@ -9,6 +9,7 @@ import { applyMessageEditBottomActions } from './editBottomActions.js';
 import { applyGenerationSwipePreview } from './generationSwipePreview.js';
 import { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 import { applyLongChatDomRenderOptimization } from './longChatRender.js';
+import { applyMessageStatusBarHygiene, copyLatestFloorDomDiagnosticSnapshot } from './messageRefreshSafe.js';
 import { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
 import { DEFAULT_SLIP_ICON, applyModelPresetSlip, refreshAllModelPresetSlips } from './modelPresetSlip.js';
 import { normalizeSlipDisplayMode, normalizeSlipIcon } from './modelPresetSlipCore.js';
@@ -79,6 +80,41 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
             settings.chatKeyboardScanReductionEnabled = Boolean($(this).prop('checked'));
             persistSettings();
             applyChatKeyboardScanReduction();
+        });
+
+    $('#bai_bai_toolkit_chat_render_zero_interference_enabled')
+        .prop('checked', settings.chatRenderZeroInterferenceEnabled === true)
+        .on('input', function () {
+            const active = Boolean($(this).prop('checked'));
+            settings.chatRenderZeroInterferenceEnabled = active;
+            persistSettings();
+            applyLongChatDomRenderOptimization();
+            applyStreamingRegexDefer();
+            applyMessageStatusBarHygiene();
+            applyStatusBarRenderGuard();
+            applyMessageCompletionScrollToMiddle();
+            applyGenerationSwipePreview();
+            if (active) {
+                globalThis.toastr?.info?.('已开启排查隔离模式：柏宝箱所有聊天渲染与流式后台接管已 100% 物理卸载（预设/世界书/正则功能照常可用）。', '柏宝箱');
+            } else {
+                globalThis.toastr?.success?.('已退出排查隔离模式：聊天渲染优化与状态栏消重守护已恢复。', '柏宝箱');
+            }
+        });
+
+    $('#bai_bai_toolkit_copy_dom_diagnostic_btn')
+        .off('click.bbtDomDiag')
+        .on('click.bbtDomDiag', async function () {
+            const statusEl = $('#bai_bai_toolkit_dom_diagnostic_status');
+            statusEl.text('正在提取脱敏结构…');
+            const { copied, report } = await copyLatestFloorDomDiagnosticSnapshot();
+            if (copied) {
+                const lineCount = String(report || '').split('\n').length;
+                statusEl.text(`已复制（${lineCount} 行结构骨架，不含正文隐私）`);
+                globalThis.toastr?.success?.('已复制末楼脱敏 DOM 结构快照到剪贴板，可直接粘贴发送排查。', '柏宝箱');
+            } else {
+                statusEl.text('剪贴板写入受限，请重试');
+                globalThis.toastr?.warning?.('未能自动写入剪贴板，请确认窗口处于激活状态后重试。', '柏宝箱');
+            }
         });
 
     $('#bai_bai_toolkit_reduce_loaded_floors_enabled')

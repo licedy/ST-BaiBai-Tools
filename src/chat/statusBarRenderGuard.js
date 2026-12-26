@@ -131,11 +131,11 @@ const MIN_IFRAME_HEIGHT_PX = 36;
 const MAX_IFRAME_HEIGHT_PX = 2400;
 
 function isAutoRecoverEnabled() {
-    return settings.statusBarAutoRecoverEnabled !== false;
+    return settings.statusBarAutoRecoverEnabled !== false && settings.chatRenderZeroInterferenceEnabled !== true;
 }
 
 function isHiddenFoldEnabled() {
-    return settings.hiddenFloorFrontendFoldEnabled !== false;
+    return settings.hiddenFloorFrontendFoldEnabled !== false && settings.chatRenderZeroInterferenceEnabled !== true;
 }
 
 function isAnyGuardEnabled() {
@@ -291,9 +291,9 @@ function installStatusBarRenderGuard() {
             });
         };
 
-        register(eventTypes.APP_READY, handleChatLifecycle);
-        register(eventTypes.CHAT_CHANGED, handleChatLifecycle);
-        register(eventTypes.CHAT_LOADED, handleChatLifecycle);
+        register(eventTypes.APP_READY || 'app_ready', handleChatLifecycle);
+        register(eventTypes.CHAT_CHANGED || 'chat_id_changed', handleChatLifecycle);
+        register(eventTypes.CHAT_LOADED || 'chatLoaded', handleChatLifecycle);
         register(eventTypes.MORE_MESSAGES_LOADED, () => {
             if (getGenerationLock(state).locked) {
                 return;
@@ -736,6 +736,17 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
             continue;
         }
 
+        const hidden = isMessageHidden(mesEl, mesId);
+
+        // 当用户关闭了「未隐藏楼层状态栏自动补救渲染」时，除非该未隐藏楼层曾留有本模块的旧折叠壳/兜底框需要清退，否则 100% 跳过零触碰
+        if (
+            !hidden
+            && !isAutoRecoverEnabled()
+            && !mesText.querySelector(`.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}, .${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`)
+        ) {
+            continue;
+        }
+
         // 无论是否处于缓冲期，只要宿主或第三方插件已经产出真实渲染结果，就立即清理旧兜底节点，杜绝双份
         reconcileHostRenderedBlocks(state, mesText);
 
@@ -750,8 +761,6 @@ function runGuardScan({ allowAutoRecoverFallback = false } = {}) {
         })) {
             continue;
         }
-
-        const hidden = isMessageHidden(mesEl, mesId);
 
         if (hidden) {
             restoreUnhiddenFallbackFramesInScope(state, mesText);

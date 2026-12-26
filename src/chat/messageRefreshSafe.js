@@ -1,8 +1,9 @@
 /**
- * 消息安全刷新、TavernHelper 变量状态栏唤醒（兼容标准酒馆与 TauriTavern 2.5 托管 ChatSurface）
- * 及外部 .mes_block 状态栏去重/编辑态保护统一模块。
+ * 消息安全刷新、TavernHelper 变量状态栏唤醒（兼容标准酒馆与 TauriTavern 2.5 托管 ChatSurface）、
+ * 跨层/同层双状态栏全自动消重、编辑态 0ms 纯 CSS 保护，以及免 F12 末楼脱敏 DOM 诊断快照模块。
  */
 import * as scriptModule from '@sillytavern/script';
+import { EXTENSION_VERSION } from '../features/constants.js';
 import {
     GENERATION_SWIPE_PREVIEW_BAR_CLASS,
     STATUS_BAR_RENDER_GUARD_SHELL_CLASS,
@@ -12,17 +13,40 @@ import {
 import {
     doesTextMatchAnyStatusPayload,
     extractCustomXmlStatusPayloads,
+    findIntraContainerDuplicateIndices,
+    findMatchingStatusPayload,
+    formatSanitizedDomDiagnosticReport,
+    hashCompactText,
     isExternalStatusBarDuplicateOfMesText,
     isFrontendHtmlCodeText,
     normalizeCompactText,
 } from './messageRefreshSafeCore.js';
-import { LOG_PREFIX, extensionState } from './state.js';
+import { LOG_PREFIX, extensionState, settings } from './state.js';
 
 const TH_REQUEST_RENDER_MESSAGE_EVENT = 'TH_REQUEST_RENDER_MESSAGE';
 const HYGIENE_STATE_KEY = '__baiBaiToolkitStatusBarHygieneState';
 const HYGIENE_STYLE_ID = 'bai_bai_toolkit_status_bar_hygiene_style';
 const EDIT_HIDDEN_EXT_STATUSBAR_CLASS = 'bbt-ext-sb-hidden-during-edit';
+const MUTED_DUPLICATE_MES_TEXT_CLASS = 'bbt-hygiene-muted-mes-text';
 const MANAGED_REDISPLAY_COOLDOWN_MS = 1200;
+const STREAM_RECONCILE_THROTTLE_MS = 180;
+
+const NATIVE_MES_DIRECT_CHILD_SELECTOR = [
+    '.mes_block',
+    '.mesAvatarWrapper',
+    '.avatar',
+    '.swipe_left',
+    '.swipe_right',
+    '.swipeRightBlock',
+    '.del_checkbox',
+    '.mes_Select',
+    'input',
+    'textarea',
+    'style',
+    'script',
+    'link',
+    '[data-bai-bai-toolkit]',
+].join(', ');
 
 const NATIVE_MES_BLOCK_CHILD_SELECTOR = [
     'textarea',
@@ -37,14 +61,18 @@ const NATIVE_MES_BLOCK_CHILD_SELECTOR = [
     '.mes_edit',
     '.mes_edit_buttons',
     '.edit_textarea',
+    '#curEditTextarea',
     '.mes_edit_done',
     '.mes_edit_cancel',
     '.mes_bias',
     '.mes_media',
+    '.mes_media_wrapper',
     '.mes_img_container',
     '.mes_img',
     '.mes_file_container',
+    '.mes_file_wrapper',
     '.mes_file',
+    '.mes_swipe_tool_calls',
     '.mes_buttons',
     '.extraMesButtons',
     '.mes_bookmark',
@@ -89,13 +117,43 @@ const EXTERNAL_STATUS_BAR_MARKER_SELECTOR = [
     'style',
 ].join(', ');
 
+const PROTECTED_INTRA_BODY_CHILD_SELECTOR = [
+    'style',
+    'script',
+    'link',
+    'meta',
+    'template',
+    'noscript',
+    'textarea',
+    '#curEditTextarea',
+    '.edit_textarea',
+    'pre',
+    'code',
+    'iframe',
+    '.TH-render',
+    '[data-th-render]',
+    '.mes_edit_bottom_actions',
+    '.bai-bai-toolkit-message-edit-bottom-actions',
+    `.${STATUS_BAR_RENDER_GUARD_SHELL_CLASS}`,
+    `.${STATUS_BAR_RENDER_GUARD_UNHIDDEN_FRAME_CLASS}`,
+    '[data-bbt-gsp-hist-sentinel="true"]',
+    '[data-bai-bai-toolkit]',
+].join(', ');
+
+function isZeroInterferenceModeActive() {
+    return settings.chatRenderZeroInterferenceEnabled === true;
+}
+
 function getHygieneState() {
     return extensionState[HYGIENE_STATE_KEY] ??= {
         installed: false,
         chatObserver: null,
         observedChatEl: null,
+        docClickHandler: null,
         eventHandlers: [],
         reconcileTimers: new Map(),
+        streamThrottleTimer: null,
+        lastStreamReconcileAt: 0,
         lastManagedRedisplayAt: 0,
         lastManagedRedisplayMesId: -1,
     };
@@ -125,7 +183,7 @@ function getMessageElementById(mesId) {
 }
 
 function resolveMesElement(mesElOrId) {
-    if (mesElOrId instanceof HTMLElement) {
+    if (typeof HTMLElement !== 'undefined' && mesElOrId instanceof HTMLElement) {
         return mesElOrId;
     }
     const num = Number(mesElOrId);
@@ -137,8 +195,6 @@ function resolveMesElement(mesElOrId) {
 
 /**
  * 检测当前宿主是否运行在 TauriTavern 2.5 托管虚拟化 ChatSurface 下。
- * 该模式下 JS-Slash-Runner 关闭 useMessageIframeRuntimesStore / useMessageRecovery，
- * 仅在 ChatSurface prepareContent/didCommitContent 或 redisplayChat 时挂载变量状态栏 iframe。
  */
 function isManagedTauriTavernChatSurface() {
     try {
@@ -149,10 +205,31 @@ function isManagedTauriTavernChatSurface() {
     }
 }
 
-function isGenerationCurrentlyActive() {
+/**
+ * 仅检测流式处理器是否仍在实时吐字（不含存盘写文件期间的 is_send_press 锁），
+ * 避免在流式刚收尾写盘（CHARACTER_MESSAGE_RENDERED -> saveChatConditional）这一关键窗口误跳过双状态栏消重。
+ */
+function isStreamingActivelyRunningForMes(targetMesId = null) {
     try {
         const processor = scriptModule.streamingProcessor || getStContext()?.streamingProcessor;
         if (processor && typeof processor === 'object' && !processor.isFinished && !processor.isStopped) {
+            if (targetMesId === null || targetMesId === undefined) {
+                return true;
+            }
+            const procMesId = Number(processor.messageId);
+            if (!Number.isInteger(procMesId) || procMesId < 0 || procMesId === Number(targetMesId)) {
+                return true;
+            }
+        }
+    } catch {
+        // ignore
+    }
+    return false;
+}
+
+function isGenerationBusyForRedisplay() {
+    try {
+        if (isStreamingActivelyRunningForMes()) {
             return true;
         }
         if (typeof scriptModule.isGenerating === 'function' && scriptModule.isGenerating()) {
@@ -185,10 +262,16 @@ function runWithStreamingDeferBypassed(callback) {
 }
 
 function isElementHiddenForDisplay(el) {
-    if (!(el instanceof HTMLElement)) {
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) {
         return true;
     }
-    if (el.hidden || el.classList.contains('hidden') || el.classList.contains('hidden!') || el.classList.contains(EDIT_HIDDEN_EXT_STATUSBAR_CLASS)) {
+    if (
+        el.hidden
+        || el.classList.contains('hidden')
+        || el.classList.contains('hidden!')
+        || el.classList.contains(EDIT_HIDDEN_EXT_STATUSBAR_CLASS)
+        || el.classList.contains(MUTED_DUPLICATE_MES_TEXT_CLASS)
+    ) {
         return true;
     }
     if (el.style.display === 'none' || el.style.visibility === 'hidden') {
@@ -203,13 +286,15 @@ function isElementHiddenForDisplay(el) {
 }
 
 function extractVisibleText(el) {
-    if (!(el instanceof HTMLElement)) {
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) {
         return '';
     }
     try {
         const clone = el.cloneNode(true);
         if (clone instanceof HTMLElement) {
-            clone.querySelectorAll('style, script, noscript, template, textarea, pre, .bbt-mps-wrap, .bbt-gsp-bar, .bbt-sbrg-shell, .bbt-sbrg-unhidden-frame').forEach((junk) => {
+            clone.querySelectorAll(
+                'style, script, noscript, template, textarea, pre, .bbt-mps-wrap, .bbt-gsp-bar, .bbt-sbrg-shell, .bbt-sbrg-unhidden-frame',
+            ).forEach((junk) => {
                 junk.remove();
             });
             return String(clone.textContent || '');
@@ -221,7 +306,7 @@ function extractVisibleText(el) {
 }
 
 function hasRichStatusBarMarker(el) {
-    if (!(el instanceof HTMLElement)) {
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) {
         return false;
     }
     try {
@@ -234,44 +319,109 @@ function hasRichStatusBarMarker(el) {
     }
 }
 
+function rescueUniqueInlineStyles(nodeToRemove, fallbackContainer) {
+    if (
+        typeof HTMLElement === 'undefined'
+        || !(nodeToRemove instanceof HTMLElement)
+        || !(fallbackContainer instanceof HTMLElement)
+        || !fallbackContainer.isConnected
+    ) {
+        return;
+    }
+    try {
+        const stylesToRescue = nodeToRemove.tagName === 'STYLE'
+            ? [nodeToRemove]
+            : Array.from(nodeToRemove.querySelectorAll('style'));
+        if (stylesToRescue.length === 0) {
+            return;
+        }
+        const existingCssSet = new Set(
+            Array.from(fallbackContainer.querySelectorAll('style'))
+                .map(s => normalizeCompactText(s.textContent))
+                .filter(Boolean),
+        );
+        for (const styleEl of stylesToRescue) {
+            const cssText = String(styleEl.textContent || '').trim();
+            const compactCss = normalizeCompactText(cssText);
+            if (!compactCss || existingCssSet.has(compactCss)) {
+                continue;
+            }
+            const clonedStyle = document.createElement('style');
+            clonedStyle.textContent = cssText;
+            fallbackContainer.prepend(clonedStyle);
+            existingCssSet.add(compactCss);
+        }
+    } catch {
+        // ignore style rescue errors
+    }
+}
+
 /**
- * 获取直接挂载在 .mes_block 下、位于 .mes_text 之外的非原生第三方兄弟节点。
- * 严格排除酒馆原生节点、柏宝箱自身节点、ST-Purifier 按钮以及酒馆助手流式托管节点（当 .mes_text 被其隐藏时）。
+ * 获取直接挂载在 .mes_block（或 .mes）下、位于正文容器之外的非原生第三方状态栏候选节点。
+ * 严格排除酒馆原生节点、柏宝箱自身节点、ST-Purifier 按钮以及正在合法接管正文的 .TH-streaming。
  */
 function getExternalMesBlockNodes(mesEl) {
-    if (!(mesEl instanceof HTMLElement)) {
+    if (typeof HTMLElement === 'undefined' || !(mesEl instanceof HTMLElement)) {
         return [];
     }
     const mesBlock = mesEl.querySelector('.mes_block');
-    if (!(mesBlock instanceof HTMLElement)) {
-        return [];
-    }
-    const mesText = mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])');
-    const mesTextHiddenByStreaming = Boolean(mesText && (mesText.classList.contains('hidden!') || mesText.classList.contains('hidden')));
+    const mesText = mesBlock instanceof HTMLElement
+        ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+        : null;
+    const mesTextHiddenByStreaming = Boolean(
+        mesText && (
+            mesText.classList.contains('hidden!')
+            || mesText.classList.contains('hidden')
+            || mesText.classList.contains(MUTED_DUPLICATE_MES_TEXT_CLASS)
+        ),
+    );
 
     const external = [];
-    for (const child of Array.from(mesBlock.children)) {
-        if (!(child instanceof HTMLElement)) {
+
+    // 1. 检查直接挂载在 .mes 顶层（与 .mes_block 同级）的非原生外部节点
+    for (const topChild of Array.from(mesEl.children)) {
+        if (!(topChild instanceof HTMLElement)) {
             continue;
         }
-        if (child.matches(NATIVE_MES_BLOCK_CHILD_SELECTOR)) {
+        if (topChild.matches(NATIVE_MES_DIRECT_CHILD_SELECTOR)) {
             continue;
         }
-        // 酒馆助手流式渲染模式会将 .mes_text 隐藏并挂载 .TH-streaming，属于合法流式正文宿主，绝不误删
-        if (child.classList.contains('TH-streaming') && mesTextHiddenByStreaming) {
+        if (topChild.querySelector('#curEditTextarea, .edit_textarea')) {
             continue;
         }
-        external.push(child);
+        external.push(topChild);
     }
+
+    // 2. 检查挂载在 .mes_block 下的非原生兄弟节点
+    if (mesBlock instanceof HTMLElement) {
+        let activeStreamingKept = false;
+        for (const child of Array.from(mesBlock.children)) {
+            if (!(child instanceof HTMLElement)) {
+                continue;
+            }
+            if (child.matches(NATIVE_MES_BLOCK_CHILD_SELECTOR)) {
+                continue;
+            }
+            if (child.querySelector('#curEditTextarea, .edit_textarea')) {
+                continue;
+            }
+            // 酒馆助手流式渲染模式会将 .mes_text 隐藏并挂载唯一一个 .TH-streaming 作为合法正文宿主
+            if (child.classList.contains('TH-streaming') && mesTextHiddenByStreaming && !activeStreamingKept) {
+                activeStreamingKept = true;
+                continue;
+            }
+            external.push(child);
+        }
+    }
+
     return external;
 }
 
 function isLikelyExternalStatusBarNode(node, messageText) {
-    if (!(node instanceof HTMLElement)) {
+    if (typeof HTMLElement === 'undefined' || !(node instanceof HTMLElement)) {
         return false;
     }
 
-    // 1. 类名/属性/子结构明显是状态栏、报纸头或前端卡片
     if (hasRichStatusBarMarker(node)) {
         return true;
     }
@@ -281,7 +431,6 @@ function isLikelyExternalStatusBarNode(node, messageText) {
         return true;
     }
 
-    // 2. 可见文本命中当前消息原文中的自定义 XML 状态栏（如 <newspaper>...</newspaper>）
     const payloads = extractCustomXmlStatusPayloads(messageText);
     if (payloads.length > 0) {
         const compactExtText = normalizeCompactText(extractVisibleText(node));
@@ -293,168 +442,11 @@ function isLikelyExternalStatusBarNode(node, messageText) {
     return false;
 }
 
-/**
- * 在调用 updateMessageBlock 重绘 .mes_text 之前，先清理直接残留在 .mes_block 里的旧外部状态栏卡片，
- * 防止重绘后 .mes_text 产出新卡片而旧卡片继续挂在 .mes_block 外部导致双份与编辑框外残留。
- */
-function pruneExternalStatusBarsBeforeRefresh(mesElOrId, message) {
-    const mesEl = resolveMesElement(mesElOrId);
-    if (!mesEl) {
-        return 0;
-    }
-    const externalNodes = getExternalMesBlockNodes(mesEl);
-    if (externalNodes.length === 0) {
-        return 0;
-    }
-
-    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
-    let removed = 0;
-    for (const node of externalNodes) {
-        if (!isLikelyExternalStatusBarNode(node, messageText)) {
-            continue;
-        }
-        try {
-            node.remove();
-            removed += 1;
-        } catch {
-            // ignore
-        }
-    }
-    return removed;
-}
-
-/**
- * 渲染稳定后对单条楼层做无副作用去重：
- * 1. 若 .mes_block 外部可见状态栏卡片与 .mes_text 内已渲染内容重复，移除外部孤儿副本（确保编辑框外也不残留）；
- * 2. 若 .mes_block 外部堆叠了多份相同可见状态栏卡片，仅保留最新一份。
- */
-function reconcileDuplicateStatusBarsInMessage(mesElOrId, messageOverride = null) {
-    const mesEl = resolveMesElement(mesElOrId);
-    if (!mesEl || mesEl.querySelector('#curEditTextarea, .edit_textarea')) {
-        return 0;
-    }
-
-    const externalNodes = getExternalMesBlockNodes(mesEl);
-    if (externalNodes.length === 0) {
-        return 0;
-    }
-
-    const mesId = Number(mesEl.getAttribute('mesid'));
-    const message = messageOverride || (Number.isInteger(mesId) && mesId >= 0 ? getChatArray()[mesId] : null);
-    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
-    const mesText = mesEl.querySelector('.mes_block > .mes_text:not([data-bbt-gsp-hist-text="true"])')
-        || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
-
-    const mesTextVisible = Boolean(mesText instanceof HTMLElement && !isElementHiddenForDisplay(mesText));
-    const mesCompactText = mesTextVisible ? normalizeCompactText(extractVisibleText(mesText)) : '';
-    const mesHasRichMarker = Boolean(mesTextVisible && hasRichStatusBarMarker(mesText));
-    const payloads = extractCustomXmlStatusPayloads(messageText);
-
-    let removed = 0;
-    const survivingExternal = [];
-
-    for (const extNode of externalNodes) {
-        if (isElementHiddenForDisplay(extNode)) {
-            survivingExternal.push(extNode);
-            continue;
-        }
-
-        const extCompactText = normalizeCompactText(extractVisibleText(extNode));
-        const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
-        const extHasRichMarker = hasRichStatusBarMarker(extNode);
-
-        if (isExternalStatusBarDuplicateOfMesText({
-            extCompactText,
-            mesCompactText,
-            extIsStatusCard,
-            payloads,
-            extHasRichMarker,
-            mesHasRichMarker,
-        })) {
-            try {
-                extNode.remove();
-                removed += 1;
-                continue;
-            } catch {
-                // ignore
-            }
-        }
-
-        survivingExternal.push(extNode);
-    }
-
-    // 若 .mes_block 外部仍有多个内容完全相同的可见状态栏兄弟节点，仅保留最后一份
-    const seenBySig = new Map();
-    for (const extNode of survivingExternal) {
-        if (isElementHiddenForDisplay(extNode)) {
-            continue;
-        }
-        const extCompactText = normalizeCompactText(extractVisibleText(extNode));
-        const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
-        if (!extIsStatusCard && extCompactText.length < 10) {
-            continue;
-        }
-        const tag = String(extNode.tagName || '').toLowerCase();
-        const sig = extCompactText.length >= 6
-            ? `${tag}:${extCompactText}`
-            : (hasRichStatusBarMarker(extNode) ? `${tag}:rich:${String(extNode.className || '').trim()}` : '');
-        if (!sig) {
-            continue;
-        }
-        const prev = seenBySig.get(sig);
-        if (prev && prev !== extNode) {
-            try {
-                prev.remove();
-                removed += 1;
-            } catch {
-                // ignore
-            }
-        }
-        seenBySig.set(sig, extNode);
-    }
-
-    return removed;
-}
-
-/**
- * 编辑态保护：当某楼层打开铅笔编辑框（#curEditTextarea）时，隐藏挂在 .mes_block 外部的第三方状态栏节点，
- * 彻底杜绝“点了铅笔编辑框外边还挂着一张状态栏”的问题；退出编辑后自动恢复并做一次去重收敛。
- */
-function syncExternalStatusBarVisibilityForEditMode(mesEl) {
-    if (!(mesEl instanceof HTMLElement)) {
-        return;
-    }
-
-    const isEditing = Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
-    if (isEditing) {
-        const mesId = Number(mesEl.getAttribute('mesid'));
-        const message = Number.isInteger(mesId) && mesId >= 0 ? getChatArray()[mesId] : null;
-        const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
-        const externalNodes = getExternalMesBlockNodes(mesEl);
-        for (const node of externalNodes) {
-            if (isLikelyExternalStatusBarNode(node, messageText) || normalizeCompactText(extractVisibleText(node)).length >= 6) {
-                node.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
-            }
-        }
-        return;
-    }
-
-    const hiddenNodes = mesEl.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`);
-    if (hiddenNodes.length > 0) {
-        hiddenNodes.forEach(node => node.classList.remove(EDIT_HIDDEN_EXT_STATUSBAR_CLASS));
-        reconcileDuplicateStatusBarsInMessage(mesEl);
-    }
-}
-
-function hasUnmountedFrontendPreInMessage(mesEl) {
-    if (!(mesEl instanceof HTMLElement)) {
+function hasUnmountedFrontendPreInContainer(container) {
+    if (typeof HTMLElement === 'undefined' || !(container instanceof HTMLElement)) {
         return false;
     }
-    const mesText = mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
-    if (!(mesText instanceof HTMLElement)) {
-        return false;
-    }
-    const pres = mesText.querySelectorAll('pre');
+    const pres = container.querySelectorAll('pre');
     for (const pre of pres) {
         if (!(pre instanceof HTMLElement)) {
             continue;
@@ -479,13 +471,377 @@ function hasUnmountedFrontendPreInMessage(mesEl) {
     return false;
 }
 
+function hasUnmountedFrontendPreInMessage(mesEl) {
+    if (typeof HTMLElement === 'undefined' || !(mesEl instanceof HTMLElement)) {
+        return false;
+    }
+    const mesText = mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+    return hasUnmountedFrontendPreInContainer(mesText);
+}
+
+/**
+ * 协调同一楼层内酒馆原生 `.mes_text` 与酒馆助手 `.TH-streaming` 的互斥显隐：
+ * - 若 `.TH-streaming` 已被移除或为空，立即解除 `.mes_text` 上的静音隐藏类；
+ * - 若两者在非编辑态下异常同时可见：
+ *   1) 流式仍在吐字、或 `.TH-streaming` 内持有存活 iframe 且 `.mes_text` 含未挂载的裸 `<pre>` 前端代码时，
+ *      静音隐藏 `.mes_text`，同时防止顶部状态卡双份堆叠与底部裸代码外露；
+ *   2) 流式已结束、`.mes_text` 无裸前端代码且 `.TH-streaming` 无存活 iframe（典型无变量卡流式收尾残留）时，
+ *      移除陈旧的 `.TH-streaming` 残留层，保留干净的 `.mes_text`。
+ */
+function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
+    if (typeof HTMLElement === 'undefined' || !(mesEl instanceof HTMLElement)) {
+        return 0;
+    }
+    const mesBlock = mesEl.querySelector('.mes_block');
+    if (!(mesBlock instanceof HTMLElement)) {
+        return 0;
+    }
+    const mesText = mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])');
+    if (!(mesText instanceof HTMLElement)) {
+        return 0;
+    }
+
+    const streamingEls = Array.from(mesBlock.querySelectorAll(':scope > .TH-streaming'));
+    if (streamingEls.length === 0) {
+        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        return 0;
+    }
+
+    let removed = 0;
+    // 若异常挂载了多个 .TH-streaming，仅保留最后一个
+    while (streamingEls.length > 1) {
+        const stale = streamingEls.shift();
+        if (stale instanceof HTMLElement) {
+            rescueUniqueInlineStyles(stale, mesText);
+            stale.remove();
+            removed += 1;
+        }
+    }
+
+    const thStreaming = streamingEls[0];
+    if (!(thStreaming instanceof HTMLElement)) {
+        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        return removed;
+    }
+
+    const thVisibleAndNonEmpty = !isElementHiddenForDisplay(thStreaming)
+        && (
+            normalizeCompactText(extractVisibleText(thStreaming)).length > 0
+            || Boolean(thStreaming.querySelector('iframe, .TH-render'))
+        );
+
+    if (!thVisibleAndNonEmpty) {
+        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        return removed;
+    }
+
+    const nativeMesTextHidden = mesText.hidden
+        || mesText.classList.contains('hidden')
+        || mesText.classList.contains('hidden!')
+        || mesText.style.display === 'none';
+
+    if (nativeMesTextHidden) {
+        return removed;
+    }
+
+    const streamingActive = isStreamingActivelyRunningForMes(mesId);
+    const thHasLiveIframe = Boolean(thStreaming.querySelector('iframe'));
+    const mesHasRawFrontendPre = hasUnmountedFrontendPreInContainer(mesText);
+
+    if (streamingActive || (thHasLiveIframe && mesHasRawFrontendPre)) {
+        mesText.classList.add(MUTED_DUPLICATE_MES_TEXT_CLASS);
+    } else if (!streamingActive && !thHasLiveIframe && !mesHasRawFrontendPre) {
+        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        rescueUniqueInlineStyles(thStreaming, mesText);
+        thStreaming.remove();
+        removed += 1;
+    }
+
+    return removed;
+}
+
+/**
+ * 清理单个可见正文容器（如 `.mes_text`）内部重复渲染的顶层状态栏卡片兄弟节点。
+ */
+function deduplicateIntraContainerStatusCards(container, payloads, rawMessageText) {
+    if (typeof HTMLElement === 'undefined' || !(container instanceof HTMLElement)) {
+        return 0;
+    }
+    const children = Array.from(container.children).filter(el => el instanceof HTMLElement);
+    if (children.length < 2) {
+        return 0;
+    }
+
+    const descriptors = children.map((child, index) => {
+        const tag = String(child.tagName || '').toLowerCase();
+        const isProtected = Boolean(
+            child.matches(PROTECTED_INTRA_BODY_CHILD_SELECTOR)
+            || child.querySelector('textarea, #curEditTextarea, .edit_textarea'),
+        );
+        const hasCodeOrIframe = Boolean(
+            tag === 'pre'
+            || tag === 'iframe'
+            || child.querySelector('pre, iframe, .TH-render'),
+        );
+        const isIgnorableSpacer = tag === 'br' || tag === 'hr' || tag === 'style' || tag === 'script' || tag === 'link';
+        const isHidden = !isIgnorableSpacer && isElementHiddenForDisplay(child);
+        const compactText = (isProtected || isIgnorableSpacer || isHidden)
+            ? ''
+            : normalizeCompactText(extractVisibleText(child));
+        const hasInlineStyleTag = Boolean(child.querySelector('style'));
+
+        return {
+            index,
+            tag,
+            isProtected,
+            isHidden,
+            hasCodeOrIframe,
+            isIgnorableSpacer,
+            hasInlineStyleTag,
+            compactText,
+        };
+    });
+
+    const duplicateIndices = findIntraContainerDuplicateIndices(descriptors, payloads, rawMessageText);
+    if (duplicateIndices.length === 0) {
+        return 0;
+    }
+
+    let removed = 0;
+    for (const idx of duplicateIndices) {
+        const target = children[idx];
+        if (!(target instanceof HTMLElement) || !target.isConnected) {
+            continue;
+        }
+        rescueUniqueInlineStyles(target, container);
+        target.remove();
+        removed += 1;
+    }
+    return removed;
+}
+
+/**
+ * 在调用 updateMessageBlock 重绘 .mes_text 之前，先清理残留在 .mes_block / .mes 里的旧外部状态栏卡片。
+ */
+function pruneExternalStatusBarsBeforeRefresh(mesElOrId, message) {
+    const mesEl = resolveMesElement(mesElOrId);
+    if (!mesEl) {
+        return 0;
+    }
+    const externalNodes = getExternalMesBlockNodes(mesEl);
+    if (externalNodes.length === 0) {
+        return 0;
+    }
+
+    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
+    const mesText = mesEl.querySelector('.mes_block > .mes_text:not([data-bbt-gsp-hist-text="true"])');
+    let removed = 0;
+    for (const node of externalNodes) {
+        if (!isLikelyExternalStatusBarNode(node, messageText)) {
+            continue;
+        }
+        try {
+            if (mesText instanceof HTMLElement) {
+                rescueUniqueInlineStyles(node, mesText);
+            }
+            node.remove();
+            removed += 1;
+        } catch {
+            // ignore
+        }
+    }
+    return removed;
+}
+
+/**
+ * 对单条楼层做全方位无副作用状态栏去重：
+ * 1. 协调 .TH-streaming 与 .mes_text 互斥显隐，清理无变量卡流式结束后的陈旧流式残留层；
+ * 2. 跨层去重：比对 .mes_block / .mes 外部卡片与所有可见正文容器（.mes_text 及可见 .TH-streaming），移除重复外部副本；
+ * 3. 外部兄弟去重：若 .mes_block 外部堆叠了多份相同状态栏卡片，仅保留一份；
+ * 4. 同层去重：若同一可见正文容器内部并排出现了两份文字完全一致的状态栏卡片（而原文该自定义标签仅出现 1 次），自动移除多余副本。
+ */
+function reconcileDuplicateStatusBarsInMessage(mesElOrId, messageOverride = null) {
+    if (isZeroInterferenceModeActive()) {
+        return 0;
+    }
+    const mesEl = resolveMesElement(mesElOrId);
+    if (!mesEl || mesEl.querySelector('#curEditTextarea, .edit_textarea')) {
+        return 0;
+    }
+
+    const mesId = Number(mesEl.getAttribute('mesid'));
+    const message = messageOverride || (Number.isInteger(mesId) && mesId >= 0 ? getChatArray()[mesId] : null);
+    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
+    const payloads = extractCustomXmlStatusPayloads(messageText);
+
+    let removed = reconcileStreamingAndMesTextMutex(mesEl, mesId);
+
+    const mesBlock = mesEl.querySelector('.mes_block');
+    const mesText = (mesBlock instanceof HTMLElement
+        ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+        : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+    const thStreaming = mesBlock instanceof HTMLElement
+        ? mesBlock.querySelector(':scope > .TH-streaming')
+        : null;
+
+    const visibleBodyContainers = [];
+    if (mesText instanceof HTMLElement && !isElementHiddenForDisplay(mesText)) {
+        visibleBodyContainers.push(mesText);
+    }
+    if (thStreaming instanceof HTMLElement && !isElementHiddenForDisplay(thStreaming)) {
+        visibleBodyContainers.push(thStreaming);
+    }
+
+    const bodyCompactTexts = visibleBodyContainers
+        .map(el => normalizeCompactText(extractVisibleText(el)))
+        .filter(Boolean);
+
+    const primaryStyleHost = visibleBodyContainers[0] || mesText || mesBlock;
+    const externalNodes = getExternalMesBlockNodes(mesEl);
+
+    if (externalNodes.length > 0) {
+        const survivingExternal = [];
+
+        for (const extNode of externalNodes) {
+            if (isElementHiddenForDisplay(extNode)) {
+                survivingExternal.push(extNode);
+                continue;
+            }
+
+            const extCompactText = normalizeCompactText(extractVisibleText(extNode));
+            const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
+
+            if (isExternalStatusBarDuplicateOfMesText({
+                extCompactText,
+                bodyCompactTexts,
+                extIsStatusCard,
+                payloads,
+            })) {
+                try {
+                    if (primaryStyleHost instanceof HTMLElement) {
+                        rescueUniqueInlineStyles(extNode, primaryStyleHost);
+                    }
+                    extNode.remove();
+                    removed += 1;
+                    continue;
+                } catch {
+                    // ignore
+                }
+            }
+
+            survivingExternal.push(extNode);
+        }
+
+        // 若外部仍有多个内容完全相同的可见状态栏兄弟节点，仅保留一份
+        const seenBySig = new Map();
+        for (const extNode of survivingExternal) {
+            if (isElementHiddenForDisplay(extNode)) {
+                continue;
+            }
+            const extCompactText = normalizeCompactText(extractVisibleText(extNode));
+            const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
+            if (!extIsStatusCard && extCompactText.length < 10) {
+                continue;
+            }
+            const tag = String(extNode.tagName || '').toLowerCase();
+            const sig = extCompactText.length >= 6
+                ? `${tag}:${extCompactText}`
+                : (hasRichStatusBarMarker(extNode) ? `${tag}:rich:${String(extNode.className || '').trim()}` : '');
+            if (!sig) {
+                continue;
+            }
+            const prev = seenBySig.get(sig);
+            if (prev && prev !== extNode) {
+                try {
+                    rescueUniqueInlineStyles(prev, extNode);
+                    prev.remove();
+                    removed += 1;
+                } catch {
+                    // ignore
+                }
+            }
+            seenBySig.set(sig, extNode);
+        }
+    }
+
+    // 同层去重：检查可见正文容器内部是否出现了双份重复状态卡（如两个相邻 <newspaper> 卡片）
+    const streamingActive = isStreamingActivelyRunningForMes(mesId);
+    for (const bodyContainer of visibleBodyContainers) {
+        if (streamingActive && bodyContainer.classList.contains('TH-streaming') && payloads.length === 0) {
+            continue;
+        }
+        removed += deduplicateIntraContainerStatusCards(bodyContainer, payloads, messageText);
+    }
+
+    return removed;
+}
+
+/**
+ * 编辑态 JS 同步辅助（配合 ensureHygieneStyle 中的 0ms 纯 CSS :has(#curEditTextarea) 规则形成双重保险）：
+ * - 进入编辑态时标记隐藏外部与编辑框外残留节点；
+ * - 退出编辑态时恢复标记并立即执行一次跨层/同层状态栏去重。
+ */
+function syncExternalStatusBarVisibilityForEditMode(mesEl) {
+    if (isZeroInterferenceModeActive() || typeof HTMLElement === 'undefined' || !(mesEl instanceof HTMLElement)) {
+        return;
+    }
+
+    const isEditing = Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
+    if (isEditing) {
+        const mesText = mesEl.querySelector('.mes_text');
+        if (mesText instanceof HTMLElement) {
+            mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+            for (const child of Array.from(mesText.children)) {
+                if (!(child instanceof HTMLElement)) {
+                    continue;
+                }
+                if (
+                    child.id === 'curEditTextarea'
+                    || child.classList.contains('edit_textarea')
+                    || child.tagName === 'TEXTAREA'
+                    || child.classList.contains('mes_edit_bottom_actions')
+                    || child.classList.contains('bai-bai-toolkit-message-edit-bottom-actions')
+                    || Boolean(child.querySelector('#curEditTextarea, .edit_textarea'))
+                ) {
+                    continue;
+                }
+                child.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+            }
+        }
+
+        const mesBlock = mesEl.querySelector('.mes_block');
+        if (mesBlock instanceof HTMLElement) {
+            mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((node) => {
+                node.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+            });
+        }
+
+        const externalNodes = getExternalMesBlockNodes(mesEl);
+        for (const node of externalNodes) {
+            node.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+        }
+        return;
+    }
+
+    const hiddenNodes = mesEl.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`);
+    if (hiddenNodes.length > 0) {
+        hiddenNodes.forEach(node => node.classList.remove(EDIT_HIDDEN_EXT_STATUSBAR_CLASS));
+        reconcileDuplicateStatusBarsInMessage(mesEl);
+    }
+}
+
 function scheduleManagedChatSurfaceFallbackIfNeeded(mesId) {
-    if (!isManagedTauriTavernChatSurface() || !Number.isInteger(mesId) || mesId < 0) {
+    if (
+        isZeroInterferenceModeActive()
+        || !isManagedTauriTavernChatSurface()
+        || !Number.isInteger(mesId)
+        || mesId < 0
+    ) {
         return;
     }
 
     const checkAndRedisplay = () => {
-        if (isGenerationCurrentlyActive()) {
+        if (isGenerationBusyForRedisplay()) {
             return;
         }
         const mesEl = getMessageElementById(mesId);
@@ -530,9 +886,7 @@ function scheduleManagedChatSurfaceFallbackIfNeeded(mesId) {
 }
 
 /**
- * 精准唤醒酒馆助手（JS-Slash-Runner）重新渲染前端/变量状态栏 iframe：
- * - 标准模式：发 MESSAGE_UPDATED（非流式 store）+ TH_REQUEST_RENDER_MESSAGE（酒馆助手私有事件，同时唤醒非流式与流式渲染且绝不惊动第三方普通状态栏脚本）；
- * - TauriTavern 2.5 托管 ChatSurface 模式：若刷新后仍残留未挂载的原始前端 <pre><code>，自动触发局部 redisplayChat 让宿主重新执行 prepareContent / mountRuntime。
+ * 精准唤醒酒馆助手（JS-Slash-Runner）重新渲染前端/变量状态栏 iframe。
  */
 async function wakeTavernHelperRenderForMessage(
     mesId,
@@ -582,8 +936,8 @@ async function wakeTavernHelperRenderForMessage(
     }
 }
 
-function schedulePostRefreshReconcile(mesId, message = null, delays = [80, 280]) {
-    if (!Number.isInteger(mesId) || mesId < 0) {
+function schedulePostRefreshReconcile(mesId, message = null, delays = [0, 80, 260, 650]) {
+    if (isZeroInterferenceModeActive() || !Number.isInteger(mesId) || mesId < 0) {
         return;
     }
 
@@ -593,8 +947,8 @@ function schedulePostRefreshReconcile(mesId, message = null, delays = [80, 280])
         existing.forEach(timer => clearTimeout(timer));
     }
 
-    const timers = delays.map((delay) => setTimeout(() => {
-        if (isGenerationCurrentlyActive()) {
+    const timers = delays.map(delay => setTimeout(() => {
+        if (isZeroInterferenceModeActive()) {
             return;
         }
         const mesEl = getMessageElementById(mesId);
@@ -603,17 +957,13 @@ function schedulePostRefreshReconcile(mesId, message = null, delays = [80, 280])
         }
         syncExternalStatusBarVisibilityForEditMode(mesEl);
         reconcileDuplicateStatusBarsInMessage(mesEl, message);
-    }, delay));
+    }, Math.max(0, Number(delay) || 0)));
 
     state.reconcileTimers.set(mesId, timers);
 }
 
 /**
- * 统一安全刷新单条消息 DOM：
- * 1. 先清理残留的外部 .mes_block 状态栏旧副本；
- * 2. 绕过流式正则跳过开关，调用宿主 updateMessageBlock 重建 .mes_text；
- * 3. 立即并延迟做外部状态栏去重收敛；
- * 4. 精准唤醒酒馆助手（含标准/流式/TauriTavern 托管 ChatSurface）渲染变量状态栏 iframe。
+ * 统一安全刷新单条消息 DOM。
  */
 async function safeRefreshMessageDisplay(
     mesId,
@@ -631,7 +981,7 @@ async function safeRefreshMessageDisplay(
     }
 
     const mesEl = getMessageElementById(mesId);
-    if (mesEl) {
+    if (mesEl && !isZeroInterferenceModeActive()) {
         pruneExternalStatusBarsBeforeRefresh(mesEl, message);
     }
 
@@ -649,7 +999,7 @@ async function safeRefreshMessageDisplay(
     await runWithStreamingDeferBypassed(() => updater(mesId, message));
 
     const refreshedMesEl = getMessageElementById(mesId);
-    if (refreshedMesEl) {
+    if (refreshedMesEl && !isZeroInterferenceModeActive()) {
         reconcileDuplicateStatusBarsInMessage(refreshedMesEl, message);
     }
 
@@ -660,7 +1010,9 @@ async function safeRefreshMessageDisplay(
         allowManagedRedisplay,
     });
 
-    schedulePostRefreshReconcile(mesId, message, [80, 280]);
+    if (!isZeroInterferenceModeActive()) {
+        schedulePostRefreshReconcile(mesId, message, [0, 80, 280, 700]);
+    }
     return true;
 }
 
@@ -674,12 +1026,26 @@ function ensureHygieneStyle() {
 .${EDIT_HIDDEN_EXT_STATUSBAR_CLASS} {
     display: none !important;
 }
+#chat .mes:not(:has(#curEditTextarea)):not(:has(.edit_textarea)) .mes_text.${MUTED_DUPLICATE_MES_TEXT_CLASS} {
+    display: none !important;
+}
+/* 铅笔编辑态 0ms 纯 CSS 铁律清场：彻底杜绝任何挂在 .mes / .mes_block / .TH-streaming 或 .mes_text 编辑框上方的状态栏残留 */
+#chat .mes:has(#curEditTextarea) > :not(.mes_block):not(.mesAvatarWrapper):not(.avatar):not(.swipe_left):not(.swipe_right):not(.swipeRightBlock):not(.del_checkbox):not(.mes_Select):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(input):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(.edit_textarea) > :not(.mes_block):not(.mesAvatarWrapper):not(.avatar):not(.swipe_left):not(.swipe_right):not(.swipeRightBlock):not(.del_checkbox):not(.mes_Select):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(input):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(#curEditTextarea) .TH-streaming,
+#chat .mes:has(.edit_textarea) .TH-streaming,
+#chat .mes:has(#curEditTextarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(.bbt-mps-wrap):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(.edit_textarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(.bbt-mps-wrap):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(#curEditTextarea) .mes_text > :not(#curEditTextarea):not(.edit_textarea):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions),
+#chat .mes:has(.edit_textarea) .mes_text > :not(#curEditTextarea):not(.edit_textarea):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions) {
+    display: none !important;
+}
 `;
     document.head.appendChild(style);
 }
 
 function syncAllEditingMessagesExternalStatusBars() {
-    if (typeof document === 'undefined') {
+    if (typeof document === 'undefined' || isZeroInterferenceModeActive()) {
         return;
     }
     const chatEl = document.getElementById('chat');
@@ -705,7 +1071,11 @@ function syncAllEditingMessagesExternalStatusBars() {
 }
 
 function ensureHygieneChatObserver(state) {
-    if (typeof document === 'undefined' || typeof MutationObserver !== 'function') {
+    if (
+        isZeroInterferenceModeActive()
+        || typeof document === 'undefined'
+        || typeof MutationObserver !== 'function'
+    ) {
         return;
     }
     const chatEl = document.getElementById('chat');
@@ -721,27 +1091,60 @@ function ensureHygieneChatObserver(state) {
     let editSyncScheduled = false;
 
     state.chatObserver = new MutationObserver((mutations) => {
+        if (isZeroInterferenceModeActive()) {
+            return;
+        }
         let shouldSyncEdit = false;
         const touchedMesIds = new Set();
 
         for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+                const target = mutation.target;
+                if (
+                    target instanceof HTMLElement
+                    && (target.classList.contains('mes_text') || target.classList.contains('TH-streaming'))
+                ) {
+                    const mesEl = target.closest('.mes[mesid]');
+                    const id = Number(mesEl?.getAttribute('mesid'));
+                    if (Number.isInteger(id) && id >= 0) {
+                        touchedMesIds.add(id);
+                    }
+                }
+                continue;
+            }
+
             if (mutation.type !== 'childList') {
                 continue;
             }
             const target = mutation.target;
-            if (target instanceof HTMLElement) {
-                if (target.classList.contains('mes_text') || target.classList.contains('mes_block')) {
-                    for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
-                        if (node instanceof HTMLElement && (node.id === 'curEditTextarea' || node.classList.contains('edit_textarea') || Boolean(node.querySelector?.('#curEditTextarea, .edit_textarea')))) {
-                            shouldSyncEdit = true;
-                        }
+            if (!(target instanceof HTMLElement)) {
+                continue;
+            }
+
+            if (
+                target.classList.contains('mes_text')
+                || target.classList.contains('mes_block')
+                || target.classList.contains('mes')
+                || target.classList.contains('TH-streaming')
+            ) {
+                for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
+                    if (
+                        node instanceof HTMLElement
+                        && (
+                            node.id === 'curEditTextarea'
+                            || node.classList.contains('edit_textarea')
+                            || Boolean(node.querySelector?.('#curEditTextarea, .edit_textarea'))
+                        )
+                    ) {
+                        shouldSyncEdit = true;
                     }
-                    if (target.classList.contains('mes_block') && mutation.addedNodes.length > 0 && !isGenerationCurrentlyActive()) {
-                        const mesEl = target.closest('.mes[mesid]');
-                        const id = Number(mesEl?.getAttribute('mesid'));
-                        if (Number.isInteger(id) && id >= 0) {
-                            touchedMesIds.add(id);
-                        }
+                }
+
+                if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
+                    const mesEl = target.classList.contains('mes') ? target : target.closest('.mes[mesid]');
+                    const id = Number(mesEl?.getAttribute('mesid'));
+                    if (Number.isInteger(id) && id >= 0 && !isStreamingActivelyRunningForMes(id)) {
+                        touchedMesIds.add(id);
                     }
                 }
             }
@@ -756,22 +1159,98 @@ function ensureHygieneChatObserver(state) {
         }
 
         if (touchedMesIds.size > 0) {
-            touchedMesIds.forEach(id => schedulePostRefreshReconcile(id, null, [60, 260]));
+            touchedMesIds.forEach(id => schedulePostRefreshReconcile(id, null, [30, 220]));
         }
     });
 
-    state.chatObserver.observe(chatEl, { childList: true, subtree: true });
+    state.chatObserver.observe(chatEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class'],
+    });
+}
+
+function scheduleThrottledStreamingTailReconcile() {
+    if (isZeroInterferenceModeActive()) {
+        return;
+    }
+    const state = getHygieneState();
+    const now = Date.now();
+    const runCheck = () => {
+        state.streamThrottleTimer = null;
+        state.lastStreamReconcileAt = Date.now();
+        if (isZeroInterferenceModeActive()) {
+            return;
+        }
+        ensureHygieneChatObserver(state);
+        const chatArr = getChatArray();
+        if (chatArr.length === 0) {
+            return;
+        }
+        const mesId = chatArr.length - 1;
+        const message = chatArr[mesId];
+        const rawText = String(message?.extra?.display_text ?? message?.mes ?? '');
+        // 仅在消息已包含闭合标签（例如 </newspaper> 或 </content>）时于流式尾段介入去重，零额外开销
+        if (!rawText.includes('</')) {
+            return;
+        }
+        const mesEl = getMessageElementById(mesId);
+        if (mesEl) {
+            reconcileDuplicateStatusBarsInMessage(mesEl, message);
+        }
+    };
+
+    if (now - state.lastStreamReconcileAt >= STREAM_RECONCILE_THROTTLE_MS) {
+        runCheck();
+    } else if (!state.streamThrottleTimer) {
+        state.streamThrottleTimer = setTimeout(
+            runCheck,
+            Math.max(40, STREAM_RECONCILE_THROTTLE_MS - (now - state.lastStreamReconcileAt)),
+        );
+    }
 }
 
 /**
- * 安装轻量级常驻状态栏卫生守护（独立于「未隐藏楼层自动补救」开关，始终生效）：
- * - 绝不改动 .mes_text 正文或变量状态栏 iframe；
- * - 仅在楼层渲染稳定后清理 .mes_block 外部重复状态栏，并在点击铅笔编辑时自动隐藏外部残留状态栏。
+ * 安装常驻状态栏卫生守护（当未开启「聊天渲染排查隔离模式」时生效）。
  */
 function installMessageStatusBarHygiene() {
+    if (isZeroInterferenceModeActive()) {
+        uninstallMessageStatusBarHygiene();
+        return;
+    }
+
     const state = getHygieneState();
     ensureHygieneStyle();
     ensureHygieneChatObserver(state);
+
+    if (!state.docClickHandler && typeof document !== 'undefined') {
+        state.docClickHandler = (event) => {
+            if (isZeroInterferenceModeActive()) {
+                return;
+            }
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target) {
+                return;
+            }
+            const editTrigger = target.closest(
+                '.mes_edit, .mes_edit_done, .mes_edit_cancel, .bai-bai-toolkit-message-edit-bottom-actions button',
+            );
+            if (!(editTrigger instanceof HTMLElement)) {
+                return;
+            }
+            const mesEl = editTrigger.closest('#chat .mes[mesid]');
+            const mesId = Number(mesEl?.getAttribute('mesid'));
+            ensureHygieneChatObserver(state);
+            setTimeout(() => {
+                syncAllEditingMessagesExternalStatusBars();
+                if (Number.isInteger(mesId) && mesId >= 0) {
+                    schedulePostRefreshReconcile(mesId, null, [0, 90, 320]);
+                }
+            }, 0);
+        };
+        document.addEventListener('click', state.docClickHandler, true);
+    }
 
     if (state.installed) {
         return;
@@ -779,42 +1258,58 @@ function installMessageStatusBarHygiene() {
 
     const ctx = getStContext();
     const eventSource = scriptModule.eventSource || ctx?.eventSource;
-    const eventTypes = scriptModule.event_types || ctx?.eventTypes || ctx?.event_types;
+    const eventTypes = scriptModule.event_types || ctx?.eventTypes || ctx?.event_types || {};
 
-    if (eventSource && typeof eventSource.on === 'function' && eventTypes) {
+    if (eventSource && typeof eventSource.on === 'function') {
+        const registeredNames = new Set();
         const register = (eventName, handler) => {
-            if (!eventName) {
+            if (!eventName || registeredNames.has(eventName)) {
                 return;
             }
+            registeredNames.add(eventName);
             eventSource.on(eventName, handler);
             state.eventHandlers.push({ eventName, handler });
         };
 
         const handleMessageSettled = (mesId) => {
+            ensureHygieneChatObserver(state);
             const parsed = Number(mesId);
             if (Number.isInteger(parsed) && parsed >= 0) {
-                schedulePostRefreshReconcile(parsed, null, [120, 420]);
+                schedulePostRefreshReconcile(parsed, null, [0, 80, 260, 650, 1300]);
             }
         };
 
-        register(eventTypes.CHARACTER_MESSAGE_RENDERED, handleMessageSettled);
-        register(eventTypes.MESSAGE_UPDATED, handleMessageSettled);
-        register(eventTypes.MESSAGE_EDITED, handleMessageSettled);
-        register(eventTypes.MESSAGE_SWIPED, handleMessageSettled);
-        register(eventTypes.GENERATION_ENDED, () => {
+        const handleGenerationSettled = () => {
+            ensureHygieneChatObserver(state);
             const chatArr = getChatArray();
             if (chatArr.length > 0) {
-                schedulePostRefreshReconcile(chatArr.length - 1, null, [180, 520]);
+                schedulePostRefreshReconcile(chatArr.length - 1, null, [0, 90, 300, 750, 1500]);
             }
-        });
-        register(eventTypes.CHAT_CHANGED, () => {
+        };
+
+        const handleChatContainerLifecycle = () => {
             for (const timers of state.reconcileTimers.values()) {
                 timers.forEach(timer => clearTimeout(timer));
             }
             state.reconcileTimers.clear();
             ensureHygieneChatObserver(state);
-        });
-        register(eventTypes.CHAT_LOADED, () => {
+            const chatArr = getChatArray();
+            if (chatArr.length > 0) {
+                schedulePostRefreshReconcile(chatArr.length - 1, null, [120, 450]);
+            }
+        };
+
+        register(eventTypes.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered', handleMessageSettled);
+        register(eventTypes.MESSAGE_UPDATED || 'message_updated', handleMessageSettled);
+        register(eventTypes.MESSAGE_EDITED || 'message_edited', handleMessageSettled);
+        register(eventTypes.MESSAGE_SWIPED || 'message_swiped', handleMessageSettled);
+        register(eventTypes.STREAM_TOKEN_RECEIVED || 'stream_token_received', scheduleThrottledStreamingTailReconcile);
+        register(eventTypes.GENERATION_ENDED || 'generation_ended', handleGenerationSettled);
+        register(eventTypes.GENERATION_STOPPED || 'generation_stopped', handleGenerationSettled);
+        register(eventTypes.APP_READY || 'app_ready', handleChatContainerLifecycle);
+        register(eventTypes.CHAT_CHANGED || 'chat_id_changed', handleChatContainerLifecycle);
+        register(eventTypes.CHAT_LOADED || 'chatLoaded', handleChatContainerLifecycle);
+        register(eventTypes.MORE_MESSAGES_LOADED || 'more_messages_loaded', () => {
             ensureHygieneChatObserver(state);
         });
     }
@@ -822,9 +1317,245 @@ function installMessageStatusBarHygiene() {
     state.installed = true;
 }
 
+/**
+ * 彻底卸载状态栏卫生守护（供「聊天渲染排查隔离模式」实现 100% 零后台干预）。
+ */
+function uninstallMessageStatusBarHygiene() {
+    const state = getHygieneState();
+
+    for (const timers of state.reconcileTimers.values()) {
+        if (Array.isArray(timers)) {
+            timers.forEach(timer => clearTimeout(timer));
+        }
+    }
+    state.reconcileTimers.clear();
+
+    if (state.streamThrottleTimer) {
+        clearTimeout(state.streamThrottleTimer);
+        state.streamThrottleTimer = null;
+    }
+
+    state.chatObserver?.disconnect();
+    state.chatObserver = null;
+    state.observedChatEl = null;
+
+    if (state.docClickHandler && typeof document !== 'undefined') {
+        document.removeEventListener('click', state.docClickHandler, true);
+        state.docClickHandler = null;
+    }
+
+    const ctx = getStContext();
+    const eventSource = scriptModule.eventSource || ctx?.eventSource;
+    for (const entry of state.eventHandlers || []) {
+        eventSource?.removeListener?.(entry.eventName, entry.handler);
+    }
+    state.eventHandlers = [];
+    state.installed = false;
+
+    if (typeof document !== 'undefined') {
+        document.getElementById(HYGIENE_STYLE_ID)?.remove();
+        document.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`).forEach((el) => {
+            el.classList.remove(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+        });
+        document.querySelectorAll(`.${MUTED_DUPLICATE_MES_TEXT_CLASS}`).forEach((el) => {
+            el.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        });
+    }
+}
+
+function applyMessageStatusBarHygiene() {
+    if (isZeroInterferenceModeActive()) {
+        uninstallMessageStatusBarHygiene();
+    } else {
+        installMessageStatusBarHygiene();
+    }
+}
+
+function serializeDomElementForDiagnostic(el, payloads, depth = 0, budget = { count: 0, maxNodes: 90 }) {
+    if (
+        typeof HTMLElement === 'undefined'
+        || !(el instanceof HTMLElement)
+        || depth > 5
+        || budget.count >= budget.maxNodes
+    ) {
+        return null;
+    }
+    budget.count += 1;
+
+    const tag = String(el.tagName || '').toLowerCase();
+    const id = el.id ? String(el.id) : '';
+    const classes = Array.from(el.classList || []).slice(0, 10);
+
+    const attrs = {};
+    for (const attrName of ['mesid', 'is_user', 'is_system', 'open', 'data-mode', 'data-status', 'data-bbt-gsp-hist-text']) {
+        if (el.hasAttribute(attrName)) {
+            attrs[attrName] = el.getAttribute(attrName) ?? 'true';
+        }
+    }
+
+    let hiddenState = '';
+    if (el.hidden) {
+        hiddenState = 'attr';
+    } else if (el.classList.contains('hidden!')) {
+        hiddenState = 'class:hidden!';
+    } else if (el.classList.contains('hidden')) {
+        hiddenState = 'class:hidden';
+    } else if (el.style.display === 'none') {
+        hiddenState = 'style:none';
+    } else if (isElementHiddenForDisplay(el)) {
+        hiddenState = 'computed:none';
+    }
+
+    const skipText = tag === 'style' || tag === 'script' || tag === 'textarea';
+    const compactText = skipText ? '' : normalizeCompactText(extractVisibleText(el));
+    const textLen = compactText.length;
+    const textHash = textLen > 0 ? hashCompactText(compactText) : '';
+    const matchedPayload = textLen > 0 ? findMatchingStatusPayload(compactText, payloads) : null;
+
+    const htmlChildren = Array.from(el.children).filter(child => child instanceof HTMLElement);
+    const serializedChildren = [];
+    if (depth < 5 && tag !== 'svg' && tag !== 'style' && tag !== 'script') {
+        for (const child of htmlChildren) {
+            if (budget.count >= budget.maxNodes) {
+                break;
+            }
+            const childNode = serializeDomElementForDiagnostic(child, payloads, depth + 1, budget);
+            if (childNode) {
+                serializedChildren.push(childNode);
+            }
+        }
+    }
+
+    return {
+        tag,
+        id,
+        classes,
+        attrs,
+        hiddenState,
+        textLen,
+        textHash,
+        matchedXmlTag: matchedPayload?.tag || '',
+        childCount: htmlChildren.length,
+        children: serializedChildren,
+    };
+}
+
+/**
+ * 构建当前对话末楼（以及任何正在打开铅笔编辑框的楼层）的零隐私脱敏 DOM 结构快照。
+ */
+function buildLatestFloorsDomDiagnosticSnapshot() {
+    const flags = {
+        zeroInterference: isZeroInterferenceModeActive(),
+        streamingRegexDefer: settings.streamingRegexDeferEnabled !== false,
+        statusBarAutoRecover: settings.statusBarAutoRecoverEnabled !== false,
+        hiddenFloorFold: settings.hiddenFloorFrontendFoldEnabled !== false,
+        generationSwipePreview: settings.generationSwipePreviewEnabled !== false,
+        longChatDomOpt: Boolean(settings.longChatDomRenderOptimizationEnabled),
+        completionScroll: settings.messageCompletionScrollToMiddleEnabled !== false,
+        modelPresetSlip: settings.modelPresetSlipEnabled === true,
+    };
+
+    const floors = [];
+    if (typeof document !== 'undefined') {
+        const chatEl = document.getElementById('chat');
+        if (chatEl instanceof HTMLElement) {
+            const allMes = Array.from(chatEl.querySelectorAll('.mes')).filter(el => el instanceof HTMLElement);
+            const targetSet = new Set();
+
+            // 包含所有正在编辑中的楼层 + 最后 2 个楼层
+            for (const mesEl of allMes) {
+                if (mesEl.querySelector('#curEditTextarea, .edit_textarea')) {
+                    targetSet.add(mesEl);
+                }
+            }
+            for (const mesEl of allMes.slice(-2)) {
+                targetSet.add(mesEl);
+            }
+
+            const chatArr = getChatArray();
+            for (const mesEl of targetSet) {
+                const rawMesId = mesEl.getAttribute('mesid');
+                const mesId = rawMesId !== null && rawMesId !== '' ? Number(rawMesId) : -1;
+                const message = Number.isInteger(mesId) && mesId >= 0 ? chatArr[mesId] : null;
+                const rawText = String(message?.extra?.display_text ?? message?.mes ?? '');
+                const payloads = extractCustomXmlStatusPayloads(rawText);
+                const xmlTagMap = new Map();
+                for (const p of payloads) {
+                    if (!xmlTagMap.has(p.tag)) {
+                        xmlTagMap.set(p.tag, p.occurrenceCount || 1);
+                    }
+                }
+                const xmlTags = Array.from(xmlTagMap.entries()).map(([tag, count]) => ({ tag, count }));
+                const totalSwipes = Array.isArray(message?.swipes) ? message.swipes.length : 1;
+                const swipeId = Number.isInteger(message?.swipe_id) ? message.swipe_id + 1 : 1;
+
+                floors.push({
+                    mesId: rawMesId ?? 'unassigned',
+                    isUser: Boolean(message?.is_user || mesEl.getAttribute('is_user') === 'true'),
+                    isSystem: Boolean(message?.is_system || mesEl.getAttribute('is_system') === 'true'),
+                    swipeInfo: `${swipeId}/${totalSwipes}`,
+                    isEditing: Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea')),
+                    rawLen: rawText.length,
+                    xmlTags,
+                    tree: serializeDomElementForDiagnostic(mesEl, payloads, 0, { count: 0, maxNodes: 95 }),
+                });
+            }
+        }
+    }
+
+    return formatSanitizedDomDiagnosticReport({
+        version: EXTENSION_VERSION,
+        timestamp: new Date().toISOString(),
+        managedSurface: isManagedTauriTavernChatSurface(),
+        flags,
+        floors,
+    });
+}
+
+async function copyTextToClipboardCompat(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // fallback to textarea execCommand below (important for Tauri WebView)
+        }
+    }
+    if (typeof document === 'undefined') {
+        return false;
+    }
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return Boolean(ok);
+    } catch {
+        return false;
+    }
+}
+
+async function copyLatestFloorDomDiagnosticSnapshot() {
+    const report = buildLatestFloorsDomDiagnosticSnapshot();
+    const copied = await copyTextToClipboardCompat(report);
+    return { copied, report };
+}
+
 export {
     EDIT_HIDDEN_EXT_STATUSBAR_CLASS,
+    MUTED_DUPLICATE_MES_TEXT_CLASS,
     TH_REQUEST_RENDER_MESSAGE_EVENT,
+    applyMessageStatusBarHygiene,
+    buildLatestFloorsDomDiagnosticSnapshot,
+    copyLatestFloorDomDiagnosticSnapshot,
     getExternalMesBlockNodes,
     hasUnmountedFrontendPreInMessage,
     installMessageStatusBarHygiene,
@@ -835,5 +1566,6 @@ export {
     safeRefreshMessageDisplay,
     schedulePostRefreshReconcile,
     syncExternalStatusBarVisibilityForEditMode,
+    uninstallMessageStatusBarHygiene,
     wakeTavernHelperRenderForMessage,
 };

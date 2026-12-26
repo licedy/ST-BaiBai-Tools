@@ -27,6 +27,7 @@ import {
     getExternalMesBlockNodes,
     isLikelyExternalStatusBarNode,
     safeRefreshMessageDisplay,
+    schedulePostRefreshReconcile,
 } from './messageRefreshSafe.js';
 import { refreshModelPresetSlipForMessage } from './modelPresetSlip.js';
 import {
@@ -39,7 +40,12 @@ import { extensionState, LOG_PREFIX, settings } from './state.js';
 const GENERATION_SWIPE_IFRAME_SWIPE_MSG_TYPE = 'bai_bai_toolkit_gsp_iframe_swipe';
 const BG_SINK_ID = 'bbt-gsp-bg-sink';
 const STREAMING_PROCESSOR_SHIELD_FLAG = '__baiBaiToolkitGenerationSwipeShieldPatched';
+const STREAMING_PROCESSOR_SHIELD_ORIG_KEY = '__baiBaiToolkitGenerationSwipeShieldOriginals';
 const IFRAME_TOUCH_BRIDGED_FLAG = '__bbtGspTouchBridged';
+
+function isGenerationSwipePreviewActive() {
+    return settings.generationSwipePreviewEnabled !== false && settings.chatRenderZeroInterferenceEnabled !== true;
+}
 
 function getPreviewState() {
     return extensionState[GENERATION_SWIPE_PREVIEW_STATE_KEY] ??= {
@@ -383,10 +389,12 @@ function parkLiveNodesToBackground(session, mesEl) {
     const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
     const liveExternalStatusNodes = getExternalMesBlockNodes(mesEl)
         .filter(node => isLikelyExternalStatusBarNode(node, messageText));
+    const liveThStreamingNodes = Array.from(mesBlock.querySelectorAll(':scope > .TH-streaming'));
 
     const nodesToParkSet = new Set([
         ...liveReasoningDetails,
         ...liveExternalStatusNodes,
+        ...liveThStreamingNodes,
         liveMesText,
     ]);
     const orderedNodesToPark = Array.from(mesBlock.children).filter(node => nodesToParkSet.has(node));
@@ -431,7 +439,7 @@ function restoreLiveNodesFromBackground(session, mesEl) {
         const nodesToRestore = [];
 
         if (session.bgProxyBlock instanceof HTMLElement) {
-            // 把代理块内可能由流式新挂载的所有节点按原顺序迁回，同时对 .mes_text / .mes_reasoning_details 去重（只保留最新一份）
+            // 把代理块内可能由流式新挂载的所有节点按原顺序迁回，同时对 .mes_text / .mes_reasoning_details / .TH-streaming 去重（只保留最新一份）
             const rawChildren = Array.from(session.bgProxyBlock.childNodes);
             const liveTextNodes = rawChildren.filter(
                 node => node instanceof HTMLElement && node.classList.contains('mes_text'),
@@ -441,6 +449,10 @@ function restoreLiveNodesFromBackground(session, mesEl) {
                 node => node instanceof HTMLElement && node.classList.contains('mes_reasoning_details'),
             );
             const latestLiveReasoning = liveReasoningNodes.length > 0 ? liveReasoningNodes[liveReasoningNodes.length - 1] : null;
+            const liveStreamingNodes = rawChildren.filter(
+                node => node instanceof HTMLElement && node.classList.contains('TH-streaming'),
+            );
+            const latestLiveStreaming = liveStreamingNodes.length > 0 ? liveStreamingNodes[liveStreamingNodes.length - 1] : null;
 
             for (const node of rawChildren) {
                 if (node instanceof HTMLElement && node.classList.contains('mes_text') && node !== latestLiveText) {
@@ -449,6 +461,10 @@ function restoreLiveNodesFromBackground(session, mesEl) {
                     continue;
                 }
                 if (node instanceof HTMLElement && node.classList.contains('mes_reasoning_details') && node !== latestLiveReasoning) {
+                    node.remove();
+                    continue;
+                }
+                if (node instanceof HTMLElement && node.classList.contains('TH-streaming') && node !== latestLiveStreaming) {
                     node.remove();
                     continue;
                 }
@@ -473,6 +489,14 @@ function restoreLiveNodesFromBackground(session, mesEl) {
                     if (!nodesToRestore.includes(existingText)) {
                         cleanupFrontendBlocksInContainer(existingText);
                         existingText.remove();
+                    }
+                });
+            }
+            const restoringHasStreaming = nodesToRestore.some(node => node instanceof HTMLElement && node.classList.contains('TH-streaming'));
+            if (restoringHasStreaming) {
+                mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((existingStream) => {
+                    if (!nodesToRestore.includes(existingStream)) {
+                        existingStream.remove();
                     }
                 });
             }
@@ -535,26 +559,28 @@ function runWithBackgroundProxyActive(session, callback) {
 }
 
 function ensureStreamingProcessorShielded(processor = getActiveStreamingProcessor()) {
-    if (!processor || typeof processor !== 'object' || processor[STREAMING_PROCESSOR_SHIELD_FLAG]) {
+    if (
+        !isGenerationSwipePreviewActive()
+        || !processor
+        || typeof processor !== 'object'
+        || processor[STREAMING_PROCESSOR_SHIELD_FLAG]
+    ) {
         return;
     }
 
-    Object.defineProperty(processor, STREAMING_PROCESSOR_SHIELD_FLAG, {
-        value: true,
-        configurable: true,
-        enumerable: false,
-    });
+    const originals = {};
 
     const wrapSyncDomWriter = (methodName, markRefreshOnCall = false) => {
         if (typeof processor[methodName] !== 'function') {
             return;
         }
         const original = processor[methodName];
-        processor[methodName] = function (...args) {
+        const wrapped = function (...args) {
             const state = getPreviewState();
             const session = state.session;
             if (
-                session
+                isGenerationSwipePreviewActive()
+                && session
                 && isSessionPeeking(session)
                 && session.liveParked
                 && Number(this?.messageId) === session.mesId
@@ -566,21 +592,21 @@ function ensureStreamingProcessorShielded(processor = getActiveStreamingProcesso
             }
             return original.apply(this, args);
         };
+        originals[methodName] = { original, wrapped };
+        processor[methodName] = wrapped;
     };
 
-    // async 方法（onProgressStreaming / onReasoningStreaming / onFinishStreaming）绝不包在同步切换 mesid 的 try/finally 里，
-    // 否则遇到第一个 await 就会提前把 mesid 换回前台，引发异步写入错位与外部状态栏双份挂载；
-    // 仅标记需补刷，真实 DOM 隔离由同步 writeMesText / updateReasoningUI + mesBlockObserver 完成。
     const wrapAsyncLifecycleMethod = (methodName, markRefreshOnCall = false) => {
         if (typeof processor[methodName] !== 'function') {
             return;
         }
         const original = processor[methodName];
-        processor[methodName] = function (...args) {
+        const wrapped = function (...args) {
             const state = getPreviewState();
             const session = state.session;
             if (
                 markRefreshOnCall
+                && isGenerationSwipePreviewActive()
                 && session
                 && isSessionPeeking(session)
                 && session.liveParked
@@ -590,6 +616,8 @@ function ensureStreamingProcessorShielded(processor = getActiveStreamingProcesso
             }
             return original.apply(this, args);
         };
+        originals[methodName] = { original, wrapped };
+        processor[methodName] = wrapped;
     };
 
     wrapSyncDomWriter('writeMesText', false);
@@ -597,6 +625,56 @@ function ensureStreamingProcessorShielded(processor = getActiveStreamingProcesso
     wrapAsyncLifecycleMethod('onProgressStreaming', true);
     wrapAsyncLifecycleMethod('onReasoningStreaming', false);
     wrapAsyncLifecycleMethod('onFinishStreaming', true);
+
+    Object.defineProperty(processor, STREAMING_PROCESSOR_SHIELD_FLAG, {
+        value: true,
+        configurable: true,
+        enumerable: false,
+    });
+    Object.defineProperty(processor, STREAMING_PROCESSOR_SHIELD_ORIG_KEY, {
+        value: originals,
+        configurable: true,
+        enumerable: false,
+    });
+
+    const state = getPreviewState();
+    if (!(state.shieldedProcessors instanceof Set)) {
+        state.shieldedProcessors = new Set();
+    }
+    state.shieldedProcessors.add(processor);
+}
+
+function unshieldAllStreamingProcessors() {
+    const state = getPreviewState();
+    const candidates = new Set(state.shieldedProcessors instanceof Set ? state.shieldedProcessors : []);
+    const active = getActiveStreamingProcessor();
+    if (active && typeof active === 'object') {
+        candidates.add(active);
+    }
+
+    for (const processor of candidates) {
+        if (!processor || typeof processor !== 'object' || !processor[STREAMING_PROCESSOR_SHIELD_FLAG]) {
+            continue;
+        }
+        const originals = processor[STREAMING_PROCESSOR_SHIELD_ORIG_KEY];
+        if (originals && typeof originals === 'object') {
+            for (const [methodName, pair] of Object.entries(originals)) {
+                if (pair && processor[methodName] === pair.wrapped) {
+                    processor[methodName] = pair.original;
+                }
+            }
+        }
+        try {
+            delete processor[STREAMING_PROCESSOR_SHIELD_FLAG];
+            delete processor[STREAMING_PROCESSOR_SHIELD_ORIG_KEY];
+        } catch {
+            // ignore
+        }
+    }
+
+    if (state.shieldedProcessors instanceof Set) {
+        state.shieldedProcessors.clear();
+    }
 }
 
 function attachSameOriginIframeSwipePassthrough(container) {
@@ -752,7 +830,7 @@ function installMesBlockIntegrityObserver(session, mesEl) {
             session.isApplyingDom = true;
             try {
                 // 把酒馆异步塞进来的实时节点收进后台代理，防止重复
-                currentBlock.querySelectorAll(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"]), :scope > .mes_reasoning_details:not([data-bbt-gsp-hist-reasoning="true"])').forEach((node) => {
+                currentBlock.querySelectorAll(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"]), :scope > .mes_reasoning_details:not([data-bbt-gsp-hist-reasoning="true"]), :scope > .TH-streaming').forEach((node) => {
                     if (session.bgProxyBlock instanceof HTMLElement) {
                         session.bgProxyBlock.appendChild(node);
                     } else {
@@ -938,6 +1016,8 @@ function teardownSession({ restoreCounter = true, refreshLiveDom = false } = {})
             const message = chatArr[session.mesId];
             if (refreshLiveDom && message && message === session.messageRef) {
                 refreshNativeLiveMessage(session.mesId, message);
+            } else if (message) {
+                schedulePostRefreshReconcile(session.mesId, message, [0, 90, 300]);
             }
             if (restoreCounter) {
                 syncNativeCounterText(mesEl, session.mesId);
@@ -1217,7 +1297,7 @@ async function commitCurrentPreviewSwipeAfterGeneration() {
 }
 
 function handleGenerationStarted(type, _options, dryRun) {
-    if (dryRun || settings.generationSwipePreviewEnabled === false) {
+    if (dryRun || !isGenerationSwipePreviewActive()) {
         return;
     }
 
@@ -1724,11 +1804,13 @@ function uninstallGenerationSwipePreview() {
         eventSource?.removeListener?.(entry.eventName, entry.handler);
     }
     state.eventHandlers = [];
+    unshieldAllStreamingProcessors();
+    document.getElementById(BG_SINK_ID)?.remove();
     state.installed = false;
 }
 
 function applyGenerationSwipePreview() {
-    const enabled = settings.generationSwipePreviewEnabled !== false;
+    const enabled = isGenerationSwipePreviewActive();
     ensureGenerationSwipePreviewStyle(enabled);
 
     if (enabled) {

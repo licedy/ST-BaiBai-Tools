@@ -2,6 +2,21 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.14] - 2026-12-26
+### 全拓扑双状态栏自动消重（兼容无变量卡）、编辑态 0ms 纯 CSS 清场 & 免 F12 排查隔离工具
+- **全位置双状态栏消重与流式收尾追赶（`src/chat/messageRefreshSafeCore.js`、`src/chat/messageRefreshSafe.js`）**：
+  - **修复 `.TH-streaming` 激活期 `.mes_text.hidden!` 致盲问题**：跨层消重同时比对 `.mes` / `.mes_block` 外部节点与所有可见正文容器（`.mes_text` 与 `.TH-streaming`），不依赖固定类名；协调 `.TH-streaming` 与 `.mes_text` 互斥显隐，自动清理无变量卡流式结束后的陈旧流式残留层。
+  - **新增同层重复状态卡消重**：当同一可见正文容器内部出现两份文字完全一致的顶层状态卡（而消息原文中该 `<newspaper>` 等自定义 XML 标签仅出现 1 次）时，自动移除多余副本并完整保留/抢救内联 `<style>` 卡片样式。
+  - **补齐流式尾段与存盘期多波次巡检**：解除 `is_send_press` 写盘锁对纯去重巡检的误拦截，补齐 `APP_READY` / `chatLoaded` 动态容器重绑、流式尾段闭合巡检及生成结束多波次追赶（`0 / 90 / 300 / 750 / 1500ms`），无需手动左右翻页。
+- **铅笔编辑态 0ms 纯 CSS 铁律清场（`src/chat/messageRefreshSafe.js`）**：
+  - 注入 `#chat .mes:has(#curEditTextarea)` / `:has(.edit_textarea)` 原生 CSS 规则：打开楼层编辑框瞬间，0 毫秒强制隐藏 `.mes` / `.mes_block` 非原生外挂块、`.TH-streaming` 流式层以及 `.mes_text` 内位于编辑框上方的任何残留节点。
+- **后台流式模块 100% 物理卸载与边界隔离（`src/chat/streamingRegexDefer.js`、`src/chat/statusBarRenderGuard.js`、`src/chat/generationSwipePreview.js`、`src/chat/completionScroll.js`、`src/chat/longChatRender.js`）**：
+  - 「流式生成时跳过美化正则」与「启用生成期间翻页」在关闭时彻底还原 `streamingProcessor` 包装方法并移除全部监听器；「生成期间翻页」补齐 `.TH-streaming` 节点同步暂存/还原与会话结束去重；「未隐藏楼层状态栏自动补救渲染」关闭时对未隐藏正常楼层 100% 零触碰。
+- **新增免 F12 排障工具：「排查隔离模式」开关与「复制末楼 DOM 结构诊断快照」按钮（`src/settings.html`、`src/chat/settingsBind.js`、`src/features/state.js`、`src/chat/index.js`、`src/features/settingsPanel.js`）**：
+  - 在「优化 → 聊天优化」底部新增默认关闭的 **`暂停柏宝箱聊天渲染后台接管（排查隔离模式）`** 开关（一键 100% 物理卸载所有聊天 DOM / 流式后台接管，同时保留预设、世界书、正则全部主力功能），以及 **`复制末楼 DOM 结构诊断快照`** 按钮（一键复制末楼及编辑中楼层的纯标签/类名/显隐/文本哈希结构骨架，零小说正文隐私泄露）。
+- **新增自动化单元测试（`scripts/test-status-bar-hygiene.mjs`）**：
+  - 覆盖无变量卡 `.TH-streaming` 跨层消重、同层双 `<newspaper>` 消重与 `<style>` 保留、有意双标签与受保护节点防误删，以及脱敏 DOM 快照零隐私校验。
+
 ## [1.6.13] - 2026-12-25
 ### 预设条目状态管理：「未记录」展开面板精简文案并新增一键「忽略」
 - **精简「未记录」展开标题并新增贴右「忽略」可点击项（`src/preset/entryStatesCore.js`、`src/preset/entryStates.js`）**：

@@ -327,7 +327,7 @@ function applyFeatureSettings() {
     chatOptimizations.applyReduceLoadedFloors();
     chatOptimizations.applyLongChatDomRenderOptimization();
     chatOptimizations.applyStreamingRegexDefer();
-    chatOptimizations.installMessageStatusBarHygiene();
+    chatOptimizations.applyMessageStatusBarHygiene();
     chatOptimizations.applyStatusBarRenderGuard();
     chatOptimizations.applyChatKeyboardScanReduction();
     chatOptimizations.applyMessageCompletionScrollToMiddle();

@@ -5,7 +5,7 @@ import { extensionState, settings } from './state.js';
 import { isWelcomePageDisplayed } from './welcomeRecent.js';
 
 function applyMessageCompletionScrollToMiddle() {
-    if (settings.messageCompletionScrollToMiddleEnabled === false) {
+    if (settings.messageCompletionScrollToMiddleEnabled === false || settings.chatRenderZeroInterferenceEnabled === true) {
         removeMessageCompletionScrollToMiddle();
         return;
     }

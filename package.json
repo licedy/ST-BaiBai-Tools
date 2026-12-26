@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-baibai-toolkit",
-  "version": "1.6.13",
+  "version": "1.6.14",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,6 +15,7 @@
     "test:global-library-sync": "node --test scripts/test-global-library-sync.mjs",
     "test:mobile-keyboard-guard": "node --test scripts/test-mobile-keyboard-guard.mjs",
     "test:message-refresh-safe": "node --test scripts/test-message-refresh-safe.mjs",
+    "test:status-bar-hygiene": "node --test scripts/test-status-bar-hygiene.mjs",
     "test:status-bar-render-guard": "node --test scripts/test-status-bar-render-guard.mjs",
     "test:reasoning-binding": "node --test scripts/test-reasoning-binding.mjs",
     "test:paragraph-edit": "node --test scripts/test-paragraph-edit.mjs",

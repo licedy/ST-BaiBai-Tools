@@ -145,6 +145,24 @@
                                     class="checkbox">
                                 <span>减少酒馆键盘扫描</span>
                             </label>
+                            <hr style="width: 100%; margin: 4px 0; opacity: 0.35;">
+                            <label class="checkbox_label"
+                                for="bai_bai_toolkit_chat_render_zero_interference_enabled"
+                                title="排查专用（默认关闭）：勾选后将 100% 物理卸载柏宝箱所有接触聊天消息 DOM 与流式过程的后台功能（含生成期间翻页、状态栏守护/折叠、流式正则跳过、长聊天容器与完成滚动定位），同时保留预设条目状态、预设分组/迁移、世界书与正则功能正常使用，用于一键确认状态栏/渲染异常是否与柏宝箱有关。">
+                                <input id="bai_bai_toolkit_chat_render_zero_interference_enabled" type="checkbox"
+                                    class="checkbox">
+                                <span>暂停柏宝箱聊天渲染后台接管（排查隔离模式）</span>
+                            </label>
+                            <div class="flex-container alignItemCenter" style="gap: 8px; flex-wrap: wrap; margin-top: 2px;">
+                                <div id="bai_bai_toolkit_copy_dom_diagnostic_btn"
+                                    class="menu_button menu_button_icon"
+                                    style="padding: 3px 9px; font-size: 0.85em;"
+                                    title="免 F12 排障专用：一键复制当前对话最后一楼（及正在编辑楼层）的纯 HTML 标签与类名骨架到剪贴板，自动脱敏不含任何小说正文隐私。遇到双状态栏或点铅笔残留时先别翻页，点此复制后直接发给作者即可精准定位。">
+                                    <i class="fa-solid fa-stethoscope"></i>
+                                    <span>复制末楼 DOM 结构诊断快照</span>
+                                </div>
+                                <small id="bai_bai_toolkit_dom_diagnostic_status" style="opacity: 0.76; line-height: 1.35;"></small>
+                            </div>
                         </div>
                     </fieldset>
 

@@ -5,7 +5,11 @@ import { extensionState, recordLongDomRefresh, settings } from './state.js';
 import { isWelcomePageDisplayed } from './welcomeRecent.js';
 
 function applyLongChatDomRenderOptimization() {
-    if (LONG_CHAT_DOM_RENDER_FORCE_DISABLED || !settings.longChatDomRenderOptimizationEnabled) {
+    if (
+        LONG_CHAT_DOM_RENDER_FORCE_DISABLED
+        || !settings.longChatDomRenderOptimizationEnabled
+        || settings.chatRenderZeroInterferenceEnabled === true
+    ) {
         removeLongChatDomRenderOptimization();
         return;
     }
