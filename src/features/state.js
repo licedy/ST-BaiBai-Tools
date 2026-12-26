@@ -19,6 +19,7 @@ const defaultSettings = {
     streamingRegexDeferEnabled: true,
     statusBarAutoRecoverEnabled: true,
     hiddenFloorFrontendFoldEnabled: true,
+    forceCleanRefreshOnGenerationEndEnabled: false,
     chatRenderZeroInterferenceEnabled: false,
     reduceLoadedFloorsEnabled: true,
     messageCompletionScrollToMiddleEnabled: true,

@@ -2,6 +2,18 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.15] - 2026-12-26
+### 补齐 `bundle/index.js` 实盘构建产物 + 新增「生成结束强制静态净重绘」与「后台黑匣子全活动录制器」
+- **修复 `v1.6.14` 编译产物 `bundle/index.js` 未写回落盘导致酒馆内仍运行 `v1.6.13` 旧代码的故障（`bundle/index.js`、`manifest.json`、`package.json`）**：
+  - 重新执行完整生产构建并校验 `bundle/index.js` 实盘产物，使 `v1.6.14` 全部全拓扑双状态栏自动消重（含无变量纯 HTML/CSS 卡 `.TH-streaming` 跨层/同层消重）、铅笔编辑态 0ms 纯 CSS `:has(#curEditTextarea)` 清场以及排查隔离模式 100% 物理卸载正式生效，扩展面板版本号同步显示为 `v1.6.15`。
+- **新增治标终极开关：「生成结束强制静态净重绘（固定为翻页后的干净状态）」（`src/chat/messageRefreshSafe.js`、`src/features/state.js`、`src/settings.html`、`src/chat/settingsBind.js`）**：
+  - 在「优化 → 聊天优化」底部新增默认关闭的 **`生成结束强制静态净重绘（固定为翻页后的干净状态）`** 开关：开启后在每次 AI 回复流式结束落盘收尾瞬间，自动移除残留 `.TH-streaming` 临时层与 `.mes_text` 的 `hidden!` 锁并在当前页原地执行一次与“手动左右翻页”完全等价的无损静态重绘（不改变页码），强行把楼层固定在必不出现双状态栏的干净状态。
+- **新增免 F12 治本核武器：「后台黑匣子全活动录制器＋全环境脱敏导出 (.txt)」（`src/chat/flightRecorderCore.js`、`src/chat/flightRecorder.js`、`src/settings.html`、`src/chat/settingsBind.js`、`src/chat/index.js`）**：
+  - 平时 0 监听、0 性能开销；点击 **`开始录制黑匣子`** 后自动盘点当前全部启用/禁用扩展、酒馆助手配置与脚本启停清单、全局/角色卡/预设生效正则骨架，并对录制期间所有 `eventSource` 事件及最新楼层 DOM 写入（`innerHTML=` / `appendChild` / `insertBefore` / `removeChild` / `insertAdjacent*` / `classList`）做毫秒级追踪与调用栈抓拍。
+  - 在可见状态栏副本数从 `1` 跳变为 `2`（`⚠️JUMP!`）或打开铅笔编辑框的精确瞬间自动冻结完整末楼 DOM 结构快照与真实肇事插件/脚本调用栈；点击停止（或直接点 **`一键导出环境与末楼诊断 (.txt)`**）即可一键下载 `.txt` 诊断文件并同步复制到剪贴板（100% 自动脱敏，零 API 密钥、零聊天小说正文）。
+- **新增黑匣子自动化单元测试（`scripts/test-flight-recorder.mjs`）**：
+  - 覆盖调用栈路径与密钥脱敏、正则替换模板与酒馆助手脚本零隐私盘点、无变量卡状态栏 `1 -> 2` 跳变检出及报告格式化校验。
+
 ## [1.6.14] - 2026-12-26
 ### 全拓扑双状态栏自动消重（兼容无变量卡）、编辑态 0ms 纯 CSS 清场 & 免 F12 排查隔离工具
 - **全位置双状态栏消重与流式收尾追赶（`src/chat/messageRefreshSafeCore.js`、`src/chat/messageRefreshSafe.js`）**：

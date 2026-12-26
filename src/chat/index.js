@@ -4,6 +4,14 @@ export { applyMessageCompletionScrollToMiddle } from './completionScroll.js';
 export { applyMessageCompletionSound } from './completionSound.js';
 export { applyChatDeleteEditFlowOptimization, isChatDeleteEditFlowSupported, isWelcomeRecentChatDirectOpenCompatibilityMode } from './deleteEditFlow.js';
 export { applyMessageEditBottomActions } from './editBottomActions.js';
+export {
+    collectEnvironmentInventory,
+    getFlightRecorderStatus,
+    startFlightRecording,
+    stopAndExportFlightRecording,
+    stopFlightRecording,
+    subscribeFlightRecorderStatus,
+} from './flightRecorder.js';
 export { applyGenerationSwipePreview } from './generationSwipePreview.js';
 export { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 export { applyLongChatDomRenderOptimization } from './longChatRender.js';

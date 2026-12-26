@@ -6,10 +6,16 @@ import { initializeMessageCompletionSoundControls } from './completionSound.js';
 import { LONG_CHAT_DOM_RENDER_FORCE_DISABLED, REDUCE_LOADED_FLOORS_CHAT_PATHS, REDUCE_LOADED_FLOORS_FETCH_KEY, REDUCE_LOADED_FLOORS_INPUT_IDS, REDUCE_LOADED_FLOORS_LIMIT } from './constants.js';
 import { applyChatDeleteEditFlowOptimization, isChatDeleteEditFlowSupported, isWelcomeRecentChatDirectOpenCompatibilityMode } from './deleteEditFlow.js';
 import { applyMessageEditBottomActions } from './editBottomActions.js';
+import {
+    getFlightRecorderStatus,
+    startFlightRecording,
+    stopAndExportFlightRecording,
+    subscribeFlightRecorderStatus,
+} from './flightRecorder.js';
 import { applyGenerationSwipePreview } from './generationSwipePreview.js';
 import { applyChatKeyboardScanReduction } from './keyboardScanReduction.js';
 import { applyLongChatDomRenderOptimization } from './longChatRender.js';
-import { applyMessageStatusBarHygiene, copyLatestFloorDomDiagnosticSnapshot } from './messageRefreshSafe.js';
+import { applyMessageStatusBarHygiene } from './messageRefreshSafe.js';
 import { applyMobileAutoKeyboardSuppression, applyMobileMessageEditScrollGuard } from './mobileKeyboard.js';
 import { DEFAULT_SLIP_ICON, applyModelPresetSlip, refreshAllModelPresetSlips } from './modelPresetSlip.js';
 import { normalizeSlipDisplayMode, normalizeSlipIcon } from './modelPresetSlipCore.js';
@@ -82,6 +88,18 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
             applyChatKeyboardScanReduction();
         });
 
+    $('#bai_bai_toolkit_force_clean_refresh_on_gen_end_enabled')
+        .prop('checked', settings.forceCleanRefreshOnGenerationEndEnabled === true)
+        .on('input', function () {
+            const enabled = Boolean($(this).prop('checked'));
+            settings.forceCleanRefreshOnGenerationEndEnabled = enabled;
+            persistSettings();
+            applyMessageStatusBarHygiene();
+            if (enabled) {
+                globalThis.toastr?.success?.('已开启「生成结束强制静态净重绘」：每次生成落盘后自动还原为等同左右翻页后的干净状态。', '柏宝箱');
+            }
+        });
+
     $('#bai_bai_toolkit_chat_render_zero_interference_enabled')
         .prop('checked', settings.chatRenderZeroInterferenceEnabled === true)
         .on('input', function () {
@@ -101,20 +119,94 @@ function bindChatOptimizationSettings({ saveSettings } = {}) {
             }
         });
 
-    $('#bai_bai_toolkit_copy_dom_diagnostic_btn')
-        .off('click.bbtDomDiag')
-        .on('click.bbtDomDiag', async function () {
-            const statusEl = $('#bai_bai_toolkit_dom_diagnostic_status');
-            statusEl.text('正在提取脱敏结构…');
-            const { copied, report } = await copyLatestFloorDomDiagnosticSnapshot();
-            if (copied) {
-                const lineCount = String(report || '').split('\n').length;
-                statusEl.text(`已复制（${lineCount} 行结构骨架，不含正文隐私）`);
-                globalThis.toastr?.success?.('已复制末楼脱敏 DOM 结构快照到剪贴板，可直接粘贴发送排查。', '柏宝箱');
-            } else {
-                statusEl.text('剪贴板写入受限，请重试');
-                globalThis.toastr?.warning?.('未能自动写入剪贴板，请确认窗口处于激活状态后重试。', '柏宝箱');
+    const recorderToggleBtn = $('#bai_bai_toolkit_flight_recorder_toggle_btn');
+    const recorderExportBtn = $('#bai_bai_toolkit_flight_recorder_export_btn');
+    const diagStatusEl = $('#bai_bai_toolkit_dom_diagnostic_status');
+
+    const syncFlightRecorderToggleUi = (status = getFlightRecorderStatus()) => {
+        if (!recorderToggleBtn.length) {
+            return;
+        }
+        const iconEl = recorderToggleBtn.find('i');
+        const labelEl = recorderToggleBtn.find('span');
+        if (status.active) {
+            iconEl.attr('class', 'fa-solid fa-stop');
+            labelEl.text('录制中…点击停止并导出 (.txt)');
+            recorderToggleBtn.css({
+                borderColor: '#e05252',
+                color: '#ff7b7b',
+            });
+        } else {
+            iconEl.attr('class', 'fa-solid fa-circle-dot');
+            labelEl.text('开始录制黑匣子');
+            recorderToggleBtn.css({
+                borderColor: '',
+                color: '',
+            });
+        }
+    };
+
+    const presentExportOutcome = (outcome, fromRecording) => {
+        const ways = [];
+        if (outcome.downloaded) {
+            ways.push(`已下载 ${outcome.filename}`);
+        }
+        if (outcome.copied) {
+            ways.push('已复制到剪贴板');
+        }
+        const jumpNote = outcome.hasAlertJump
+            ? '（已精准抓到状态栏 1->2 跳变瞬间与肇事栈！）'
+            : `（共 ${outcome.entryCount} 条记录，零密钥零正文隐私）`;
+        if (ways.length > 0) {
+            const msg = `${ways.join(' + ')} ${jumpNote}`;
+            diagStatusEl.text(msg);
+            globalThis.toastr?.success?.(
+                fromRecording
+                    ? `黑匣子录制已导出：${msg}，请直接把 .txt 文件或剪贴板内容发给作者。`
+                    : `环境与末楼诊断已导出：${msg}`,
+                '柏宝箱',
+            );
+        } else {
+            diagStatusEl.text('导出受限，请保持窗口激活后重试');
+            globalThis.toastr?.warning?.('未能触发下载或写入剪贴板，请确认窗口处于激活状态后重试。', '柏宝箱');
+        }
+    };
+
+    syncFlightRecorderToggleUi();
+    if (recorderToggleBtn.data('bbtRecorderUnsub')) {
+        try {
+            recorderToggleBtn.data('bbtRecorderUnsub')();
+        } catch {
+            // ignore
+        }
+    }
+    recorderToggleBtn.data('bbtRecorderUnsub', subscribeFlightRecorderStatus(syncFlightRecorderToggleUi));
+
+    recorderToggleBtn
+        .off('click.bbtFlightRec')
+        .on('click.bbtFlightRec', async function () {
+            const cur = getFlightRecorderStatus();
+            if (!cur.active) {
+                startFlightRecording();
+                syncFlightRecorderToggleUi();
+                diagStatusEl.text('● 正在后台录制全部事件与末楼 DOM 写入…请去发一条消息复现双状态栏，出现后回来点红色按钮停止导出！');
+                globalThis.toastr?.info?.('后台黑匣子已开始录制！请正常发消息复现问题，出现双状态栏后再回来点击停止导出。', '柏宝箱');
+                return;
             }
+            diagStatusEl.text('正在停止录制并生成全环境脱敏报告…');
+            const outcome = await stopAndExportFlightRecording({ downloadFile: true, copyClipboard: true });
+            syncFlightRecorderToggleUi();
+            presentExportOutcome(outcome, true);
+        });
+
+    recorderExportBtn
+        .off('click.bbtFlightExport')
+        .on('click.bbtFlightExport', async function () {
+            const wasActive = getFlightRecorderStatus().active;
+            diagStatusEl.text('正在盘点全部插件/脚本/正则与末楼 DOM 结构…');
+            const outcome = await stopAndExportFlightRecording({ downloadFile: true, copyClipboard: true });
+            syncFlightRecorderToggleUi();
+            presentExportOutcome(outcome, wasActive);
         });
 
     $('#bai_bai_toolkit_reduce_loaded_floors_enabled')

@@ -153,6 +153,7 @@ function getHygieneState() {
         eventHandlers: [],
         reconcileTimers: new Map(),
         streamThrottleTimer: null,
+        forceCleanRefreshTimer: null,
         lastStreamReconcileAt: 0,
         lastManagedRedisplayAt: 0,
         lastManagedRedisplayMesId: -1,
@@ -1279,15 +1280,101 @@ function installMessageStatusBarHygiene() {
             }
         };
 
+        const clearForceCleanRefreshTimer = () => {
+            if (state.forceCleanRefreshTimer) {
+                clearTimeout(state.forceCleanRefreshTimer);
+                state.forceCleanRefreshTimer = null;
+            }
+        };
+
+        const scheduleForceCleanStaticRefreshOnGenerationEnd = () => {
+            clearForceCleanRefreshTimer();
+            if (isZeroInterferenceModeActive() || settings.forceCleanRefreshOnGenerationEndEnabled !== true) {
+                return;
+            }
+
+            let attempts = 0;
+            const maxAttempts = 8;
+            const tryCleanStaticRefresh = () => {
+                state.forceCleanRefreshTimer = null;
+                if (isZeroInterferenceModeActive() || settings.forceCleanRefreshOnGenerationEndEnabled !== true) {
+                    return;
+                }
+                if (isGenerationBusyForRedisplay()) {
+                    attempts += 1;
+                    if (attempts <= maxAttempts) {
+                        state.forceCleanRefreshTimer = setTimeout(tryCleanStaticRefresh, 180);
+                    }
+                    return;
+                }
+
+                const chatArr = getChatArray();
+                if (chatArr.length === 0) {
+                    return;
+                }
+                const mesId = chatArr.length - 1;
+                const message = chatArr[mesId];
+                if (!message || message.is_user || message.is_system) {
+                    return;
+                }
+
+                const mesEl = getMessageElementById(mesId);
+                if (
+                    !(mesEl instanceof HTMLElement)
+                    || mesEl.querySelector('#curEditTextarea, .edit_textarea')
+                    || mesEl.querySelector('[data-bbt-gsp-hist-text="true"]')
+                ) {
+                    return;
+                }
+
+                // 还原为等同“手动左右翻页”的纯净静态初始态：清空流式临时层与 hidden! 锁后做一次原地无损静态重绘
+                const mesBlock = mesEl.querySelector('.mes_block');
+                const mesText = (mesBlock instanceof HTMLElement
+                    ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+                    : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+
+                if (mesBlock instanceof HTMLElement) {
+                    mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((streamNode) => {
+                        if (streamNode instanceof HTMLElement && mesText instanceof HTMLElement) {
+                            rescueUniqueInlineStyles(streamNode, mesText);
+                        }
+                        streamNode.remove();
+                    });
+                }
+
+                if (mesText instanceof HTMLElement) {
+                    mesText.classList.remove('hidden!', 'hidden', MUTED_DUPLICATE_MES_TEXT_CLASS);
+                    if (mesText.hidden) {
+                        mesText.hidden = false;
+                    }
+                    if (mesText.style.display === 'none') {
+                        mesText.style.removeProperty('display');
+                    }
+                }
+
+                pruneExternalStatusBarsBeforeRefresh(mesEl, message);
+                void safeRefreshMessageDisplay(mesId, message, {
+                    emitUpdated: true,
+                    emitThRender: true,
+                    emitEdited: false,
+                    allowManagedRedisplay: true,
+                });
+            };
+
+            state.forceCleanRefreshTimer = setTimeout(tryCleanStaticRefresh, 160);
+        };
+
         const handleGenerationSettled = () => {
             ensureHygieneChatObserver(state);
             const chatArr = getChatArray();
             if (chatArr.length > 0) {
                 schedulePostRefreshReconcile(chatArr.length - 1, null, [0, 90, 300, 750, 1500]);
             }
+            scheduleForceCleanStaticRefreshOnGenerationEnd();
         };
 
         const handleChatContainerLifecycle = () => {
+            clearForceCleanRefreshTimer();
             for (const timers of state.reconcileTimers.values()) {
                 timers.forEach(timer => clearTimeout(timer));
             }
@@ -1333,6 +1420,11 @@ function uninstallMessageStatusBarHygiene() {
     if (state.streamThrottleTimer) {
         clearTimeout(state.streamThrottleTimer);
         state.streamThrottleTimer = null;
+    }
+
+    if (state.forceCleanRefreshTimer) {
+        clearTimeout(state.forceCleanRefreshTimer);
+        state.forceCleanRefreshTimer = null;
     }
 
     state.chatObserver?.disconnect();
@@ -1446,6 +1538,7 @@ function serializeDomElementForDiagnostic(el, payloads, depth = 0, budget = { co
 function buildLatestFloorsDomDiagnosticSnapshot() {
     const flags = {
         zeroInterference: isZeroInterferenceModeActive(),
+        forceCleanRefreshOnEnd: settings.forceCleanRefreshOnGenerationEndEnabled === true,
         streamingRegexDefer: settings.streamingRegexDeferEnabled !== false,
         statusBarAutoRecover: settings.statusBarAutoRecoverEnabled !== false,
         hiddenFloorFold: settings.hiddenFloorFrontendFoldEnabled !== false,

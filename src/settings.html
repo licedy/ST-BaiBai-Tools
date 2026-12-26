@@ -147,21 +147,35 @@
                             </label>
                             <hr style="width: 100%; margin: 4px 0; opacity: 0.35;">
                             <label class="checkbox_label"
+                                for="bai_bai_toolkit_force_clean_refresh_on_gen_end_enabled"
+                                title="治标终极模式（默认关闭）：既然手动左右翻页一定能让状态栏恢复干净单一状态，开启本项后会在每次 AI 回复流式结束落盘瞬间，自动清空流式残留临时层并在当前页原地做一次与“左右翻页”完全等价的纯净静态重绘（不改变页码），强行把楼层固定在必不双状态栏的干净状态。">
+                                <input id="bai_bai_toolkit_force_clean_refresh_on_gen_end_enabled" type="checkbox"
+                                    class="checkbox">
+                                <span>生成结束强制静态净重绘（固定为翻页后的干净状态）</span>
+                            </label>
+                            <label class="checkbox_label"
                                 for="bai_bai_toolkit_chat_render_zero_interference_enabled"
                                 title="排查专用（默认关闭）：勾选后将 100% 物理卸载柏宝箱所有接触聊天消息 DOM 与流式过程的后台功能（含生成期间翻页、状态栏守护/折叠、流式正则跳过、长聊天容器与完成滚动定位），同时保留预设条目状态、预设分组/迁移、世界书与正则功能正常使用，用于一键确认状态栏/渲染异常是否与柏宝箱有关。">
                                 <input id="bai_bai_toolkit_chat_render_zero_interference_enabled" type="checkbox"
                                     class="checkbox">
                                 <span>暂停柏宝箱聊天渲染后台接管（排查隔离模式）</span>
                             </label>
-                            <div class="flex-container alignItemCenter" style="gap: 8px; flex-wrap: wrap; margin-top: 2px;">
-                                <div id="bai_bai_toolkit_copy_dom_diagnostic_btn"
+                            <div class="flex-container alignItemCenter" style="gap: 8px; flex-wrap: wrap; margin-top: 4px;">
+                                <div id="bai_bai_toolkit_flight_recorder_toggle_btn"
                                     class="menu_button menu_button_icon"
                                     style="padding: 3px 9px; font-size: 0.85em;"
-                                    title="免 F12 排障专用：一键复制当前对话最后一楼（及正在编辑楼层）的纯 HTML 标签与类名骨架到剪贴板，自动脱敏不含任何小说正文隐私。遇到双状态栏或点铅笔残留时先别翻页，点此复制后直接发给作者即可精准定位。">
-                                    <i class="fa-solid fa-stethoscope"></i>
-                                    <span>复制末楼 DOM 结构诊断快照</span>
+                                    title="免 F12 全程录像排障：点击开始录制后去正常发一条消息（直到复现双状态栏或打开铅笔编辑框），再点击停止即可一键导出 .txt 报告文件并复制到剪贴板。黑匣子会完整记录所有启用扩展、酒馆助手脚本、生效正则以及从 1 个状态栏变成 2 个那一毫秒的精确 DOM 动作与调用栈（自动脱敏，零 API 密钥、零聊天小说正文）。">
+                                    <i class="fa-solid fa-circle-dot"></i>
+                                    <span>开始录制黑匣子</span>
                                 </div>
-                                <small id="bai_bai_toolkit_dom_diagnostic_status" style="opacity: 0.76; line-height: 1.35;"></small>
+                                <div id="bai_bai_toolkit_flight_recorder_export_btn"
+                                    class="menu_button menu_button_icon"
+                                    style="padding: 3px 9px; font-size: 0.85em;"
+                                    title="无需提前录制也可随时点击：一键盘点当前全部启用扩展、酒馆助手配置与脚本、全局/角色卡/预设正则清单以及末楼 DOM 结构快照，下载 .txt 文件并同步复制到剪贴板（零密钥、零正文隐私）。">
+                                    <i class="fa-solid fa-file-arrow-down"></i>
+                                    <span>一键导出环境与末楼诊断 (.txt)</span>
+                                </div>
+                                <small id="bai_bai_toolkit_dom_diagnostic_status" style="width: 100%; opacity: 0.82; line-height: 1.35;"></small>
                             </div>
                         </div>
                     </fieldset>
