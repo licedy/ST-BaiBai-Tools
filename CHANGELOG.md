@@ -2,6 +2,20 @@
 
 本文件记录本仓库（柏宝箱 TauriTavern 适配维护版）的每次版本变更。
 
+## [1.6.16] - 2026-12-26
+### 基于黑匣子实录根治 TauriTavern 2.5 `morphRun` 收尾双状态栏、同层 `<pre>` 误保护漏删与观察器自触发循环
+- **外移「模型预设笺」挂载点，彻底解除对 `.mes_text` 子节点下标的挤占（`src/chat/modelPresetSlip.js`、`src/chat/messageRefreshSafe.js`）**：
+  - 将 `.bbt-mps-wrap` 从 `.mes_text.prepend(...)`（正首第 0 号子节点）改为挂载在外层 `.mes_block` 下紧邻前台 `.mes_text` 之前（`hostBlock.insertBefore(wrapEl, mesText)`），从源头消除流式收尾时 TauriTavern 2.5 增量 DOM 比对器（`block-content.js -> morphRun`）因首子节点错位而重复插入第二份状态栏卡片的诱因，并保持铅笔编辑态 0ms 纯 CSS 自动隐藏。
+- **修复同层状态栏去重对含普通排版 `<pre>` 模板的误保护漏删（`src/chat/messageRefreshSafe.js`、`src/chat/messageRefreshSafeCore.js`）**：
+  - 修正 `deduplicateIntraContainerStatusCards` 中 `hasCodeOrIframe` 判定：仅当节点真正含有 `iframe` / `.TH-render` 或未挂载的完整前端 HTML 文档（`<!doctype html>` / `<html>` / `<head>` / `<body>`）时才视为前端代码保护区；诸如「飘雪落款状态栏」（`div.custom-silent-micro`）等内部带普通排版 `<pre>` 的正则状态卡一旦被第三方插件挤位产生双份，立即毫秒级自动消重。
+  - 提取自定义 XML 标签计数前自动剥离 `<think>` / `<thinking>` / `<reasoning>` / `<check_list>` 思维链草稿块，支持中英文标签名，并新增自定义样式类名签名（`classSignature`）与第三方楼层角标（如 `ST-Purifier` 的 `details.blai-floor-badge`）穿插容错匹配；抢救出的内联 `<style>` 统一挂载至 `.mes_block` 而不再塞回 `.mes_text` 头部。
+- **适配 TauriTavern `morphRun` 的「生成结束强制静态净重绘」（`src/chat/messageRefreshSafe.js`）**：
+  - 开启「生成结束强制静态净重绘」后，调用 `updateMessageBlock` 前先执行 `mesText.replaceChildren()` 将 `.mes_text` 归零为空容器，迫使 TauriTavern `morphRun` 从 0 子节点全新静态构建（100% 等同手动左右翻页），且仅精准派发 `TH_REQUEST_RENDER_MESSAGE` 而不再广播 `MESSAGE_UPDATED` 引发外部扩展连环重绘。
+- **消除 35ms `classList.remove` 观察器自触发死循环 & 增强黑匣子探针（`src/chat/messageRefreshSafe.js`、`src/chat/flightRecorder.js`）**：
+  - 所有 `classList` 增删改为先检查 `contains` 再写入的幂等辅助函数，并配合 `suppressObserverDepth` 与 `hidden` / `hidden!` 真实变化比对，彻底消除无 `bbt-hygiene-muted-mes-text` 时反复触发 `attributes` MutationRecord 的后台循环；诊断快照上限提升至 160 节点并限制思维链子树占用预算，确保完整拍到 `.mes_text`；黑匣子补齐 `prepend` / `append` / `replaceChildren` / `replaceWith` / `remove` 探针。
+- **新增黑匣子实录复现回归测试（`scripts/test-status-bar-hygiene.mjs`）**：
+  - 覆盖 `div.custom-silent-micro` 双份卡片夹杂 `details.blai-floor-badge` 穿插消重、`<thinking>` 草稿标签剥离防误计数及无 XML 纯样式类名卡片消重。
+
 ## [1.6.15] - 2026-12-26
 ### 补齐 `bundle/index.js` 实盘构建产物 + 新增「生成结束强制静态净重绘」与「后台黑匣子全活动录制器」
 - **修复 `v1.6.14` 编译产物 `bundle/index.js` 未写回落盘导致酒馆内仍运行 `v1.6.13` 旧代码的故障（`bundle/index.js`、`manifest.json`、`package.json`）**：

@@ -18,7 +18,8 @@ const STANDARD_HTML_AND_PROSE_TAGS = new Set([
 ]);
 
 const EXPLICIT_STATUS_BAR_TAG_REGEX = /<(?:newspaper|status_?bar|statusbar|novel_header|infobox|dashboard|hud_?panel|status_?card)\b/i;
-const PAIRED_XML_BLOCK_REGEX = /<([a-z][a-z0-9_-]{1,31})(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi;
+const REASONING_OR_DRAFT_BLOCK_REGEX = /<(think|thinking|thought|reasoning|check_list|checklist)(?:\s[^>]*)?>[\s\S]*?<\/\1>|<(?:think|thinking|thought|reasoning)(?:\s[^>]*)?>[\s\S]*$/gi;
+const PAIRED_XML_BLOCK_REGEX = /<([a-zA-Z\u4e00-\u9fa5][a-zA-Z0-9_\u4e00-\u9fa5-]{0,31})(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi;
 
 function normalizeCompactText(value) {
     return String(value || '')
@@ -67,12 +68,22 @@ function isFrontendHtmlCodeText(text) {
     return /(?:<!doctype\s+html\b|<html[\s>]|<head[\s>]|<body[\s>])/i.test(raw);
 }
 
+function stripReasoningAndDraftBlocks(rawText) {
+    const src = String(rawText || '');
+    if (!src || !src.includes('<')) {
+        return src;
+    }
+    REASONING_OR_DRAFT_BLOCK_REGEX.lastIndex = 0;
+    return src.replace(REASONING_OR_DRAFT_BLOCK_REGEX, '');
+}
+
 /**
  * 从消息原文中提取自定义 XML 状态栏块（如 <newspaper>...</newspaper>）的紧凑特征片段与出现次数，
  * 用于在 DOM 层面精准匹配跨层（.mes_block vs .mes_text / .TH-streaming）及同层重复渲染的状态栏卡片。
+ * 提取前自动剔除 <think>/<thinking>/<reasoning>/<check_list> 思维链草稿块，防止模型思考草稿虚增标签计数。
  */
 function extractCustomXmlStatusPayloads(rawText) {
-    const text = String(rawText || '');
+    const text = stripReasoningAndDraftBlocks(rawText);
     if (!text || !text.includes('<')) {
         return [];
     }
@@ -244,7 +255,7 @@ function findIntraContainerDuplicateIndices(blockDescriptors = [], payloads = []
         return [];
     }
 
-    const compactRawMessage = normalizeCompactText(rawMessageText);
+    const compactRawMessage = normalizeCompactText(stripReasoningAndDraftBlocks(rawMessageText));
     const seenByCompactText = new Map();
     const indicesToRemove = new Set();
 
@@ -265,12 +276,23 @@ function findIntraContainerDuplicateIndices(blockDescriptors = [], payloads = []
         }
 
         const matchedPayload = findMatchingStatusPayload(compactText, payloads);
+        const isIntentionalMultiXml = Boolean(matchedPayload && (matchedPayload.occurrenceCount || 1) > 1);
+        if (isIntentionalMultiXml) {
+            seenByCompactText.set(compactText, { desc, pos });
+            continue;
+        }
+
         const singleXmlOccurrence = Boolean(matchedPayload && (matchedPayload.occurrenceCount || 1) <= 1);
 
         let isAdjacentMeaningfulSibling = true;
         for (let k = prevEntry.pos + 1; k < pos; k++) {
             const between = blockDescriptors[k];
-            if (between && !between.isIgnorableSpacer && normalizeCompactText(between.compactText).length > 0) {
+            if (
+                between
+                && !between.isIgnorableSpacer
+                && !between.isPluginUiBadge
+                && normalizeCompactText(between.compactText).length > 0
+            ) {
                 isAdjacentMeaningfulSibling = false;
                 break;
             }
@@ -281,7 +303,15 @@ function findIntraContainerDuplicateIndices(blockDescriptors = [], payloads = []
             && compactText.length >= 16
             && rawOccurrenceCount <= 1;
 
-        if (!singleXmlOccurrence && !singleAdjacentCard) {
+        const classSig = typeof desc.classSignature === 'string' ? desc.classSignature : '';
+        const prevClassSig = typeof prevEntry.desc.classSignature === 'string' ? prevEntry.desc.classSignature : '';
+        const sameCustomStyledCard = Boolean(
+            classSig
+            && classSig === prevClassSig
+            && rawOccurrenceCount <= 1,
+        );
+
+        if (!singleXmlOccurrence && !singleAdjacentCard && !sameCustomStyledCard) {
             seenByCompactText.set(compactText, { desc, pos });
             continue;
         }

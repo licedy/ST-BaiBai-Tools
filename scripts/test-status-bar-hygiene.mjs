@@ -273,3 +273,107 @@ test('formatSanitizedDomDiagnosticReport outputs structural tags/hashes/xml matc
     assert.equal(report.includes(secretStory), false);
     assert.equal(report.includes('停泊在风里的岸'), false);
 });
+
+test('blackbox regression: deduplicates TauriTavern morphRun duplicate div.custom-silent-micro across intervening plugin floor badge and thinking drafts', () => {
+    const rawMsgWithThinkingDraft = `<thinking>
+先草拟一下落款状态栏：
+<newspaper>2018-12-14 | 草稿状态栏内容</newspaper>
+</thinking>
+<newspaper> 2018-12-14|星期五|08:17 / 宁缺 # 停泊在风里的岸 # 掌心合拢时才知疼痛有重量，原来吹散诺言的从来是先抽身的那阵风。 # 仲冬 ✦枯枝寒雾，冷光无声 </newspaper>
+<content>正文内容。</content>`;
+
+    // 思维链 <thinking> 中的草稿 <newspaper> 必须被剥离，正文中真实出现次数仍为 1
+    const payloads = extractCustomXmlStatusPayloads(rawMsgWithThinkingDraft);
+    const newspaperPayloads = payloads.filter(p => p.tag === 'newspaper');
+    assert.equal(newspaperPayloads.length, 1);
+    assert.equal(newspaperPayloads[0].occurrenceCount, 1);
+
+    const silentMicroText = normalizeCompactText(
+        '2018-12-14 · 星期五 08:17 仲冬 · 枯枝寒雾，冷光无声 停泊在风里的岸 掌心合拢时才知疼痛有重量，原来吹散诺言的从来是先抽身的那阵风。 宁缺',
+    );
+
+    // 模拟黑匣子实录 DOM：copy#1 (div.custom-silent-micro, 内含普通排版 <pre> 故 hasCodeOrIframe=false) + ST-Purifier details.blai-floor-badge + copy#2 (div.custom-silent-micro)
+    const descriptors = [
+        {
+            index: 0,
+            tag: 'div',
+            isProtected: false,
+            isPluginUiBadge: false,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: true,
+            classSignature: 'div:custom-silent-micro',
+            compactText: silentMicroText,
+        },
+        {
+            index: 1,
+            tag: 'details',
+            isProtected: true,
+            isPluginUiBadge: true,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: false,
+            classSignature: 'details:blai-floor-badge',
+            compactText: '',
+        },
+        {
+            index: 2,
+            tag: 'div',
+            isProtected: false,
+            isPluginUiBadge: false,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: true,
+            classSignature: 'div:custom-silent-micro',
+            compactText: silentMicroText,
+        },
+    ];
+
+    // 必须精准删掉其中一份重复的 div.custom-silent-micro（保留最新第 2 份、移除旧的第 0 份），且绝不误删 index=1 的第三方角标
+    assert.deepEqual(findIntraContainerDuplicateIndices(descriptors, payloads, rawMsgWithThinkingDraft), [0]);
+
+    // 即使某张正则状态卡完全没有 XML 标签（payloads 为空）且中间隔了其他块，只要带相同自定义样式类名签名且原文未重复，依然精准去重
+    const nonXmlCardDescriptors = [
+        {
+            index: 0,
+            tag: 'div',
+            isProtected: false,
+            isPluginUiBadge: false,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: false,
+            classSignature: 'div:custom-silent-micro',
+            compactText: silentMicroText,
+        },
+        {
+            index: 1,
+            tag: 'p',
+            isProtected: false,
+            isPluginUiBadge: false,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: false,
+            classSignature: '',
+            compactText: normalizeCompactText('穿插在中间的一行提示'),
+        },
+        {
+            index: 2,
+            tag: 'div',
+            isProtected: false,
+            isPluginUiBadge: false,
+            isHidden: false,
+            hasCodeOrIframe: false,
+            isIgnorableSpacer: false,
+            hasInlineStyleTag: false,
+            classSignature: 'div:custom-silent-micro',
+            compactText: silentMicroText,
+        },
+    ];
+    assert.deepEqual(findIntraContainerDuplicateIndices(nonXmlCardDescriptors, [], '纯符号正则原文无XML标签'), [0]);
+});
+

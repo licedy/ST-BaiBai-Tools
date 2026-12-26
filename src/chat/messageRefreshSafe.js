@@ -157,7 +157,54 @@ function getHygieneState() {
         lastStreamReconcileAt: 0,
         lastManagedRedisplayAt: 0,
         lastManagedRedisplayMesId: -1,
+        suppressObserverDepth: 0,
     };
+}
+
+function addClassIfMissing(el, ...classNames) {
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) {
+        return false;
+    }
+    let changed = false;
+    for (const cls of classNames) {
+        if (cls && !el.classList.contains(cls)) {
+            el.classList.add(cls);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+function removeClassIfPresent(el, ...classNames) {
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) {
+        return false;
+    }
+    let changed = false;
+    for (const cls of classNames) {
+        if (cls && el.classList.contains(cls)) {
+            el.classList.remove(cls);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+function runWithHygieneObserverSuppressed(callback) {
+    const state = getHygieneState();
+    state.suppressObserverDepth = (state.suppressObserverDepth || 0) + 1;
+    try {
+        return callback();
+    } finally {
+        state.suppressObserverDepth = Math.max(0, (state.suppressObserverDepth || 1) - 1);
+    }
+}
+
+function hasHiddenClassToken(classAttrValue) {
+    if (!classAttrValue) {
+        return false;
+    }
+    const tokens = String(classAttrValue).trim().split(/\s+/);
+    return tokens.includes('hidden') || tokens.includes('hidden!');
 }
 
 function getStContext() {
@@ -336,8 +383,16 @@ function rescueUniqueInlineStyles(nodeToRemove, fallbackContainer) {
         if (stylesToRescue.length === 0) {
             return;
         }
+        // 优先将抢救出的 <style> 挂载到外层 .mes_block，绝不往 .mes_text 头部插入节点以免偏移 TauriTavern morphRun 子节点下标
+        const styleHost = (
+            fallbackContainer.classList?.contains('mes_text')
+            && fallbackContainer.parentElement instanceof HTMLElement
+        )
+            ? fallbackContainer.parentElement
+            : (fallbackContainer.closest?.('.mes_block') || fallbackContainer);
+
         const existingCssSet = new Set(
-            Array.from(fallbackContainer.querySelectorAll('style'))
+            Array.from(styleHost.querySelectorAll('style'))
                 .map(s => normalizeCompactText(s.textContent))
                 .filter(Boolean),
         );
@@ -349,7 +404,7 @@ function rescueUniqueInlineStyles(nodeToRemove, fallbackContainer) {
             }
             const clonedStyle = document.createElement('style');
             clonedStyle.textContent = cssText;
-            fallbackContainer.prepend(clonedStyle);
+            styleHost.appendChild(clonedStyle);
             existingCssSet.add(compactCss);
         }
     } catch {
@@ -504,7 +559,7 @@ function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
 
     const streamingEls = Array.from(mesBlock.querySelectorAll(':scope > .TH-streaming'));
     if (streamingEls.length === 0) {
-        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        removeClassIfPresent(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
         return 0;
     }
 
@@ -513,7 +568,7 @@ function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
     while (streamingEls.length > 1) {
         const stale = streamingEls.shift();
         if (stale instanceof HTMLElement) {
-            rescueUniqueInlineStyles(stale, mesText);
+            rescueUniqueInlineStyles(stale, mesBlock);
             stale.remove();
             removed += 1;
         }
@@ -521,7 +576,7 @@ function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
 
     const thStreaming = streamingEls[0];
     if (!(thStreaming instanceof HTMLElement)) {
-        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        removeClassIfPresent(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
         return removed;
     }
 
@@ -532,7 +587,7 @@ function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
         );
 
     if (!thVisibleAndNonEmpty) {
-        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        removeClassIfPresent(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
         return removed;
     }
 
@@ -550,10 +605,10 @@ function reconcileStreamingAndMesTextMutex(mesEl, mesId) {
     const mesHasRawFrontendPre = hasUnmountedFrontendPreInContainer(mesText);
 
     if (streamingActive || (thHasLiveIframe && mesHasRawFrontendPre)) {
-        mesText.classList.add(MUTED_DUPLICATE_MES_TEXT_CLASS);
+        addClassIfMissing(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
     } else if (!streamingActive && !thHasLiveIframe && !mesHasRawFrontendPre) {
-        mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
-        rescueUniqueInlineStyles(thStreaming, mesText);
+        removeClassIfPresent(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
+        rescueUniqueInlineStyles(thStreaming, mesBlock);
         thStreaming.remove();
         removed += 1;
     }
@@ -575,14 +630,23 @@ function deduplicateIntraContainerStatusCards(container, payloads, rawMessageTex
 
     const descriptors = children.map((child, index) => {
         const tag = String(child.tagName || '').toLowerCase();
-        const isProtected = Boolean(
-            child.matches(PROTECTED_INTRA_BODY_CHILD_SELECTOR)
-            || child.querySelector('textarea, #curEditTextarea, .edit_textarea'),
+        const isPluginUiBadge = Boolean(
+            child.matches('.blai-floor-badge, [data-blai-ui], [data-blai-diff-button], .bbt-mps-wrap, [data-bai-bai-toolkit]'),
         );
+        const isProtected = Boolean(
+            isPluginUiBadge
+            || child.matches(PROTECTED_INTRA_BODY_CHILD_SELECTOR)
+            || child.querySelector('#curEditTextarea, textarea.edit_textarea'),
+        );
+        // 仅当真正含有 iframe / .TH-render 或未挂载的完整前端 HTML 代码块（<!doctype html>/<html>/<head>/<body>）时才视为前端代码容器；
+        // 普通正则状态栏模板内部自带的排版 <pre>（如 div.custom-silent-micro 内的普通 <pre>）绝不能阻塞同层重复卡片去重！
         const hasCodeOrIframe = Boolean(
-            tag === 'pre'
-            || tag === 'iframe'
-            || child.querySelector('pre, iframe, .TH-render'),
+            tag === 'iframe'
+            || child.matches('.TH-render, [data-th-render]')
+            || child.querySelector('iframe, .TH-render, [data-th-render]')
+            || (tag === 'pre'
+                ? isFrontendHtmlCodeText(child.textContent)
+                : hasUnmountedFrontendPreInContainer(child)),
         );
         const isIgnorableSpacer = tag === 'br' || tag === 'hr' || tag === 'style' || tag === 'script' || tag === 'link';
         const isHidden = !isIgnorableSpacer && isElementHiddenForDisplay(child);
@@ -590,15 +654,21 @@ function deduplicateIntraContainerStatusCards(container, payloads, rawMessageTex
             ? ''
             : normalizeCompactText(extractVisibleText(child));
         const hasInlineStyleTag = Boolean(child.querySelector('style'));
+        const customClasses = Array.from(child.classList || [])
+            .filter(cls => cls && !cls.startsWith('bbt-'))
+            .sort();
+        const classSignature = customClasses.length > 0 ? `${tag}:${customClasses.join('.')}` : '';
 
         return {
             index,
             tag,
             isProtected,
+            isPluginUiBadge,
             isHidden,
             hasCodeOrIframe,
             isIgnorableSpacer,
             hasInlineStyleTag,
+            classSignature,
             compactText,
         };
     });
@@ -670,111 +740,113 @@ function reconcileDuplicateStatusBarsInMessage(mesElOrId, messageOverride = null
         return 0;
     }
 
-    const mesId = Number(mesEl.getAttribute('mesid'));
-    const message = messageOverride || (Number.isInteger(mesId) && mesId >= 0 ? getChatArray()[mesId] : null);
-    const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
-    const payloads = extractCustomXmlStatusPayloads(messageText);
+    return runWithHygieneObserverSuppressed(() => {
+        const mesId = Number(mesEl.getAttribute('mesid'));
+        const message = messageOverride || (Number.isInteger(mesId) && mesId >= 0 ? getChatArray()[mesId] : null);
+        const messageText = String(message?.extra?.display_text ?? message?.mes ?? '');
+        const payloads = extractCustomXmlStatusPayloads(messageText);
 
-    let removed = reconcileStreamingAndMesTextMutex(mesEl, mesId);
+        let removed = reconcileStreamingAndMesTextMutex(mesEl, mesId);
 
-    const mesBlock = mesEl.querySelector('.mes_block');
-    const mesText = (mesBlock instanceof HTMLElement
-        ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
-        : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
-    const thStreaming = mesBlock instanceof HTMLElement
-        ? mesBlock.querySelector(':scope > .TH-streaming')
-        : null;
+        const mesBlock = mesEl.querySelector('.mes_block');
+        const mesText = (mesBlock instanceof HTMLElement
+            ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+            : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+        const thStreaming = mesBlock instanceof HTMLElement
+            ? mesBlock.querySelector(':scope > .TH-streaming')
+            : null;
 
-    const visibleBodyContainers = [];
-    if (mesText instanceof HTMLElement && !isElementHiddenForDisplay(mesText)) {
-        visibleBodyContainers.push(mesText);
-    }
-    if (thStreaming instanceof HTMLElement && !isElementHiddenForDisplay(thStreaming)) {
-        visibleBodyContainers.push(thStreaming);
-    }
+        const visibleBodyContainers = [];
+        if (mesText instanceof HTMLElement && !isElementHiddenForDisplay(mesText)) {
+            visibleBodyContainers.push(mesText);
+        }
+        if (thStreaming instanceof HTMLElement && !isElementHiddenForDisplay(thStreaming)) {
+            visibleBodyContainers.push(thStreaming);
+        }
 
-    const bodyCompactTexts = visibleBodyContainers
-        .map(el => normalizeCompactText(extractVisibleText(el)))
-        .filter(Boolean);
+        const bodyCompactTexts = visibleBodyContainers
+            .map(el => normalizeCompactText(extractVisibleText(el)))
+            .filter(Boolean);
 
-    const primaryStyleHost = visibleBodyContainers[0] || mesText || mesBlock;
-    const externalNodes = getExternalMesBlockNodes(mesEl);
+        const primaryStyleHost = mesBlock || visibleBodyContainers[0] || mesText;
+        const externalNodes = getExternalMesBlockNodes(mesEl);
 
-    if (externalNodes.length > 0) {
-        const survivingExternal = [];
+        if (externalNodes.length > 0) {
+            const survivingExternal = [];
 
-        for (const extNode of externalNodes) {
-            if (isElementHiddenForDisplay(extNode)) {
-                survivingExternal.push(extNode);
-                continue;
-            }
-
-            const extCompactText = normalizeCompactText(extractVisibleText(extNode));
-            const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
-
-            if (isExternalStatusBarDuplicateOfMesText({
-                extCompactText,
-                bodyCompactTexts,
-                extIsStatusCard,
-                payloads,
-            })) {
-                try {
-                    if (primaryStyleHost instanceof HTMLElement) {
-                        rescueUniqueInlineStyles(extNode, primaryStyleHost);
-                    }
-                    extNode.remove();
-                    removed += 1;
+            for (const extNode of externalNodes) {
+                if (isElementHiddenForDisplay(extNode)) {
+                    survivingExternal.push(extNode);
                     continue;
-                } catch {
-                    // ignore
                 }
-            }
 
-            survivingExternal.push(extNode);
-        }
+                const extCompactText = normalizeCompactText(extractVisibleText(extNode));
+                const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
 
-        // 若外部仍有多个内容完全相同的可见状态栏兄弟节点，仅保留一份
-        const seenBySig = new Map();
-        for (const extNode of survivingExternal) {
-            if (isElementHiddenForDisplay(extNode)) {
-                continue;
-            }
-            const extCompactText = normalizeCompactText(extractVisibleText(extNode));
-            const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
-            if (!extIsStatusCard && extCompactText.length < 10) {
-                continue;
-            }
-            const tag = String(extNode.tagName || '').toLowerCase();
-            const sig = extCompactText.length >= 6
-                ? `${tag}:${extCompactText}`
-                : (hasRichStatusBarMarker(extNode) ? `${tag}:rich:${String(extNode.className || '').trim()}` : '');
-            if (!sig) {
-                continue;
-            }
-            const prev = seenBySig.get(sig);
-            if (prev && prev !== extNode) {
-                try {
-                    rescueUniqueInlineStyles(prev, extNode);
-                    prev.remove();
-                    removed += 1;
-                } catch {
-                    // ignore
+                if (isExternalStatusBarDuplicateOfMesText({
+                    extCompactText,
+                    bodyCompactTexts,
+                    extIsStatusCard,
+                    payloads,
+                })) {
+                    try {
+                        if (primaryStyleHost instanceof HTMLElement) {
+                            rescueUniqueInlineStyles(extNode, primaryStyleHost);
+                        }
+                        extNode.remove();
+                        removed += 1;
+                        continue;
+                    } catch {
+                        // ignore
+                    }
                 }
+
+                survivingExternal.push(extNode);
             }
-            seenBySig.set(sig, extNode);
-        }
-    }
 
-    // 同层去重：检查可见正文容器内部是否出现了双份重复状态卡（如两个相邻 <newspaper> 卡片）
-    const streamingActive = isStreamingActivelyRunningForMes(mesId);
-    for (const bodyContainer of visibleBodyContainers) {
-        if (streamingActive && bodyContainer.classList.contains('TH-streaming') && payloads.length === 0) {
-            continue;
+            // 若外部仍有多个内容完全相同的可见状态栏兄弟节点，仅保留一份
+            const seenBySig = new Map();
+            for (const extNode of survivingExternal) {
+                if (isElementHiddenForDisplay(extNode)) {
+                    continue;
+                }
+                const extCompactText = normalizeCompactText(extractVisibleText(extNode));
+                const extIsStatusCard = isLikelyExternalStatusBarNode(extNode, messageText);
+                if (!extIsStatusCard && extCompactText.length < 10) {
+                    continue;
+                }
+                const tag = String(extNode.tagName || '').toLowerCase();
+                const sig = extCompactText.length >= 6
+                    ? `${tag}:${extCompactText}`
+                    : (hasRichStatusBarMarker(extNode) ? `${tag}:rich:${String(extNode.className || '').trim()}` : '');
+                if (!sig) {
+                    continue;
+                }
+                const prev = seenBySig.get(sig);
+                if (prev && prev !== extNode) {
+                    try {
+                        rescueUniqueInlineStyles(prev, extNode);
+                        prev.remove();
+                        removed += 1;
+                    } catch {
+                        // ignore
+                    }
+                }
+                seenBySig.set(sig, extNode);
+            }
         }
-        removed += deduplicateIntraContainerStatusCards(bodyContainer, payloads, messageText);
-    }
 
-    return removed;
+        // 同层去重：检查可见正文容器内部是否出现了双份重复状态卡（如两个 <newspaper> / div.custom-silent-micro 卡片）
+        const streamingActive = isStreamingActivelyRunningForMes(mesId);
+        for (const bodyContainer of visibleBodyContainers) {
+            if (streamingActive && bodyContainer.classList.contains('TH-streaming') && payloads.length === 0) {
+                continue;
+            }
+            removed += deduplicateIntraContainerStatusCards(bodyContainer, payloads, messageText);
+        }
+
+        return removed;
+    });
 }
 
 /**
@@ -787,48 +859,50 @@ function syncExternalStatusBarVisibilityForEditMode(mesEl) {
         return;
     }
 
-    const isEditing = Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
-    if (isEditing) {
-        const mesText = mesEl.querySelector('.mes_text');
-        if (mesText instanceof HTMLElement) {
-            mesText.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
-            for (const child of Array.from(mesText.children)) {
-                if (!(child instanceof HTMLElement)) {
-                    continue;
+    runWithHygieneObserverSuppressed(() => {
+        const isEditing = Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea'));
+        if (isEditing) {
+            const mesText = mesEl.querySelector('.mes_text');
+            if (mesText instanceof HTMLElement) {
+                removeClassIfPresent(mesText, MUTED_DUPLICATE_MES_TEXT_CLASS);
+                for (const child of Array.from(mesText.children)) {
+                    if (!(child instanceof HTMLElement)) {
+                        continue;
+                    }
+                    if (
+                        child.id === 'curEditTextarea'
+                        || child.classList.contains('edit_textarea')
+                        || child.tagName === 'TEXTAREA'
+                        || child.classList.contains('mes_edit_bottom_actions')
+                        || child.classList.contains('bai-bai-toolkit-message-edit-bottom-actions')
+                        || Boolean(child.querySelector('#curEditTextarea, .edit_textarea'))
+                    ) {
+                        continue;
+                    }
+                    addClassIfMissing(child, EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
                 }
-                if (
-                    child.id === 'curEditTextarea'
-                    || child.classList.contains('edit_textarea')
-                    || child.tagName === 'TEXTAREA'
-                    || child.classList.contains('mes_edit_bottom_actions')
-                    || child.classList.contains('bai-bai-toolkit-message-edit-bottom-actions')
-                    || Boolean(child.querySelector('#curEditTextarea, .edit_textarea'))
-                ) {
-                    continue;
-                }
-                child.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
             }
+
+            const mesBlock = mesEl.querySelector('.mes_block');
+            if (mesBlock instanceof HTMLElement) {
+                mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((node) => {
+                    addClassIfMissing(node, EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+                });
+            }
+
+            const externalNodes = getExternalMesBlockNodes(mesEl);
+            for (const node of externalNodes) {
+                addClassIfMissing(node, EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+            }
+            return;
         }
 
-        const mesBlock = mesEl.querySelector('.mes_block');
-        if (mesBlock instanceof HTMLElement) {
-            mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((node) => {
-                node.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
-            });
+        const hiddenNodes = mesEl.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`);
+        if (hiddenNodes.length > 0) {
+            hiddenNodes.forEach(node => removeClassIfPresent(node, EDIT_HIDDEN_EXT_STATUSBAR_CLASS));
+            reconcileDuplicateStatusBarsInMessage(mesEl);
         }
-
-        const externalNodes = getExternalMesBlockNodes(mesEl);
-        for (const node of externalNodes) {
-            node.classList.add(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
-        }
-        return;
-    }
-
-    const hiddenNodes = mesEl.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`);
-    if (hiddenNodes.length > 0) {
-        hiddenNodes.forEach(node => node.classList.remove(EDIT_HIDDEN_EXT_STATUSBAR_CLASS));
-        reconcileDuplicateStatusBarsInMessage(mesEl);
-    }
+    });
 }
 
 function scheduleManagedChatSurfaceFallbackIfNeeded(mesId) {
@@ -974,6 +1048,7 @@ async function safeRefreshMessageDisplay(
         emitThRender = true,
         emitEdited = false,
         allowManagedRedisplay = true,
+        clearMesTextBeforeUpdate = false,
         updateBlockFn = null,
     } = {},
 ) {
@@ -983,7 +1058,19 @@ async function safeRefreshMessageDisplay(
 
     const mesEl = getMessageElementById(mesId);
     if (mesEl && !isZeroInterferenceModeActive()) {
-        pruneExternalStatusBarsBeforeRefresh(mesEl, message);
+        runWithHygieneObserverSuppressed(() => {
+            pruneExternalStatusBarsBeforeRefresh(mesEl, message);
+            if (clearMesTextBeforeUpdate) {
+                const mesBlock = mesEl.querySelector('.mes_block');
+                const mesText = (mesBlock instanceof HTMLElement
+                    ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
+                    : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
+                if (mesText instanceof HTMLElement && !mesText.querySelector('#curEditTextarea, .edit_textarea')) {
+                    // 先把 .mes_text 清为 0 子节点，强制 TauriTavern 2.5 的 morphRun 从空容器做全新静态构建（100% 等同手动翻页）
+                    mesText.replaceChildren();
+                }
+            }
+        });
     }
 
     const ctx = getStContext();
@@ -1012,7 +1099,7 @@ async function safeRefreshMessageDisplay(
     });
 
     if (!isZeroInterferenceModeActive()) {
-        schedulePostRefreshReconcile(mesId, message, [0, 80, 280, 700]);
+        schedulePostRefreshReconcile(mesId, message, [0, 80, 280, 700, 1400]);
     }
     return true;
 }
@@ -1035,8 +1122,8 @@ function ensureHygieneStyle() {
 #chat .mes:has(.edit_textarea) > :not(.mes_block):not(.mesAvatarWrapper):not(.avatar):not(.swipe_left):not(.swipe_right):not(.swipeRightBlock):not(.del_checkbox):not(.mes_Select):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(input):not(textarea):not(style):not(script):not(link),
 #chat .mes:has(#curEditTextarea) .TH-streaming,
 #chat .mes:has(.edit_textarea) .TH-streaming,
-#chat .mes:has(#curEditTextarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(.bbt-mps-wrap):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
-#chat .mes:has(.edit_textarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(.bbt-mps-wrap):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(#curEditTextarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
+#chat .mes:has(.edit_textarea) .mes_block > :not(.ch_name):not(.mes_reasoning_details):not(.mes_reasoning_header):not(.mes_reasoning):not(.mes_text):not(.mes_edit_buttons):not(.mes_buttons):not(.extraMesButtons):not(.mes_bias):not(.mes_media):not(.mes_media_wrapper):not(.mes_img_container):not(.mes_file_container):not(.mes_file_wrapper):not(.mes_swipe_tool_calls):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(style):not(script):not(link),
 #chat .mes:has(#curEditTextarea) .mes_text > :not(#curEditTextarea):not(.edit_textarea):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions),
 #chat .mes:has(.edit_textarea) .mes_text > :not(#curEditTextarea):not(.edit_textarea):not(:has(#curEditTextarea)):not(:has(.edit_textarea)):not(textarea):not(.mes_edit_bottom_actions):not(.bai-bai-toolkit-message-edit-bottom-actions) {
     display: none !important;
@@ -1092,7 +1179,7 @@ function ensureHygieneChatObserver(state) {
     let editSyncScheduled = false;
 
     state.chatObserver = new MutationObserver((mutations) => {
-        if (isZeroInterferenceModeActive()) {
+        if (isZeroInterferenceModeActive() || (state.suppressObserverDepth || 0) > 0) {
             return;
         }
         let shouldSyncEdit = false;
@@ -1105,10 +1192,14 @@ function ensureHygieneChatObserver(state) {
                     target instanceof HTMLElement
                     && (target.classList.contains('mes_text') || target.classList.contains('TH-streaming'))
                 ) {
-                    const mesEl = target.closest('.mes[mesid]');
-                    const id = Number(mesEl?.getAttribute('mesid'));
-                    if (Number.isInteger(id) && id >= 0) {
-                        touchedMesIds.add(id);
+                    const wasHidden = hasHiddenClassToken(mutation.oldValue);
+                    const nowHidden = hasHiddenClassToken(target.getAttribute('class'));
+                    if (wasHidden !== nowHidden) {
+                        const mesEl = target.closest('.mes[mesid]');
+                        const id = Number(mesEl?.getAttribute('mesid'));
+                        if (Number.isInteger(id) && id >= 0) {
+                            touchedMesIds.add(id);
+                        }
                     }
                 }
                 continue;
@@ -1128,7 +1219,8 @@ function ensureHygieneChatObserver(state) {
                 || target.classList.contains('mes')
                 || target.classList.contains('TH-streaming')
             ) {
-                for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
+                const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+                for (const node of changedNodes) {
                     if (
                         node instanceof HTMLElement
                         && (
@@ -1141,7 +1233,11 @@ function ensureHygieneChatObserver(state) {
                     }
                 }
 
-                if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
+                // 忽略仅涉及柏宝箱模型预设笺（.bbt-mps-wrap）的挂载变更
+                const onlyOwnSlip = changedNodes.length > 0
+                    && changedNodes.every(n => n instanceof HTMLElement && n.classList.contains('bbt-mps-wrap'));
+
+                if (!onlyOwnSlip && (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0)) {
                     const mesEl = target.classList.contains('mes') ? target : target.closest('.mes[mesid]');
                     const id = Number(mesEl?.getAttribute('mesid'));
                     if (Number.isInteger(id) && id >= 0 && !isStreamingActivelyRunningForMes(id)) {
@@ -1168,6 +1264,7 @@ function ensureHygieneChatObserver(state) {
         childList: true,
         subtree: true,
         attributes: true,
+        attributeOldValue: true,
         attributeFilter: ['class'],
     });
 }
@@ -1327,37 +1424,39 @@ function installMessageStatusBarHygiene() {
                     return;
                 }
 
-                // 还原为等同“手动左右翻页”的纯净静态初始态：清空流式临时层与 hidden! 锁后做一次原地无损静态重绘
+                // 还原为等同“手动左右翻页”的纯净静态初始态：清空流式临时层与 .mes_text 存量子节点后做一次原地无损静态重绘
                 const mesBlock = mesEl.querySelector('.mes_block');
                 const mesText = (mesBlock instanceof HTMLElement
                     ? mesBlock.querySelector(':scope > .mes_text:not([data-bbt-gsp-hist-text="true"])')
                     : null) || mesEl.querySelector('.mes_text:not([data-bbt-gsp-hist-text="true"])');
 
-                if (mesBlock instanceof HTMLElement) {
-                    mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((streamNode) => {
-                        if (streamNode instanceof HTMLElement && mesText instanceof HTMLElement) {
-                            rescueUniqueInlineStyles(streamNode, mesText);
+                runWithHygieneObserverSuppressed(() => {
+                    if (mesBlock instanceof HTMLElement) {
+                        mesBlock.querySelectorAll(':scope > .TH-streaming').forEach((streamNode) => {
+                            if (streamNode instanceof HTMLElement) {
+                                rescueUniqueInlineStyles(streamNode, mesBlock);
+                            }
+                            streamNode.remove();
+                        });
+                    }
+
+                    if (mesText instanceof HTMLElement) {
+                        removeClassIfPresent(mesText, 'hidden!', 'hidden', MUTED_DUPLICATE_MES_TEXT_CLASS);
+                        if (mesText.hidden) {
+                            mesText.hidden = false;
                         }
-                        streamNode.remove();
-                    });
-                }
-
-                if (mesText instanceof HTMLElement) {
-                    mesText.classList.remove('hidden!', 'hidden', MUTED_DUPLICATE_MES_TEXT_CLASS);
-                    if (mesText.hidden) {
-                        mesText.hidden = false;
+                        if (mesText.style.display === 'none') {
+                            mesText.style.removeProperty('display');
+                        }
                     }
-                    if (mesText.style.display === 'none') {
-                        mesText.style.removeProperty('display');
-                    }
-                }
+                });
 
-                pruneExternalStatusBarsBeforeRefresh(mesEl, message);
                 void safeRefreshMessageDisplay(mesId, message, {
-                    emitUpdated: true,
+                    emitUpdated: false,
                     emitThRender: true,
                     emitEdited: false,
                     allowManagedRedisplay: true,
+                    clearMesTextBeforeUpdate: true,
                 });
             };
 
@@ -1447,10 +1546,10 @@ function uninstallMessageStatusBarHygiene() {
     if (typeof document !== 'undefined') {
         document.getElementById(HYGIENE_STYLE_ID)?.remove();
         document.querySelectorAll(`.${EDIT_HIDDEN_EXT_STATUSBAR_CLASS}`).forEach((el) => {
-            el.classList.remove(EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
+            removeClassIfPresent(el, EDIT_HIDDEN_EXT_STATUSBAR_CLASS);
         });
         document.querySelectorAll(`.${MUTED_DUPLICATE_MES_TEXT_CLASS}`).forEach((el) => {
-            el.classList.remove(MUTED_DUPLICATE_MES_TEXT_CLASS);
+            removeClassIfPresent(el, MUTED_DUPLICATE_MES_TEXT_CLASS);
         });
     }
 }
@@ -1463,7 +1562,7 @@ function applyMessageStatusBarHygiene() {
     }
 }
 
-function serializeDomElementForDiagnostic(el, payloads, depth = 0, budget = { count: 0, maxNodes: 90 }) {
+function serializeDomElementForDiagnostic(el, payloads, depth = 0, budget = { count: 0, maxNodes: 160 }) {
     if (
         typeof HTMLElement === 'undefined'
         || !(el instanceof HTMLElement)
@@ -1506,12 +1605,19 @@ function serializeDomElementForDiagnostic(el, payloads, depth = 0, budget = { co
 
     const htmlChildren = Array.from(el.children).filter(child => child instanceof HTMLElement);
     const serializedChildren = [];
+    const isReasoningSubtree = el.classList.contains('mes_reasoning_details')
+        || el.classList.contains('mes_reasoning')
+        || el.classList.contains('blai-floor-badge');
+    const maxChildrenHere = isReasoningSubtree ? 4 : htmlChildren.length;
+
     if (depth < 5 && tag !== 'svg' && tag !== 'style' && tag !== 'script') {
-        for (const child of htmlChildren) {
+        for (let i = 0; i < Math.min(htmlChildren.length, maxChildrenHere); i++) {
+            const child = htmlChildren[i];
             if (budget.count >= budget.maxNodes) {
                 break;
             }
-            const childNode = serializeDomElementForDiagnostic(child, payloads, depth + 1, budget);
+            const childMaxDepth = isReasoningSubtree ? Math.max(depth + 1, 5) : depth + 1;
+            const childNode = serializeDomElementForDiagnostic(child, payloads, childMaxDepth, budget);
             if (childNode) {
                 serializedChildren.push(childNode);
             }
@@ -1590,7 +1696,7 @@ function buildLatestFloorsDomDiagnosticSnapshot() {
                     isEditing: Boolean(mesEl.querySelector('#curEditTextarea, .edit_textarea')),
                     rawLen: rawText.length,
                     xmlTags,
-                    tree: serializeDomElementForDiagnostic(mesEl, payloads, 0, { count: 0, maxNodes: 95 }),
+                    tree: serializeDomElementForDiagnostic(mesEl, payloads, 0, { count: 0, maxNodes: 160 }),
                 });
             }
         }

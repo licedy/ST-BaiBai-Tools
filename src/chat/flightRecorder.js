@@ -541,7 +541,67 @@ function installDomWriteProbes(state) {
         });
     }
 
-    // 4. 包装 DOMTokenList.prototype.add / remove（捕捉 .mes_text 上 hidden! 的增删是谁干的）
+    // 4. 包装 Element.prototype.prepend / append / replaceChildren（捕捉 TauriTavern morphRun 批量节点替换与首尾插入）
+    for (const methodName of ['prepend', 'append', 'replaceChildren']) {
+        const origMethod = Element.prototype[methodName];
+        if (typeof origMethod !== 'function') continue;
+
+        Element.prototype[methodName] = function (...nodes) {
+            const res = origMethod.apply(this, nodes);
+            if (state.active && this instanceof Element) {
+                const isDirectContainer = this.classList.contains('mes')
+                    || this.classList.contains('mes_block')
+                    || this.classList.contains('TH-streaming');
+                if (isDirectContainer || this.classList.contains('mes_text')) {
+                    const nodeDesc = nodes
+                        .slice(0, 4)
+                        .map(n => (n instanceof Element ? formatElementShortSelector(n) : '#text'))
+                        .join(',');
+                    recordDomOp(
+                        this,
+                        methodName,
+                        `count=${nodes.length}${nodeDesc ? ` [${nodeDesc}]` : ''}`,
+                        isDirectContainer || methodName === 'replaceChildren' || !isStreamingTokenFlood(state),
+                    );
+                }
+            }
+            return res;
+        };
+        state.restorers.push(() => {
+            Element.prototype[methodName] = origMethod;
+        });
+    }
+
+    // 5. 包装 Element.prototype.remove / replaceWith（在脱离父节点前先锁定所属楼层容器）
+    for (const methodName of ['remove', 'replaceWith']) {
+        const origMethod = Element.prototype[methodName];
+        if (typeof origMethod !== 'function') continue;
+
+        Element.prototype[methodName] = function (...args) {
+            const priorParent = state.active ? this.parentElement : null;
+            const selfLabel = state.active ? formatElementShortSelector(this) : '';
+            const res = origMethod.apply(this, args);
+            if (state.active && priorParent instanceof Element) {
+                const isDirectContainer = priorParent.classList.contains('mes')
+                    || priorParent.classList.contains('mes_block')
+                    || priorParent.classList.contains('TH-streaming');
+                if (isDirectContainer || priorParent.classList.contains('mes_text')) {
+                    recordDomOp(
+                        priorParent,
+                        `el.${methodName}`,
+                        `target=${selfLabel}`,
+                        isDirectContainer || !isStreamingTokenFlood(state),
+                    );
+                }
+            }
+            return res;
+        };
+        state.restorers.push(() => {
+            Element.prototype[methodName] = origMethod;
+        });
+    }
+
+    // 6. 包装 DOMTokenList.prototype.add / remove（捕捉 .mes_text 上 hidden! 的真实增删是谁干的）
     if (typeof DOMTokenList !== 'undefined') {
         const findMesTextByClassList = (tokenList) => {
             const chatEl = typeof document !== 'undefined' ? document.getElementById('chat') : null;
@@ -558,9 +618,11 @@ function installDomWriteProbes(state) {
             if (typeof origTokenMethod !== 'function') continue;
 
             DOMTokenList.prototype[methodName] = function (...tokens) {
+                const beforeStr = state.active ? this.value : '';
                 const res = origTokenMethod.apply(this, tokens);
                 if (
                     state.active
+                    && this.value !== beforeStr
                     && tokens.some(t => t === 'hidden!' || t === 'hidden' || t === 'bbt-hygiene-muted-mes-text' || t === 'bbt-ext-sb-hidden-during-edit')
                 ) {
                     const matchedEl = findMesTextByClassList(this);

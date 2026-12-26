@@ -186,6 +186,11 @@ function ensureModelPresetSlipStyle(enabled) {
     display: none !important;
 }
 
+#chat .mes:has(#curEditTextarea) .mes_block .${SLIP_WRAP_CLASS},
+#chat .mes:has(.edit_textarea) .mes_block .${SLIP_WRAP_CLASS} {
+    display: none !important;
+}
+
 #chat .mes .mes_block .${SLIP_WRAP_CLASS} {
     display: flex;
     width: 100%;
@@ -400,6 +405,7 @@ function renderSlipOnMessageElement(mesEl, forceUpdate = false) {
     if (!mesText) {
         return;
     }
+    const hostBlock = mesText.parentElement instanceof HTMLElement ? mesText.parentElement : mesEl;
 
     const chatArr = getChatArray();
     const message = chatArr[rawMesId];
@@ -414,7 +420,7 @@ function renderSlipOnMessageElement(mesEl, forceUpdate = false) {
     const liveSwipeId = resolveLiveSwipeIndex(message, rawMesId, previewSession);
     const customIcon = normalizeSlipIcon(settings.modelPresetSlipIcon);
 
-    // O(1) 流式快速重挂：流式期间 .mes_text 被重写清空时，若页码与配置未变，直接把缓存节点插回头部
+    // O(1) 快速定位校验：挂在 .mes_block 下紧邻前台 .mes_text 之前，绝不污染 .mes_text 子节点下标（防止 TauriTavern morphRun 错位双渲染）
     if (!forceUpdate && state.slipCache.has(rawMesId)) {
         const cached = state.slipCache.get(rawMesId);
         if (
@@ -422,13 +428,13 @@ function renderSlipOnMessageElement(mesEl, forceUpdate = false) {
             && cached.mode === displayMode
             && cached.icon === customIcon
         ) {
-            if (mesText.firstElementChild !== cached.el) {
+            if (cached.el.parentElement !== hostBlock || mesText.previousElementSibling !== cached.el) {
                 state.suppressObserver = true;
                 try {
-                    mesText.querySelectorAll(`.${SLIP_WRAP_CLASS}`).forEach((node) => {
+                    mesEl.querySelectorAll(`.${SLIP_WRAP_CLASS}`).forEach((node) => {
                         if (node !== cached.el) node.remove();
                     });
-                    mesText.prepend(cached.el);
+                    hostBlock.insertBefore(cached.el, mesText);
                 } finally {
                     state.suppressObserver = false;
                 }
@@ -458,13 +464,13 @@ function renderSlipOnMessageElement(mesEl, forceUpdate = false) {
 
     const existingCached = state.slipCache.get(rawMesId);
     if (existingCached && existingCached.signature === renderData.signature) {
-        if (mesText.firstElementChild !== existingCached.el) {
+        if (existingCached.el.parentElement !== hostBlock || mesText.previousElementSibling !== existingCached.el) {
             state.suppressObserver = true;
             try {
-                mesText.querySelectorAll(`.${SLIP_WRAP_CLASS}`).forEach((node) => {
+                mesEl.querySelectorAll(`.${SLIP_WRAP_CLASS}`).forEach((node) => {
                     if (node !== existingCached.el) node.remove();
                 });
-                mesText.prepend(existingCached.el);
+                hostBlock.insertBefore(existingCached.el, mesText);
             } finally {
                 state.suppressObserver = false;
             }
@@ -483,7 +489,7 @@ function renderSlipOnMessageElement(mesEl, forceUpdate = false) {
             mode: displayMode,
             icon: customIcon,
         });
-        mesText.prepend(wrapEl);
+        hostBlock.insertBefore(wrapEl, mesText);
     } finally {
         state.suppressObserver = false;
     }
@@ -544,11 +550,19 @@ function handleTargetedChatMutations(mutations) {
 
     const touchedMessages = new Set();
     for (let i = 0; i < mutations.length; i += 1) {
-        const target = mutations[i].target;
+        const mutation = mutations[i];
+        const target = mutation.target;
         if (!(target instanceof Element)) {
             continue;
         }
         if (target.closest(`.${SLIP_WRAP_CLASS}`)) {
+            continue;
+        }
+        const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+        if (
+            changedNodes.length > 0
+            && changedNodes.every(n => n instanceof Element && n.classList.contains(SLIP_WRAP_CLASS))
+        ) {
             continue;
         }
         const mesEl = target.closest('#chat .mes[is_user="false"]');
